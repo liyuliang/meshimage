@@ -1,0 +1,9 @@
+# Personal cost / deployment notes (excluded from remote repo)
+cost.me.md
+docs/cost.me.md
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
