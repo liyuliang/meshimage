@@ -1,7 +1,7 @@
 # MeshImage 应用端设计文档：手机相册备份与共享（`app.md`）
 
 本文档定义构建在 `MeshImage` 分布式存储底座（详见 [architecture.md](./architecture.md)）之上的**应用层（App / 桌面端 / 移动端相册业务层）**设计（费用测算见 [cost.md](./cost.md)），重点解决：
-1. **6 个月自动归档存储（`ARCHIVE`，~1 分钟快速解冻）**（结合 `CACHE_ONLY` 30GB ECS + `STORAGE_ONLY` 阿里云 OSS 方案）；
+1. **6 个月自动归档存储（`ARCHIVE`，~1 分钟快速解冻）**（结合 `CACHE_ONLY` 缓存节点 + `STORAGE_ONLY` 阿里云 OSS 方案）；
 2. **用户、用户群组与群组零拷贝共享文件**；
 3. **iPhone 照片/视频（HEIC/MOV）、动图（GIF/WebP/APNG）、实况图（Live Photo）** 多媒体格式兼容；
 4. **应用层元数据抽象**（记录内容类型、逻辑访问地址、EXIF 等业务属性，与底层物理存储完全解耦）。
@@ -18,7 +18,7 @@ flowchart TB
     AppAPI --> AppMeta[("应用层元数据<br/>users / groups / media_assets / group_shares")]
     AppAPI -->|"生成逻辑访问地址 & 鉴权签名"| StorageGW["MeshImage 存储网关 (Gateway)"]
     StorageGW --> StorageMeta[("存储层元数据<br/>objects / object_variants / object_locations")]
-    StorageGW --> ECSCache["30GB ECS 缓存节点 (CACHE_ONLY)"]
+    StorageGW --> ECSCache["控制面缓存节点 (CACHE_ONLY)"]
     StorageGW --> OSS["阿里云 OSS 存储节点 (标准 + 归档存储)"]
 ```
 
@@ -213,7 +213,7 @@ CREATE TABLE album_lifecycle_policies (
 针对**批量清理连拍废片、跨设备相似图/相似视频、不再保留的旧媒体**，采用「**ECS 本地轻量指纹 + OSS 无违约金延迟清理**」方案，几乎不产生额外算力与云端费用：
 
 ### 6.1 零云端 AI 成本的相似照片/视频识别
-- **相似照片**：在生成/接收 `thumb_sm`（320px）时，由手机端或低配 ECS CPU 顺便算出 64-bit `phash`（耗时 `< 1ms/张`，不调用 OSS 图片处理也不买 GPU）。在 ECS 内存中按 **「拍摄时间差 `<= 10 秒` + `phash` 汉明距离 `<= 6`」** 快速聚类出连拍废片或跨端重复压缩图。
+- **相似照片**：在生成/接收 `thumb_sm`（320px）时，由手机端或控制面节点 CPU 顺便算出 64-bit `phash`（耗时 `< 1ms/张`，不调用 OSS 图片处理也不买 GPU）。在本地内存中按 **「拍摄时间差 `<= 10 秒` + `phash` 汉明距离 `<= 6`」** 快速聚类出连拍废片或跨端重复压缩图。
 - **相似视频**：不从 OSS 拉取或解码整段视频，直接利用上传时提取的**首帧封面 `thumb_sm` 的 `phash` + 相近视频时长（`duration_ms` 相差 `<= 1 秒`）**做快速聚类，0 流量消耗。
 - **安全边界**：`phash` 仅用于 App 端弹出「建议保留最高画质原版、批量删除其余相似项」的整理视图，绝不替代底层 `SHA-256` 做静默去重。
 

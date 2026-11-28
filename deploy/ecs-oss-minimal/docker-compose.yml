@@ -1,0 +1,32 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: meshimage
+      POSTGRES_USER: meshimage
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_prod}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../../server/internal/store/migrations:/docker-entrypoint-initdb.d:ro
+
+  control-plane:
+    image: golang:1.25-alpine
+    working_dir: /app/server
+    command: go run ./cmd/control-plane
+    restart: unless-stopped
+    depends_on:
+      - postgres
+    ports:
+      - "8080:8080"
+    environment:
+      MESHIMAGE_ADDR: ":8080"
+      MESHIMAGE_CACHE_DIR: "/var/lib/meshimage/cache"
+      MESHIMAGE_MASTER_KEY: ${MESHIMAGE_MASTER_KEY:-replace_with_32byte_hex_key}
+    volumes:
+      - ../../:/app
+      - thumb_cache:/var/lib/meshimage/cache
+
+volumes:
+  pgdata:
+  thumb_cache:

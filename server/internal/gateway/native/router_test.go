@@ -1,0 +1,273 @@
+package native
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/liyuliang/meshimage/server/agent"
+	"github.com/liyuliang/meshimage/server/internal/control/migrator"
+	"github.com/liyuliang/meshimage/server/internal/control/node"
+	"github.com/liyuliang/meshimage/server/internal/control/scheduler"
+	"github.com/liyuliang/meshimage/server/internal/driver/localcache"
+)
+
+func startSimulatedAgent(t *testing.T) *httptest.Server {
+	t.Helper()
+	drv, err := localcache.New(t.TempDir(), 100*1024*1024)
+	if err != nil {
+		t.Fatalf("init localcache: %v", err)
+	}
+	srv := httptest.NewServer(agent.NewServer(drv))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func createInvite(t *testing.T, client *http.Client, baseURL string, maxUses int) string {
+	t.Helper()
+	body, _ := json.Marshal(node.CreateInviteRequest{MaxUses: maxUses, ExpiresInMinutes: 30})
+	resp, err := client.Post(baseURL+"/api/v1/nodes/invites", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("create invite: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create invite status=%d", resp.StatusCode)
+	}
+	var inv node.Invite
+	if err := json.NewDecoder(resp.Body).Decode(&inv); err != nil {
+		t.Fatalf("decode invite: %v", err)
+	}
+	return inv.InviteURL
+}
+
+func TestSimulatedUploadAndClusterLifecycle(t *testing.T) {
+	aEast := startSimulatedAgent(t)
+	aSouth := startSimulatedAgent(t)
+	aWest := startSimulatedAgent(t)
+
+	mgr := node.NewManager()
+	invites := node.NewInviteManager()
+	svc := migrator.NewService(mgr, scheduler.Config{DefaultMaxUsagePct: 85, MinFreeBytes: 0})
+	gw := httptest.NewServer(NewRouter(mgr, svc, invites))
+	defer gw.Close()
+
+	client := gw.Client()
+
+	// 0. Uninvited registration must be rejected (401 Unauthorized).
+	unauthBody, _ := json.Marshal(node.Node{ID: "rogue-node"})
+	unauthResp, err := client.Post(gw.URL+"/api/v1/nodes/register", "application/json", bytes.NewReader(unauthBody))
+	if err != nil {
+		t.Fatalf("unauth register failed: %v", err)
+	}
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without invite token, got %d", unauthResp.StatusCode)
+	}
+
+	// 1. Generate an invite URL (max_uses=3) and join 3 simulated nodes via agent.JoinViaInvite.
+	inviteURL := createInvite(t, client, gw.URL, 3)
+	ctx := context.Background()
+
+	for _, n := range []node.Node{
+		{
+			ID: "sim-east", RoleMode: node.RoleHybrid, Region: "cn-east", Endpoint: aEast.URL,
+			DiskType: node.DiskSSD, TotalBytes: 10000, FreeBytes: 9000, MaxBWMbps: 1000,
+		},
+		{
+			ID: "sim-south", RoleMode: node.RoleStorageOnly, Region: "cn-south", Endpoint: aSouth.URL,
+			DiskType: node.DiskHDD, TotalBytes: 10000, FreeBytes: 9000, MaxBWMbps: 500,
+		},
+		{
+			ID: "sim-west", RoleMode: node.RoleStorageOnly, Region: "cn-west", Endpoint: aWest.URL,
+			DiskType: node.DiskSSD, TotalBytes: 10000, FreeBytes: 9000, MaxBWMbps: 500,
+		},
+	} {
+		if _, _, err := agent.JoinViaInvite(ctx, inviteURL, n); err != nil {
+			t.Fatalf("JoinViaInvite %s failed: %v", n.ID, err)
+		}
+	}
+
+	// 2. Simulate photo upload (2 replicas, preferred region cn-east).
+	photo := []byte("simulated-photo-upload-jpeg-data-payload-001")
+	putReq, _ := http.NewRequest(http.MethodPut, gw.URL+"/api/v1/objects?region=cn-east&replicas=2", bytes.NewReader(photo))
+	putReq.Header.Set("Content-Type", "image/jpeg")
+	putResp, err := client.Do(putReq)
+	if err != nil {
+		t.Fatalf("PUT object failed: %v", err)
+	}
+	defer putResp.Body.Close()
+	if putResp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 Created, got %d", putResp.StatusCode)
+	}
+
+	var rec struct {
+		Hash    string          `json:"Hash"`
+		NodeIDs map[string]bool `json:"NodeIDs"`
+	}
+	if err := json.NewDecoder(putResp.Body).Decode(&rec); err != nil {
+		t.Fatalf("decode upload response: %v", err)
+	}
+	if len(rec.Hash) != 64 || len(rec.NodeIDs) != 2 {
+		t.Fatalf("unexpected upload record: %+v", rec)
+	}
+
+	// 3. Simulate duplicate upload -> instant deduplication returns same Hash.
+	dupReq, _ := http.NewRequest(http.MethodPut, gw.URL+"/api/v1/objects?region=cn-south&replicas=2", bytes.NewReader(photo))
+	dupResp, err := client.Do(dupReq)
+	if err != nil {
+		t.Fatalf("duplicate PUT failed: %v", err)
+	}
+	defer dupResp.Body.Close()
+	var dupRec struct {
+		Hash string `json:"Hash"`
+	}
+	_ = json.NewDecoder(dupResp.Body).Decode(&dupRec)
+	if dupRec.Hash != rec.Hash {
+		t.Fatalf("expected deduplicated hash %s, got %s", rec.Hash, dupRec.Hash)
+	}
+
+	// 4. Simulate download from gateway.
+	getResp, err := client.Get(gw.URL + "/api/v1/objects/" + rec.Hash + "?region=cn-east")
+	if err != nil {
+		t.Fatalf("GET object failed: %v", err)
+	}
+	downloaded, _ := io.ReadAll(getResp.Body)
+	_ = getResp.Body.Close()
+	if !bytes.Equal(downloaded, photo) {
+		t.Fatalf("downloaded bytes mismatch")
+	}
+
+	// 5. Removing sim-east directly before decommission must return 409 Conflict.
+	delReq, _ := http.NewRequest(http.MethodDelete, gw.URL+"/api/v1/nodes/sim-east", nil)
+	delResp, err := client.Do(delReq)
+	if err != nil {
+		t.Fatalf("DELETE node failed: %v", err)
+	}
+	_ = delResp.Body.Close()
+	if delResp.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict before decommission, got %d", delResp.StatusCode)
+	}
+
+	// 6. Evaluate & execute decommission via HTTP, then safely remove sim-east.
+	decResp, err := client.Post(gw.URL+"/api/v1/nodes/sim-east/decommission/start", "application/json", nil)
+	if err != nil {
+		t.Fatalf("decommission start failed: %v", err)
+	}
+	_ = decResp.Body.Close()
+	if decResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK for decommission, got %d", decResp.StatusCode)
+	}
+
+	delReq2, _ := http.NewRequest(http.MethodDelete, gw.URL+"/api/v1/nodes/sim-east", nil)
+	delResp2, err := client.Do(delReq2)
+	if err != nil {
+		t.Fatalf("DELETE node after decommission failed: %v", err)
+	}
+	_ = delResp2.Body.Close()
+	if delResp2.StatusCode != http.StatusNoContent {
+		t.Fatalf("expected 204 No Content after decommission, got %d", delResp2.StatusCode)
+	}
+
+	// 7. Photo remains intact and downloadable after sim-east removal.
+	getResp2, err := client.Get(gw.URL + "/api/v1/objects/" + rec.Hash)
+	if err != nil {
+		t.Fatalf("GET object after node removal failed: %v", err)
+	}
+	downloaded2, _ := io.ReadAll(getResp2.Body)
+	_ = getResp2.Body.Close()
+	if !bytes.Equal(downloaded2, photo) {
+		t.Fatalf("downloaded bytes mismatch after node removal")
+	}
+}
+
+func TestAppRoutes_HTTPIntegration(t *testing.T) {
+	mgr := node.NewManager()
+	invites := node.NewInviteManager()
+	svc := migrator.NewService(mgr, scheduler.Config{DefaultMaxUsagePct: 85, MinFreeBytes: 0})
+	gw := httptest.NewServer(NewRouter(mgr, svc, invites))
+	defer gw.Close()
+	c := gw.Client()
+
+	// 1. Create users.
+	u1Resp, err := c.Post(gw.URL+"/app/v1/auth/users", "application/json", bytes.NewBufferString(`{"username":"alice"}`))
+	if err != nil || u1Resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create alice failed: err=%v status=%v", err, u1Resp)
+	}
+	_ = u1Resp.Body.Close()
+	u2Resp, err := c.Post(gw.URL+"/app/v1/auth/users", "application/json", bytes.NewBufferString(`{"username":"bob"}`))
+	if err != nil || u2Resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create bob failed: err=%v", err)
+	}
+	_ = u2Resp.Body.Close()
+
+	// 2. Create group & add bob as VIEWER without restore permission.
+	gResp, err := c.Post(gw.URL+"/app/v1/groups", "application/json", bytes.NewBufferString(`{"creator_id":1,"name":"Family"}`))
+	if err != nil || gResp.StatusCode != http.StatusCreated {
+		t.Fatalf("create group failed: err=%v", err)
+	}
+	_ = gResp.Body.Close()
+	mResp, err := c.Post(gw.URL+"/app/v1/groups/1/members", "application/json", bytes.NewBufferString(`{"user_id":2,"role":"VIEWER","can_restore":false}`))
+	if err != nil || mResp.StatusCode != http.StatusOK {
+		t.Fatalf("add member failed: err=%v", err)
+	}
+	_ = mResp.Body.Close()
+
+	// 3. Commit asset + batch-check + sync + share + similar-groups + restore(403) + batch-delete.
+	cResp, err := c.Post(gw.URL+"/app/v1/backup/commit", "application/json", bytes.NewBufferString(`{
+		"owner_id":1,"media_type":"live_photo","mime_type":"image/heic","original_filename":"IMG_1.HEIC",
+		"primary_object_hash":"h-live-1","paired_video_hash":"h-mov-1","size_bytes":5000,"phash":15
+	}`))
+	if err != nil || cResp.StatusCode != http.StatusCreated {
+		t.Fatalf("commit asset failed: err=%v", err)
+	}
+	_ = cResp.Body.Close()
+
+	bcResp, _ := c.Post(gw.URL+"/app/v1/backup/batch-check", "application/json", bytes.NewBufferString(`{"hashes":["h-live-1","h-none"]}`))
+	if bcResp.StatusCode != http.StatusOK {
+		t.Fatalf("batch-check failed: %d", bcResp.StatusCode)
+	}
+	_ = bcResp.Body.Close()
+
+	shResp, _ := c.Post(gw.URL+"/app/v1/groups/1/shares", "application/json", bytes.NewBufferString(`{"actor_id":1,"asset_ids":[1]}`))
+	if shResp.StatusCode != http.StatusOK {
+		t.Fatalf("share failed: %d", shResp.StatusCode)
+	}
+	_ = shResp.Body.Close()
+
+	syncResp, _ := c.Get(gw.URL + "/app/v1/albums/sync?user_id=2&group_id=1")
+	if syncResp.StatusCode != http.StatusOK {
+		t.Fatalf("group sync failed: %d", syncResp.StatusCode)
+	}
+	_ = syncResp.Body.Close()
+
+	simResp, _ := c.Get(gw.URL + "/app/v1/albums/similar-groups?user_id=1")
+	if simResp.StatusCode != http.StatusOK {
+		t.Fatalf("similar-groups failed: %d", simResp.StatusCode)
+	}
+	_ = simResp.Body.Close()
+
+	// Bob (can_restore=false) trying to restore must get 403 Forbidden.
+	restResp, _ := c.Post(gw.URL+"/app/v1/assets/1/restore", "application/json", bytes.NewBufferString(`{"actor_id":2}`))
+	if restResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden on unauthorized restore, got %d", restResp.StatusCode)
+	}
+	_ = restResp.Body.Close()
+
+	// Restoring non-existent asset must return 404.
+	rest404, _ := c.Post(gw.URL+"/app/v1/assets/999/restore", "application/json", bytes.NewBufferString(`{"actor_id":1}`))
+	if rest404.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 Not Found, got %d", rest404.StatusCode)
+	}
+	_ = rest404.Body.Close()
+
+	delResp, _ := c.Post(gw.URL+"/app/v1/assets/batch-delete", "application/json", bytes.NewBufferString(`{"actor_id":1,"asset_ids":[1]}`))
+	if delResp.StatusCode != http.StatusOK {
+		t.Fatalf("batch-delete failed: %d", delResp.StatusCode)
+	}
+	_ = delResp.Body.Close()
+}

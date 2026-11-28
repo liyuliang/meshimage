@@ -2,6 +2,12 @@
 cost.me.md
 docs/cost.me.md
 
+# Local mock node data directories
+mock/*/data/
+server/data/
+.env
+*.env.local
+
 # OS / Editor
 .DS_Store
 Thumbs.db
