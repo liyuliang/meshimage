@@ -4,6 +4,13 @@
 
 ---
 
+## 2026-11-30（新增 GitHub Actions CI/CD 自动测试、多端构建与 Release 发布流水线）
+
+### 变更内容
+- 新增 `.github/workflows/release.yml`：每次推送到 `master` / `main` 分支或 `v*` 标签时，自动在 GitHub Actions 云端执行全量测试（Go / Web / Flutter）并构建 `control-plane`（Windows/Linux）、`storage-agent`（Windows/Linux）、`meshimage-desktop`（Windows/Linux）、`meshimage-web.zip` 与 `meshimage-android.apk`（含 `.meta.json`），自动发布为正式 GitHub Release。
+
+---
+
 ## 2026-11-30（修复 APK 未持久化 JWT 导致 401 同步失败，新增退出登录入口，发布 v1.0.2）
 
 ### 变更内容
