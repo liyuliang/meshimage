@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-11-30（修复 HTTP 局域网访问下 Logto PKCE 报 crypto.subtle.digest undefined 问题）
+
+### 变更内容
+- `server/internal/gateway/native/ui/index.html` & `clients/web/src/main.js`：增加纯 JS SHA-256 回退实现（`sha256FallbackBytes`），解决非 HTTPS/localhost 环境下浏览器 `window.crypto.subtle` 为 `undefined` 导致 Logto OIDC PKCE 报错问题。
+
+### 验证结果
+- `make test-server && make test-web && make build-server && make build-web` 通过，重启控制面与存储节点并推送 `main`。
+
+---
+
 ## 2026-11-30（移除 APK 登录页冗余用户 ID 输入框，登录自动解析 user_id）
 
 ### 变更内容
