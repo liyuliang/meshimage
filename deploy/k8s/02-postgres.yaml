@@ -1,0 +1,54 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: meshimage-postgres
+  namespace: meshimage
+spec:
+  selector:
+    app: meshimage-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: meshimage-postgres
+  namespace: meshimage
+spec:
+  serviceName: meshimage-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: meshimage-postgres
+  template:
+    metadata:
+      labels:
+        app: meshimage-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+              name: postgres
+          envFrom:
+            - secretRef:
+                name: meshimage-secrets
+          volumeMounts:
+            - name: pg-data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "meshimage"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+  volumeClaimTemplates:
+    - metadata:
+        name: pg-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 10Gi

@@ -4,6 +4,19 @@
 
 ---
 
+## 2026-11-30（新增 Kubernetes 部署清单 deploy/k8s/ & 美化 Flutter APK 暗色设计系统 UI）
+
+### 变更内容
+- **Kubernetes 部署清单（`deploy/k8s/`）**：
+  - 新增 `00-namespace.yaml`、`01-config-secret.yaml`、`02-postgres.yaml`（PostgreSQL 16 StatefulSet + PVC）、`03-control-plane.yaml`（控制面 Deployment + 独立 `meshimage-admin:8080` 与 `myphoto:8081` Service）、`04-ingress.yaml`、`kustomization.yaml` 与 `README.md`。
+- **Flutter APK 界面美化（遵循 CloudShelf Design System）**：
+  - `clients/mobile/lib/theme/ios_theme.dart`、`main.dart`、`screens/server_setup_screen.dart`、`screens/gallery_screen.dart`、`screens/backup_screen.dart`：全面升级为暗色现代设计系统（`#0F1117` / `#151822` / `#1C2030` / `#5B8CFF`），重构登录连接卡片（顶部强调光晕 + 渐变品牌标识 + 内凹输入框）、圆角图库网格与空状态引导卡片。
+
+### 验证结果
+- `make test-mobile` / `make test-server` 通过，已推送 `main` 触发 GitHub Actions CI 构建最新 APK。
+
+---
+
 ## 2026-11-30（双 Web 端架构升级：meshimage-admin 与 MyPhoto、用户角色与 5GB 配额体系、GitHub Release 版本校验修复）
 
 ### 变更内容

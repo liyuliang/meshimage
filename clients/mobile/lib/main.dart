@@ -105,10 +105,14 @@ class _MeshImageAppState extends State<MeshImageApp> {
       theme: IOSTheme.buildTheme(),
       home: CupertinoTabScaffold(
         tabBar: CupertinoTabBar(
+          backgroundColor: const Color(0xEB151822),
+          activeColor: IOSTheme.accentBlue,
+          inactiveColor: IOSTheme.textFaint,
+          border: const Border(top: BorderSide(color: IOSTheme.border, width: 0.8)),
           items: const [
             BottomNavigationBarItem(icon: Icon(CupertinoIcons.photo_on_rectangle), label: '图库'),
             BottomNavigationBarItem(icon: Icon(CupertinoIcons.person_2_fill), label: '群组'),
-            BottomNavigationBarItem(icon: Icon(CupertinoIcons.cloud_upload), label: '备份'),
+            BottomNavigationBarItem(icon: Icon(CupertinoIcons.cloud_upload), label: '备份与设置'),
           ],
         ),
         tabBuilder: (context, index) {

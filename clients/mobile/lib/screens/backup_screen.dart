@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../services/api_client.dart';
 import '../services/hot_update.dart';
+import '../theme/ios_theme.dart';
 import 'local_picker_screen.dart';
 
 class BackupScreen extends StatefulWidget {
@@ -196,17 +197,23 @@ class _BackupScreenState extends State<BackupScreen> {
               ],
             ),
             CupertinoListSection.insetGrouped(
-              header: const Text('热更新与版本升级 (GitHub Release)'),
+              backgroundColor: IOSTheme.bgBase,
+              header: const Text('热更新与版本升级 (GitHub Release)', style: TextStyle(color: IOSTheme.textDim)),
               children: [
                 CupertinoListTile(
-                  title: const Text('检查热更新与 APK 新版本'),
-                  subtitle: Text(_updateInfo),
-                  trailing: const Icon(CupertinoIcons.arrow_down_circle, color: CupertinoColors.activeBlue),
+                  backgroundColor: IOSTheme.bgPanel,
+                  title: const Text('检查热更新与 APK 新版本', style: TextStyle(color: IOSTheme.textPrimary)),
+                  subtitle: Text(_updateInfo, style: const TextStyle(color: IOSTheme.textDim, fontSize: 12)),
+                  trailing: const Icon(CupertinoIcons.arrow_down_circle, color: IOSTheme.accentBlue),
                   onTap: () => _checkUpdate(silent: false),
                 ),
                 CupertinoListTile(
-                  title: const Text('后台静默下载并安装最新 APK'),
-                  subtitle: Text(_downloadingApk ? '下载进度: $_downloadPct%' : (_latestUpdate?.downloadUrl ?? 'https://github.com/liyuliang/meshimage/releases/latest')),
+                  backgroundColor: IOSTheme.bgPanel,
+                  title: const Text('后台静默下载并安装最新 APK', style: TextStyle(color: IOSTheme.textPrimary)),
+                  subtitle: Text(
+                    _downloadingApk ? '下载进度: $_downloadPct%' : (_latestUpdate?.downloadUrl ?? 'https://github.com/liyuliang/meshimage/releases/latest'),
+                    style: const TextStyle(color: IOSTheme.textDim, fontSize: 12),
+                  ),
                   trailing: _downloadingApk ? const CupertinoActivityIndicator() : const CupertinoListTileChevron(),
                   onTap: _downloadingApk
                       ? null

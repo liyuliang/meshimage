@@ -71,6 +71,7 @@ meshimage/
 │
 ├── deploy/                             # 【部署与运维】
 │   ├── ecs-oss-minimal/                # 轻量控制面节点 + 云对象存储一键 Docker Compose 部署模板
+│   ├── k8s/                            # Kubernetes 部署清单（Namespace/PG/meshimage-admin:8080/MyPhoto:8081/Ingress）
 │   └── systemd/                        # 异构节点 Storage Agent 安装与守护进程脚本
 │
 ├── docs/                               # 【设计文档与变更记录】

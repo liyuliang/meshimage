@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:http/http.dart' as http;
+import '../theme/ios_theme.dart';
 
 String normalizeServerUrl(String raw) {
   var v = raw.trim();
@@ -71,78 +72,155 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
     }
   }
 
+  Widget _fieldBox({
+    required String label,
+    required TextEditingController controller,
+    String? placeholder,
+    bool obscureText = false,
+    TextInputType? keyboardType,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: const TextStyle(fontSize: 12, color: IOSTheme.textDim, fontWeight: FontWeight.w500)),
+        const SizedBox(height: 6),
+        CupertinoTextField(
+          controller: controller,
+          placeholder: placeholder,
+          placeholderStyle: const TextStyle(color: IOSTheme.textFaint, fontSize: 13),
+          style: const TextStyle(color: IOSTheme.textPrimary, fontSize: 14),
+          obscureText: obscureText,
+          keyboardType: keyboardType,
+          autocorrect: false,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          decoration: BoxDecoration(
+            color: IOSTheme.bgBase,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: IOSTheme.borderStrong, width: 1),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return CupertinoPageScaffold(
-      navigationBar: const CupertinoNavigationBar(
-        middle: Text('连接 MeshImage 服务器'),
-      ),
-      child: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            const SizedBox(height: 12),
-            const Icon(CupertinoIcons.cloud, size: 56, color: CupertinoColors.activeBlue),
-            const SizedBox(height: 12),
-            const Text(
-              '请填写控制面服务器地址',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              '支持局域网 IP（自动补全 http:// 与 :8080 端口）或域名',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: CupertinoColors.secondaryLabel),
-            ),
-            const SizedBox(height: 20),
-            CupertinoListSection.insetGrouped(
-              header: const Text('服务器与账号'),
-              children: [
-                CupertinoFormRow(
-                  prefix: const Text('服务器'),
-                  child: CupertinoTextField(
-                    controller: _urlCtrl,
-                    placeholder: '192.168.1.100:8080',
-                    keyboardType: TextInputType.url,
-                    autocorrect: false,
-                    clearButtonMode: OverlayVisibilityMode.editing,
+      backgroundColor: IOSTheme.bgBase,
+      child: Stack(
+        children: [
+          Positioned(
+            top: -120,
+            left: 0,
+            right: 0,
+            height: 320,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: Alignment.topCenter,
+                    radius: 0.9,
+                    colors: [IOSTheme.accentBlue.withOpacity(0.18), IOSTheme.bgBase.withOpacity(0)],
                   ),
                 ),
-                CupertinoFormRow(
-                  prefix: const Text('用户名'),
-                  child: CupertinoTextField(
-                    controller: _usernameCtrl,
-                    autocorrect: false,
-                  ),
-                ),
-                CupertinoFormRow(
-                  prefix: const Text('密码'),
-                  child: CupertinoTextField(
-                    controller: _passwordCtrl,
-                    obscureText: true,
-                    placeholder: '初始密码见服务端日志',
-                  ),
-                ),
-              ],
-            ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Text(_error!, style: const TextStyle(color: CupertinoColors.systemRed, fontSize: 13)),
-              ),
-            const SizedBox(height: 16),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: CupertinoButton.filled(
-                onPressed: _checking ? null : _connect,
-                child: _checking
-                    ? const CupertinoActivityIndicator(color: CupertinoColors.white)
-                    : const Text('测试连通并进入相册'),
               ),
             ),
-          ],
-        ),
+          ),
+          SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 400),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(24, 30, 24, 24),
+                    decoration: BoxDecoration(
+                      color: IOSTheme.bgElev,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: IOSTheme.border, width: 1),
+                      boxShadow: [
+                        BoxShadow(
+                          color: CupertinoColors.black.withOpacity(0.38),
+                          blurRadius: 28,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IOSTheme.brandMark(size: 50, radius: 14),
+                        const SizedBox(height: 14),
+                        const Text(
+                          'MeshImage 相册备份',
+                          style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          '连接你的分布式云相册控制面（支持局域网 IP 与域名）',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12, color: IOSTheme.textDim, height: 1.4),
+                        ),
+                        const SizedBox(height: 22),
+                        _fieldBox(
+                          label: '服务器地址',
+                          controller: _urlCtrl,
+                          placeholder: '192.168.1.100:8080',
+                          keyboardType: TextInputType.url,
+                        ),
+                        const SizedBox(height: 14),
+                        _fieldBox(
+                          label: '用户名',
+                          controller: _usernameCtrl,
+                          placeholder: 'admin 或普通用户名',
+                        ),
+                        const SizedBox(height: 14),
+                        _fieldBox(
+                          label: '密码',
+                          controller: _passwordCtrl,
+                          placeholder: '请输入账号密码',
+                          obscureText: true,
+                        ),
+                        if (_error != null) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: IOSTheme.dangerRed.withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: IOSTheme.dangerRed.withOpacity(0.4)),
+                            ),
+                            child: Text(
+                              _error!,
+                              style: const TextStyle(color: IOSTheme.dangerRed, fontSize: 12),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 20),
+                        SizedBox(
+                          width: double.infinity,
+                          child: CupertinoButton(
+                            color: IOSTheme.accentBlue,
+                            borderRadius: BorderRadius.circular(8),
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                            onPressed: _checking ? null : _connect,
+                            child: _checking
+                                ? const CupertinoActivityIndicator(color: CupertinoColors.white)
+                                : const Text(
+                                    '测试连通并进入相册',
+                                    style: TextStyle(color: CupertinoColors.white, fontWeight: FontWeight.w600, fontSize: 15),
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

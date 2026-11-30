@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: meshimage
+resources:
+  - 00-namespace.yaml
+  - 01-config-secret.yaml
+  - 02-postgres.yaml
+  - 03-control-plane.yaml
+  - 04-ingress.yaml

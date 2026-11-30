@@ -1,0 +1,80 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: meshimage-control-plane
+  namespace: meshimage
+  labels:
+    app: meshimage-control-plane
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: meshimage-control-plane
+  template:
+    metadata:
+      labels:
+        app: meshimage-control-plane
+    spec:
+      containers:
+        - name: control-plane
+          image: ghcr.io/liyuliang/meshimage-control-plane:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: admin-http
+              containerPort: 8080
+            - name: myphoto-http
+              containerPort: 8081
+          envFrom:
+            - configMapRef:
+                name: meshimage-config
+            - secretRef:
+                name: meshimage-secrets
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: admin-http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: myphoto-http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 1000m
+              memory: 512Mi
+---
+# 管理员控制台 Web 服务 (meshimage-admin:8080)
+apiVersion: v1
+kind: Service
+metadata:
+  name: meshimage-admin
+  namespace: meshimage
+spec:
+  type: ClusterIP
+  selector:
+    app: meshimage-control-plane
+  ports:
+    - name: admin-http
+      port: 8080
+      targetPort: 8080
+---
+# 普通用户个人相册 Web 服务 (MyPhoto:8081)
+apiVersion: v1
+kind: Service
+metadata:
+  name: myphoto
+  namespace: meshimage
+spec:
+  type: ClusterIP
+  selector:
+    app: meshimage-control-plane
+  ports:
+    - name: myphoto-http
+      port: 8081
+      targetPort: 8081

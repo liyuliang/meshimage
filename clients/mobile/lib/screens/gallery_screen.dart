@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import '../services/api_client.dart';
+import '../theme/ios_theme.dart';
 import 'asset_viewer_screen.dart';
 import 'local_picker_screen.dart';
 
@@ -88,20 +89,59 @@ class _GalleryScreenState extends State<GalleryScreen> {
           if (_error != null)
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text('同步失败: $_error', style: const TextStyle(color: CupertinoColors.systemRed)),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: IOSTheme.dangerRed.withOpacity(0.12),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: IOSTheme.dangerRed.withOpacity(0.4)),
+                  ),
+                  child: Text('同步失败: $_error', style: const TextStyle(color: IOSTheme.dangerRed, fontSize: 13)),
+                ),
               ),
             ),
           if (_assets.isEmpty && !_loading)
-            const SliverFillRemaining(
+            SliverFillRemaining(
               hasScrollBody: false,
               child: Center(
-                child: Text('暂无照片，请下拉刷新或前往“备份”页同步', style: TextStyle(color: CupertinoColors.secondaryLabel)),
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: IOSTheme.card(
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+                    color: IOSTheme.bgElev,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(CupertinoIcons.photo_on_rectangle, size: 42, color: IOSTheme.accentBlue),
+                        const SizedBox(height: 12),
+                        const Text('云端相册暂无备份', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: IOSTheme.textPrimary)),
+                        const SizedBox(height: 6),
+                        const Text('下拉刷新，或点击下方按钮选择本地照片上传', style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
+                        const SizedBox(height: 16),
+                        CupertinoButton(
+                          color: IOSTheme.accentBlue,
+                          borderRadius: BorderRadius.circular(8),
+                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                          onPressed: () async {
+                            final uploaded = await Navigator.of(context).push<int>(
+                              CupertinoPageRoute(
+                                builder: (_) => LocalPickerScreen(api: widget.api, userId: widget.userId),
+                              ),
+                            );
+                            if (uploaded != null && uploaded > 0) _sync();
+                          },
+                          child: const Text('选择照片 / 视频上传', style: TextStyle(color: CupertinoColors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             )
           else
             SliverPadding(
-              padding: const EdgeInsets.all(2),
+              padding: const EdgeInsets.all(8),
               sliver: SliverGrid(
                 delegate: SliverChildBuilderDelegate(
                   (context, index) {
@@ -116,27 +156,40 @@ class _GalleryScreenState extends State<GalleryScreen> {
                           ),
                         ),
                       ),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          Hero(
-                            tag: 'asset-${asset.id}',
-                            child: Image.network(
-                              widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => Container(
-                                color: CupertinoColors.systemGrey5,
-                                child: const Icon(CupertinoIcons.photo, color: CupertinoColors.systemGrey),
-                              ),
-                            ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: IOSTheme.bgElev,
+                            border: Border.all(color: IOSTheme.border, width: 0.8),
+                            borderRadius: BorderRadius.circular(10),
                           ),
-                          if (asset.storageTier == 'ARCHIVE')
-                            const Positioned(
-                              right: 6,
-                              bottom: 6,
-                              child: Icon(CupertinoIcons.snow, color: CupertinoColors.white, size: 16),
-                            ),
-                        ],
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Hero(
+                                tag: 'asset-${asset.id}',
+                                child: Image.network(
+                                  widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => Container(
+                                    color: IOSTheme.bgElev,
+                                    child: const Icon(CupertinoIcons.photo, color: IOSTheme.textFaint),
+                                  ),
+                                ),
+                              ),
+                              if (asset.storageTier == 'ARCHIVE')
+                                Positioned(
+                                  right: 6,
+                                  bottom: 6,
+                                  child: IOSTheme.frostedPill(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                    child: const Icon(CupertinoIcons.snow, color: IOSTheme.archiveAmber, size: 12),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
                       ),
                     );
                   },
@@ -144,8 +197,8 @@ class _GalleryScreenState extends State<GalleryScreen> {
                 ),
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 3,
-                  mainAxisSpacing: 2,
-                  crossAxisSpacing: 2,
+                  mainAxisSpacing: 6,
+                  crossAxisSpacing: 6,
                 ),
               ),
             ),
