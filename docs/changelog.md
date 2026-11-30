@@ -4,6 +4,17 @@
 
 ---
 
+## 2026-11-30（修复 APK 未持久化 JWT 导致 401 同步失败，新增退出登录入口，发布 v1.0.2）
+
+### 变更内容
+- `clients/mobile/lib/main.dart`：持久化 `meshimage_jwt_token`；启动时若缺少有效 Token 自动回到服务器登录页进行密码/JWT 认证。
+- `clients/mobile/lib/screens/backup_screen.dart`：新增「退出登录 / 重新认证」入口。
+
+### 验证结果
+- `make all && make build-mobile` 全部 PASS，已发布 GitHub Release `v1.0.2`。
+
+---
+
 ## 2026-11-30（AGENTS.md 关联 git.md/ui.md、APK 跳转 GitHub Release 下载、双端热更新与点击更新）
 
 ### 变更内容

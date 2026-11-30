@@ -22,11 +22,12 @@ class _MeshImageAppState extends State<MeshImageApp> {
   static const _keyUrl = 'meshimage_server_url';
   static const _keyUserId = 'meshimage_user_id';
   static const _keyUsername = 'meshimage_username';
+  static const _keyToken = 'meshimage_jwt_token';
 
   bool _loaded = false;
   String? _serverUrl;
   int _userId = 1;
-  String _username = 'mobile';
+  String _username = 'admin';
   MeshImageApiClient? _api;
 
   @override
@@ -39,25 +40,27 @@ class _MeshImageAppState extends State<MeshImageApp> {
     final prefs = await SharedPreferences.getInstance();
     final savedUrl = prefs.getString(_keyUrl);
     final savedUid = prefs.getInt(_keyUserId) ?? 1;
-    final savedName = prefs.getString(_keyUsername) ?? 'mobile';
+    final savedName = prefs.getString(_keyUsername) ?? 'admin';
+    final savedToken = prefs.getString(_keyToken) ?? '';
     setState(() {
       _serverUrl = (savedUrl != null && savedUrl.isNotEmpty) ? savedUrl : null;
       _userId = savedUid;
       _username = savedName;
-      if (_serverUrl != null) {
-        _api = MeshImageApiClient(baseUrl: _serverUrl!);
+      if (_serverUrl != null && savedToken.isNotEmpty) {
+        _api = MeshImageApiClient(baseUrl: _serverUrl!, token: savedToken);
       }
       _loaded = true;
     });
   }
 
   Future<void> _saveAndConnect(String url, int userId, String username, String password) async {
+    final api = MeshImageApiClient(baseUrl: url);
+    final tok = await api.login(userId: userId, username: username, password: password);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyUrl, url);
     await prefs.setInt(_keyUserId, userId);
     await prefs.setString(_keyUsername, username);
-    final api = MeshImageApiClient(baseUrl: url);
-    await api.login(userId: userId, username: username, password: password);
+    await prefs.setString(_keyToken, tok);
     setState(() {
       _serverUrl = url;
       _userId = userId;
@@ -66,7 +69,9 @@ class _MeshImageAppState extends State<MeshImageApp> {
     });
   }
 
-  void _resetServer() {
+  Future<void> _resetServer() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_keyToken);
     setState(() {
       _api = null;
     });

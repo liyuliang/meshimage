@@ -156,6 +156,10 @@ class _BackupScreenState extends State<BackupScreen> {
                   trailing: const CupertinoListTileChevron(),
                   onTap: widget.onChangeServer,
                 ),
+                CupertinoListTile(
+                  title: const Text('退出登录 / 重新认证', style: TextStyle(color: CupertinoColors.systemRed)),
+                  onTap: widget.onChangeServer,
+                ),
               ],
             ),
             CupertinoListSection.insetGrouped(
