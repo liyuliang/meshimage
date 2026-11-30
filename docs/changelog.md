@@ -16,9 +16,9 @@
   - `server/internal/gateway/native/router.go`：完善基于上下文的用户角色与资源归属隔离：
     - 管理接口（`/api/v1/nodes/*`、`/api/v1/cluster/reconcile`、`/api/v1/objects`、`/api/v1/external-storages*`、`PUT /api/v1/app/hot-config`、`PUT /app/v1/auth/oidc/config`、`/api/v1/admin/users*`）严格校验 `role == "admin"`，普通用户返回 `403 Forbidden`。
     - 相册/媒体接口（`/app/v1/albums/sync`、`/app/v1/backup/commit`、`/app/v1/assets/batch-delete`、`/media/v1/assets/{id}/{variant}`）强制绑定已认证用户 `ID` 与归属权校验，配额超限返回 `413`。
-- **双 Web 端界面重构**：
-  - `meshimage-admin`（`GET /`，`server/internal/gateway/native/ui/index.html`）：仅限管理员登录，新增「用户管理 (Users)」面板（创建用户、查看已用/配额、动态分配 GB 空间、切换 `admin`/`user` 角色）。
-  - `MyPhoto`（`GET /myphoto`，`server/internal/gateway/native/ui/myphoto.html`）：遵循 CloudShelf Design System 的专用普通用户云相册端，支持 Logto OIDC 与账号密码登录，展示个人 5 GB 空间进度条、照片/视频/实况/截屏分类筛选、原图大图与视频在线播放、网页补传与批量删除，严格隔离仅查看本人备份媒体。
+- **双 Web 端端口完全隔离 & 初始管理员密码存 PostgreSQL**：
+  - `server/cmd/control-plane/main.go` & `server/internal/control/config/yaml.go`：移除本地磁盘 `data/initial-admin.txt` 明文文件写入，初始管理员密码哈希直接持久化至 PostgreSQL `users` 表（并在 `system_configs` 记录 `auth.initial_admin_id`）；新增独立监听端口 `MESHIMAGE_MYPHOTO_ADDR`（默认 `:8081`）。
+  - `server/internal/gateway/native/router.go`：新增 `NewMyPhotoRouter` 仅在 `:8081` 根路径 `/` 提供 `MyPhoto` 普通用户端及个人媒体接口，管理接口在 `:8081` 全部返回 `404`；`:8080` 仅服务 `meshimage-admin`。
 - **文档同步**：同步更新 `docs/roadmap.md`、`docs/structure.md`、`docs/app.md` 与 `docs/changelog.md`。
 
 ### 验证结果

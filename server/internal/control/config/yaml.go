@@ -8,6 +8,10 @@ import (
 
 // AppYAMLConfig represents optional local YAML configuration (e.g. config.yaml).
 type AppYAMLConfig struct {
+	Server struct {
+		AdminAddr   string `yaml:"admin_addr"`
+		MyPhotoAddr string `yaml:"myphoto_addr"`
+	} `yaml:"server"`
 	OSS struct {
 		Key      string `yaml:"key"`
 		Secret   string `yaml:"secret"`

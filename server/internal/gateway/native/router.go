@@ -65,8 +65,17 @@ func NewRouterWithConfig(nodes *node.Manager, svc *migrator.Service, invites *no
 	})
 }
 
-// NewRouterWithOptions builds the HTTP handler with full options including strict auth enforcement.
+// NewRouterWithOptions builds the HTTP handler for meshimage-admin (:8080) with full options including strict auth enforcement.
 func NewRouterWithOptions(opts RouterOptions) http.Handler {
+	return newGatewayRouter(opts, false)
+}
+
+// NewMyPhotoRouter builds the HTTP handler for the dedicated MyPhoto user web port (e.g. :8081).
+func NewMyPhotoRouter(opts RouterOptions) http.Handler {
+	return newGatewayRouter(opts, true)
+}
+
+func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 	nodes := opts.Nodes
 	svc := opts.Migrator
 	invites := opts.Invites
@@ -96,10 +105,12 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 		}
 	}
 
-	mux.HandleFunc("GET /{$}", serveUI("ui/index.html"))
-	mux.HandleFunc("GET /myphoto", serveUI("ui/myphoto.html"))
-	mux.HandleFunc("GET /myphoto/{$}", serveUI("ui/myphoto.html"))
-	mux.HandleFunc("GET /objects", serveUI("ui/objects.html"))
+	if isMyPhoto {
+		mux.HandleFunc("GET /{$}", serveUI("ui/myphoto.html"))
+	} else {
+		mux.HandleFunc("GET /{$}", serveUI("ui/index.html"))
+		mux.HandleFunc("GET /objects", serveUI("ui/objects.html"))
+	}
 
 	type authUserCtxKey struct{}
 	withAuthUser := func(ctx context.Context, u *album.User) context.Context {
@@ -1542,19 +1553,33 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
+		if isMyPhoto {
+			isAdminOnlyPath := p == "/objects" ||
+				strings.HasPrefix(p, "/api/v1/nodes") ||
+				strings.HasPrefix(p, "/api/v1/cluster") ||
+				strings.HasPrefix(p, "/api/v1/external-storages") ||
+				strings.HasPrefix(p, "/api/v1/admin/") ||
+				(p == "/api/v1/objects" && r.Method == http.MethodGet) ||
+				(p == "/app/v1/auth/oidc/config" && r.Method == http.MethodPut) ||
+				(p == "/api/v1/app/hot-config" && r.Method == http.MethodPut) ||
+				strings.HasPrefix(p, "/s3/") ||
+				strings.HasPrefix(p, "/oss/")
+			if isAdminOnlyPath {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "not available on myphoto user port"})
+				return
+			}
+		}
 		isPublic := p == "/" ||
-			p == "/myphoto" ||
-			p == "/myphoto/" ||
-			p == "/objects" ||
+			(!isMyPhoto && p == "/objects") ||
 			p == "/healthz" ||
 			p == "/api/v1/app/update" ||
 			strings.HasPrefix(p, "/downloads/") ||
 			p == "/app/v1/auth/login" ||
 			p == "/app/v1/auth/oidc/config" ||
 			p == "/app/v1/auth/oidc/callback" ||
-			p == "/api/v1/nodes/join" ||
-			p == "/api/v1/nodes/register" ||
-			(strings.HasPrefix(p, "/api/v1/nodes/") && strings.HasSuffix(p, "/heartbeat"))
+			(!isMyPhoto && (p == "/api/v1/nodes/join" ||
+				p == "/api/v1/nodes/register" ||
+				(strings.HasPrefix(p, "/api/v1/nodes/") && strings.HasSuffix(p, "/heartbeat"))))
 
 		if isPublic {
 			mux.ServeHTTP(w, r)

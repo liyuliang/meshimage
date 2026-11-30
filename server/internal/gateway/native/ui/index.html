@@ -85,7 +85,7 @@
       <span class="subtitle">分布式存储节点 · 多云对象存储 · 用户与配额管理</span>
     </div>
     <div style="display:flex;align-items:center;gap:10px">
-      <a href="/myphoto" class="btn" style="text-decoration:none">MyPhoto 用户相册</a>
+      <a id="myphotoNavLink" href="#" onclick="window.open(location.protocol+'//'+location.hostname+':8081/','_blank');return false;" class="btn" style="text-decoration:none">MyPhoto 用户相册 (:8081)</a>
       <span id="currentUserBadge" class="badge">未登录</span>
       <button id="logoutBtn" class="btn danger hidden" onclick="logout()">退出登录</button>
     </div>
@@ -95,14 +95,14 @@
     <div class="card" style="width:100%;max-width:380px;margin:0">
       <h3 style="margin-bottom:14px">登录 meshimage-admin 管理控制台</h3>
       <div class="form-col"><label>管理员用户名</label><input id="loginUsername" type="text" value="admin" /></div>
-      <div class="form-col"><label>密码（首次启动见服务端日志或 data/initial-admin.txt）</label><input id="loginPassword" type="password" placeholder="请输入密码" /></div>
+      <div class="form-col"><label>密码（首次启动已写入 PostgreSQL，初始密码见服务端日志）</label><input id="loginPassword" type="password" placeholder="请输入密码" /></div>
       <div id="loginError" class="status-line" style="color:#dc2626"></div>
       <div class="form-row" style="margin-top:8px">
         <button class="btn accent" style="flex:1" onclick="doPasswordLogin()">管理员登录</button>
         <button class="btn primary" onclick="doLogtoLogin()">Logto OIDC 登录</button>
       </div>
       <div class="status-line" style="margin-top:12px;text-align:center">
-        普通用户请前往 <a href="/myphoto" style="color:#0064c8;font-weight:600">MyPhoto 个人相册端</a>
+        普通用户请前往 <a href="#" onclick="location.href=location.protocol+'//'+location.hostname+':8081/';return false;" style="color:#0064c8;font-weight:600">MyPhoto 个人相册端 (:8081)</a>
       </div>
     </div>
   </div>
@@ -752,7 +752,7 @@
         if (me.role !== 'admin') {
           authToken = '';
           localStorage.removeItem('meshimage_jwt');
-          showLoginGate(`账号 ${me.username} 为普通用户（5GB），无权访问 meshimage-admin，请前往 /myphoto 查看个人相册。`);
+          showLoginGate(`账号 ${me.username} 为普通用户（5GB），无权访问 meshimage-admin，请前往 :8081 访问 MyPhoto 个人相册。`);
           return;
         }
         hideLoginGate((me.username || 'admin') + ' (admin)');

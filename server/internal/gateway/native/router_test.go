@@ -310,12 +310,25 @@ func TestRoleIsolationAndQuota(t *testing.T) {
 
 	c := srv.Client()
 
-	// MyPhoto HTML shell must be reachable publicly
-	myphotoResp, err := c.Get(srv.URL + "/myphoto")
+	myphotoSrv := httptest.NewServer(NewMyPhotoRouter(RouterOptions{
+		Nodes:       nodes,
+		Migrator:    mig,
+		App:         appSvc,
+		RequireAuth: true,
+	}))
+	defer myphotoSrv.Close()
+
+	// MyPhoto dedicated port HTML shell must be reachable publicly at /
+	myphotoResp, err := c.Get(myphotoSrv.URL + "/")
 	if err != nil || myphotoResp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /myphoto failed: err=%v status=%v", err, myphotoResp)
+		t.Fatalf("GET / on myphoto port failed: err=%v status=%v", err, myphotoResp)
 	}
 	_ = myphotoResp.Body.Close()
+
+	// Admin endpoints must not be exposed on the MyPhoto user port
+	if resp, err := c.Get(myphotoSrv.URL + "/api/v1/nodes"); err != nil || resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for /api/v1/nodes on myphoto port, got err=%v status=%v", err, resp)
+	}
 
 	login := func(username, password string) string {
 		body, _ := json.Marshal(map[string]string{"username": username, "password": password})

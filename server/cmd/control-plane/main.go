@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"time"
 
@@ -37,6 +36,11 @@ func main() {
 	}
 
 	yamlCfg, _ := config.LoadYAMLConfig(envOr("MESHIMAGE_CONFIG", "../config.yaml"))
+
+	if addr == ":8080" && yamlCfg.Server.AdminAddr != "" {
+		addr = yamlCfg.Server.AdminAddr
+	}
+	myphotoAddr := envOr("MESHIMAGE_MYPHOTO_ADDR", envOrVal(yamlCfg.Server.MyPhotoAddr, ":8081"))
 
 	dsn := os.Getenv("MESHIMAGE_DSN")
 	if dsn == "" {
@@ -93,6 +97,8 @@ func main() {
 		appSvc = album.NewService()
 	}
 
+	cfgMgr := config.NewManager(os.Getenv("MESHIMAGE_MASTER_KEY"), db)
+
 	if appSvc.UserCount() == 0 {
 		adminPass := os.Getenv("MESHIMAGE_ADMIN_PASSWORD")
 		if adminPass == "" {
@@ -100,14 +106,15 @@ func main() {
 			_, _ = rand.Read(buf)
 			adminPass = "Mesh@" + hex.EncodeToString(buf)
 		}
-		if created, u, err := appSvc.EnsureInitialAdmin("admin", adminPass, 50*1024*1024*1024); err == nil && created {
-			log.Printf("[INIT] created initial admin account: username=%s password=%s (id=%d)", u.Username, adminPass, u.ID)
-			_ = os.MkdirAll("data", 0o755)
-			_ = os.WriteFile(filepath.Join("data", "initial-admin.txt"), []byte("username="+u.Username+"\npassword="+adminPass+"\n"), 0o600)
+		if created, u, err := appSvc.EnsureInitialAdmin("admin", adminPass, album.DefaultAdminQuotaBytes); err == nil && created {
+			if db != nil {
+				cfgMgr.SetConfig("auth.initial_admin_id", strconv.FormatInt(u.ID, 10), "string", "Initial admin user ID stored in PostgreSQL users table")
+				log.Printf("[INIT] created initial admin account in PostgreSQL (users.password_hash): username=%s password=%s (id=%d)", u.Username, adminPass, u.ID)
+			} else {
+				log.Printf("[INIT] created initial admin account (in-memory, set MESHIMAGE_DSN to persist in PostgreSQL): username=%s password=%s (id=%d)", u.Username, adminPass, u.ID)
+			}
 		}
 	}
-
-	cfgMgr := config.NewManager(os.Getenv("MESHIMAGE_MASTER_KEY"), db)
 	if ep := envOr("MESHIMAGE_LOGTO_ENDPOINT", yamlCfg.Logto.Endpoint); ep != "" {
 		cfgMgr.SetConfig("logto.endpoint", ep, "string", "Logto OIDC endpoint")
 		cfgMgr.SetConfig("logto.app_id", envOr("MESHIMAGE_LOGTO_APP_ID", yamlCfg.Logto.AppID), "string", "Logto App ID")
@@ -150,16 +157,22 @@ func main() {
 		}
 	}
 
+	routerOpts := native.RouterOptions{
+		Nodes:       nodes,
+		Migrator:    svc,
+		Invites:     invites,
+		App:         appSvc,
+		Config:      cfgMgr,
+		RequireAuth: true,
+	}
 	srv := &http.Server{
-		Addr: addr,
-		Handler: native.NewRouterWithOptions(native.RouterOptions{
-			Nodes:       nodes,
-			Migrator:    svc,
-			Invites:     invites,
-			App:         appSvc,
-			Config:      cfgMgr,
-			RequireAuth: true,
-		}),
+		Addr:              addr,
+		Handler:           native.NewRouterWithOptions(routerOpts),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	myphotoSrv := &http.Server{
+		Addr:              myphotoAddr,
+		Handler:           native.NewMyPhotoRouter(routerOpts),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -206,7 +219,14 @@ func main() {
 		}
 	}()
 
-	log.Printf("meshimage control-plane listening on %s", addr)
+	go func() {
+		log.Printf("MyPhoto user web listening on %s", myphotoAddr)
+		if err := myphotoSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("myphoto server error: %v", err)
+		}
+	}()
+
+	log.Printf("meshimage-admin control-plane listening on %s", addr)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("server error: %v", err)
 	}

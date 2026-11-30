@@ -92,8 +92,8 @@
 - [x] **严格权限与数据隔离**：
   - 集群节点、多云对象存储、Logto 配置、用户管理等后台接口严格校验 `role == "admin"`，普通用户访问返回 `403 Forbidden`。
   - 相册同步、媒体预览/下载、备份提交与删除严格绑定当前登录用户 `ID` 与资产归属权，配额超限返回 `413`。
-- [x] **双 Web 前端**：
-  - `meshimage-admin`（`GET /`）：管理员专属控制台（含节点、多云存储、对象、APK 下载、用户管理与 Logto 配置）。
-  - `MyPhoto`（`GET /myphoto`）：普通用户专属个人云相册端，仅查看与管理本人在 APK / Web 备份的照片与视频，实时展示 5 GB 空间使用进度。
+- [x] **双 Web 前端与独立端口部署**：
+  - `meshimage-admin`（`:8080` / `GET /`）：管理员专属控制台（含节点、多云存储、对象、APK 下载、用户管理与 Logto 配置）；初始管理员账号与密码哈希持久化至 PostgreSQL `users` 表。
+  - `MyPhoto`（`:8081` / `GET /`）：独立端口部署的普通用户专属个人云相册端，仅暴露个人相册/媒体接口（管理接口返回 404），支持 5 GB 空间进度条与照片/视频在线管理。
 - [x] **CI/CD 与版本校验**：
   - 禁止本地构建 APK，统一由 GitHub Actions 自动构建并发布至 GitHub Releases；服务端 `/api/v1/app/update` 基于 GitHub Releases `.meta.json` 做 SemVer 版本号大小比较。
