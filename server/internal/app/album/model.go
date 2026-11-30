@@ -34,15 +34,16 @@ const (
 
 // User represents an album application user.
 type User struct {
-	ID         int64     `json:"id"`
-	Username   string    `json:"username"`
-	OIDCSub    string    `json:"oidc_sub,omitempty"`
-	Email      string    `json:"email,omitempty"`
-	AvatarURL  string    `json:"avatar_url,omitempty"`
-	Role       string    `json:"role,omitempty"`
-	QuotaBytes int64     `json:"quota_bytes"`
-	UsedBytes  int64     `json:"used_bytes"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID           int64     `json:"id"`
+	Username     string    `json:"username"`
+	PasswordHash string    `json:"-"`
+	OIDCSub      string    `json:"oidc_sub,omitempty"`
+	Email        string    `json:"email,omitempty"`
+	AvatarURL    string    `json:"avatar_url,omitempty"`
+	Role         string    `json:"role,omitempty"`
+	QuotaBytes   int64     `json:"quota_bytes"`
+	UsedBytes    int64     `json:"used_bytes"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 // Group represents a shared photo album group (e.g. family album).

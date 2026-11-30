@@ -4,6 +4,19 @@
 
 ---
 
+## 2026-11-30（8080 控制台强制登录守卫、退出登录与首次初始化自动生成管理员账号）
+
+### 变更内容
+- `server/internal/app/album/model.go` & `service.go`：新增 `PasswordHash`、加盐 SHA-256 密码校验 `VerifyPassword` 与 `EnsureInitialAdmin`。
+- `server/cmd/control-plane/main.go`：首次启动检测到 0 个用户时自动生成 `admin` 账号与随机强密码（打印到启动日志并写入 `server/data/initial-admin.txt`），同时启用 `RequireAuth: true`。
+- `server/internal/gateway/native/router.go`：对 `/api/v1/*`、`/app/v1/*`、`/media/v1/*` 强制校验 Bearer JWT/OIDC（放行登录、OIDC 回调、APK 下载与 Storage Agent 心跳注册）。
+- `server/internal/gateway/native/ui/index.html` & `clients/mobile/`：控制台新增强制登录遮罩与「退出登录」按钮，APK 服务器连接页新增密码输入框。
+
+### 验证结果
+- `make all && make build-mobile` 全部 PASS，控制面、节点、Git 推送与 GitHub Release `v1.0.0` 已同步更新。
+
+---
+
 ## 2026-11-30（Phase 5 完成：Logto OIDC 账号系统全端落地，Roadmap 100% 完成）
 
 ### 变更内容

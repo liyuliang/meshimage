@@ -1,10 +1,15 @@
 package album
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/bits"
+	"strings"
 	"sync"
 	"time"
 )
@@ -82,13 +87,13 @@ func NewServiceWithDB(db *sql.DB) (*Service, error) {
 		return s, nil
 	}
 
-	uRows, err := db.Query(`SELECT id, username, COALESCE(oidc_sub,''), COALESCE(email,''), COALESCE(avatar_url,''), COALESCE(role,'member'), quota_bytes, used_bytes, created_at FROM users`)
+	uRows, err := db.Query(`SELECT id, username, COALESCE(password_hash,''), COALESCE(oidc_sub,''), COALESCE(email,''), COALESCE(avatar_url,''), COALESCE(role,'member'), quota_bytes, used_bytes, created_at FROM users`)
 	if err != nil {
 		return nil, err
 	}
 	for uRows.Next() {
 		var u User
-		if err := uRows.Scan(&u.ID, &u.Username, &u.OIDCSub, &u.Email, &u.AvatarURL, &u.Role, &u.QuotaBytes, &u.UsedBytes, &u.CreatedAt); err != nil {
+		if err := uRows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.OIDCSub, &u.Email, &u.AvatarURL, &u.Role, &u.QuotaBytes, &u.UsedBytes, &u.CreatedAt); err != nil {
 			_ = uRows.Close()
 			return nil, err
 		}
@@ -234,6 +239,108 @@ func (s *Service) GetUser(id int64) (*User, error) {
 	}
 	cp := *u
 	return &cp, nil
+}
+
+// UserCount returns the number of registered users.
+func (s *Service) UserCount() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.users)
+}
+
+// EnsureInitialAdmin creates an initial admin account with a salted password hash if no users exist.
+func (s *Service) EnsureInitialAdmin(username, passwordPlain string, quotaBytes int64) (bool, *User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.users) > 0 {
+		for _, u := range s.users {
+			if u.Role == "admin" || u.Username == username {
+				cp := *u
+				return false, &cp, nil
+			}
+		}
+		return false, nil, nil
+	}
+	if username == "" {
+		username = "admin"
+	}
+	if quotaBytes <= 0 {
+		quotaBytes = 50 * 1024 * 1024 * 1024
+	}
+	hash, err := hashPassword(passwordPlain)
+	if err != nil {
+		return false, nil, err
+	}
+	id := s.nextUserID
+	s.nextUserID++
+	u := &User{
+		ID:           id,
+		Username:     username,
+		PasswordHash: hash,
+		Role:         "admin",
+		QuotaBytes:   quotaBytes,
+		CreatedAt:    time.Now().UTC(),
+	}
+	if s.db != nil {
+		err := s.db.QueryRow(
+			`INSERT INTO users (username, password_hash, role, quota_bytes, used_bytes) VALUES ($1,$2,$3,$4,0) RETURNING id`,
+			u.Username, u.PasswordHash, u.Role, u.QuotaBytes,
+		).Scan(&u.ID)
+		if err != nil {
+			return false, nil, err
+		}
+		if u.ID >= s.nextUserID {
+			s.nextUserID = u.ID + 1
+		}
+	}
+	s.users[u.ID] = u
+	cp := *u
+	return true, &cp, nil
+}
+
+// VerifyPassword checks username + plaintext password against stored salted SHA-256 hash.
+func (s *Service) VerifyPassword(username, passwordPlain string) (*User, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, u := range s.users {
+		if u.Username == username {
+			if u.PasswordHash == "" {
+				return nil, ErrInvalidInput
+			}
+			if !checkPassword(passwordPlain, u.PasswordHash) {
+				return nil, ErrPermissionDenied
+			}
+			cp := *u
+			return &cp, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
+func hashPassword(plain string) (string, error) {
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(append(salt, []byte(plain)...))
+	return "sha256$" + hex.EncodeToString(salt) + "$" + hex.EncodeToString(sum[:]), nil
+}
+
+func checkPassword(plain, encoded string) bool {
+	parts := strings.Split(encoded, "$")
+	if len(parts) != 3 || parts[0] != "sha256" {
+		return false
+	}
+	salt, err := hex.DecodeString(parts[1])
+	if err != nil {
+		return false
+	}
+	expected, err := hex.DecodeString(parts[2])
+	if err != nil {
+		return false
+	}
+	sum := sha256.Sum256(append(salt, []byte(plain)...))
+	return subtle.ConstantTimeCompare(sum[:], expected) == 1
 }
 
 // FindOrCreateByOIDC maps a Logto OIDC `sub` claim to a local User (JIT provisioning).

@@ -51,17 +51,13 @@ class _MeshImageAppState extends State<MeshImageApp> {
     });
   }
 
-  Future<void> _saveAndConnect(String url, int userId, String username) async {
+  Future<void> _saveAndConnect(String url, int userId, String username, String password) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyUrl, url);
     await prefs.setInt(_keyUserId, userId);
     await prefs.setString(_keyUsername, username);
     final api = MeshImageApiClient(baseUrl: url);
-    try {
-      await api.login(userId: userId, username: username);
-    } catch (_) {
-      // Allow entering gallery even if auth endpoint is optional.
-    }
+    await api.login(userId: userId, username: username, password: password);
     setState(() {
       _serverUrl = url;
       _userId = userId;

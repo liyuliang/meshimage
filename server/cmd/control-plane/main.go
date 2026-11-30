@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -88,7 +91,20 @@ func main() {
 			MinFreeBytes:       minFreeBytes,
 		})
 		appSvc = album.NewService()
-		_, _ = appSvc.CreateUser("admin", 50*1024*1024*1024)
+	}
+
+	if appSvc.UserCount() == 0 {
+		adminPass := os.Getenv("MESHIMAGE_ADMIN_PASSWORD")
+		if adminPass == "" {
+			buf := make([]byte, 6)
+			_, _ = rand.Read(buf)
+			adminPass = "Mesh@" + hex.EncodeToString(buf)
+		}
+		if created, u, err := appSvc.EnsureInitialAdmin("admin", adminPass, 50*1024*1024*1024); err == nil && created {
+			log.Printf("[INIT] created initial admin account: username=%s password=%s (id=%d)", u.Username, adminPass, u.ID)
+			_ = os.MkdirAll("data", 0o755)
+			_ = os.WriteFile(filepath.Join("data", "initial-admin.txt"), []byte("username="+u.Username+"\npassword="+adminPass+"\n"), 0o600)
+		}
 	}
 
 	cfgMgr := config.NewManager(os.Getenv("MESHIMAGE_MASTER_KEY"), db)
@@ -135,8 +151,15 @@ func main() {
 	}
 
 	srv := &http.Server{
-		Addr:              addr,
-		Handler:           native.NewRouterWithConfig(nodes, svc, invites, appSvc, cfgMgr),
+		Addr: addr,
+		Handler: native.NewRouterWithOptions(native.RouterOptions{
+			Nodes:       nodes,
+			Migrator:    svc,
+			Invites:     invites,
+			App:         appSvc,
+			Config:      cfgMgr,
+			RequireAuth: true,
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

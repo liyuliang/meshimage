@@ -40,10 +40,10 @@ export class MeshImageClient {
   }
 
   // Auth & Users
-  login(userId, username, deviceId = 'web-console') {
+  login(userId, username, deviceId = 'web-console', password = '') {
     return this.request('/app/v1/auth/login', {
       method: 'POST',
-      json: { user_id: Number(userId), username, device_id: deviceId },
+      json: { user_id: Number(userId), username, password, device_id: deviceId },
     });
   }
 

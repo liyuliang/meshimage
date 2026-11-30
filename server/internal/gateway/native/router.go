@@ -27,17 +27,49 @@ import (
 //go:embed ui/*.html
 var uiFS embed.FS
 
+// RouterOptions configures the native HTTP gateway.
+type RouterOptions struct {
+	Nodes       *node.Manager
+	Migrator    *migrator.Service
+	Invites     *node.InviteManager
+	App         *album.Service
+	Config      *config.Manager
+	RequireAuth bool
+}
+
 // NewRouter builds the HTTP handler for the native REST gateway, node management, and album app endpoints.
 func NewRouter(nodes *node.Manager, svc *migrator.Service, invites *node.InviteManager, apps ...*album.Service) http.Handler {
 	var appSvc *album.Service
 	if len(apps) > 0 && apps[0] != nil {
 		appSvc = apps[0]
 	}
-	return NewRouterWithConfig(nodes, svc, invites, appSvc, nil)
+	return NewRouterWithOptions(RouterOptions{
+		Nodes:    nodes,
+		Migrator: svc,
+		Invites:  invites,
+		App:      appSvc,
+	})
 }
 
 // NewRouterWithConfig builds the HTTP handler with an explicit config/credential manager for external OSS/S3 management.
 func NewRouterWithConfig(nodes *node.Manager, svc *migrator.Service, invites *node.InviteManager, appSvc *album.Service, cfgMgr *config.Manager) http.Handler {
+	return NewRouterWithOptions(RouterOptions{
+		Nodes:    nodes,
+		Migrator: svc,
+		Invites:  invites,
+		App:      appSvc,
+		Config:   cfgMgr,
+	})
+}
+
+// NewRouterWithOptions builds the HTTP handler with full options including strict auth enforcement.
+func NewRouterWithOptions(opts RouterOptions) http.Handler {
+	nodes := opts.Nodes
+	svc := opts.Migrator
+	invites := opts.Invites
+	appSvc := opts.App
+	cfgMgr := opts.Config
+
 	mux := http.NewServeMux()
 	if invites == nil {
 		invites = node.NewInviteManager()
@@ -546,18 +578,31 @@ func NewRouterWithConfig(nodes *node.Manager, svc *migrator.Service, invites *no
 		var req struct {
 			UserID   int64  `json:"user_id"`
 			Username string `json:"username"`
+			Password string `json:"password"`
 			DeviceID string `json:"device_id"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Username == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "username is required"})
 			return
 		}
-		tok, err := jwtMgr.Issue(req.UserID, req.Username, req.DeviceID)
+		uid := req.UserID
+		if opts.RequireAuth || req.Password != "" {
+			u, err := appSvc.VerifyPassword(req.Username, req.Password)
+			if err != nil {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid username or password"})
+				return
+			}
+			uid = u.ID
+		}
+		tok, err := jwtMgr.Issue(uid, req.Username, req.DeviceID)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"token": tok})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"token":   tok,
+			"user_id": uid,
+		})
 	})
 
 	mux.HandleFunc("POST /app/v1/backup/upload-init", func(w http.ResponseWriter, r *http.Request) {
@@ -1202,7 +1247,52 @@ func NewRouterWithConfig(nodes *node.Manager, svc *migrator.Service, invites *no
 	mux.Handle("/s3/", http.StripPrefix("/s3", s3adapter.NewHandler(svc, 2)))
 	mux.Handle("/oss/", http.StripPrefix("/oss", ossadapter.NewHandler(svc, 2)))
 
-	return mux
+	if !opts.RequireAuth {
+		return mux
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		isPublic := p == "/" ||
+			p == "/objects" ||
+			p == "/healthz" ||
+			strings.HasPrefix(p, "/downloads/") ||
+			p == "/app/v1/auth/login" ||
+			p == "/app/v1/auth/oidc/config" ||
+			p == "/app/v1/auth/oidc/callback" ||
+			p == "/api/v1/nodes/join" ||
+			p == "/api/v1/nodes/register" ||
+			(strings.HasPrefix(p, "/api/v1/nodes/") && strings.HasSuffix(p, "/heartbeat"))
+
+		if isPublic {
+			mux.ServeHTTP(w, r)
+			return
+		}
+
+		authHdr := r.Header.Get("Authorization")
+		tok := ""
+		if strings.HasPrefix(authHdr, "Bearer ") {
+			tok = strings.TrimSpace(strings.TrimPrefix(authHdr, "Bearer "))
+		} else if qTok := r.URL.Query().Get("token"); qTok != "" {
+			tok = qTok
+		}
+		if tok == "" {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+			return
+		}
+		if _, err := jwtMgr.Verify(tok); err == nil {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		v := loadLogtoVerifier()
+		if v.Enabled() {
+			if _, err := v.VerifyToken(r.Context(), tok); err == nil {
+				mux.ServeHTTP(w, r)
+				return
+			}
+		}
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired token"})
+	})
 }
 
 func writeStream(w http.ResponseWriter, rc interface{ Read([]byte) (int, error) }) (int64, error) {
