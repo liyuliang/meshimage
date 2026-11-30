@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-11-30（移除 APK 登录页冗余用户 ID 输入框，登录自动解析 user_id）
+
+### 变更内容
+- `clients/mobile/lib/screens/server_setup_screen.dart`、`lib/services/api_client.dart`、`lib/main.dart`：移除「用户 ID」输入框，仅需填写服务器地址、用户名与密码，登录后自动使用服务端返回的 `user_id`。
+
+### 验证结果
+- `flutter test`（3/3 用例）通过并推送 `main` 触发 GitHub Actions 自动打包。
+
+---
+
 ## 2026-11-30（APK 应用内后台静默下载与系统安装器拉起，免跳转浏览器）
 
 ### 变更内容

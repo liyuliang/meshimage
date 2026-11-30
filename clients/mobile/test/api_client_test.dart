@@ -40,8 +40,8 @@ void main() {
     });
 
     final api = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', client: mock);
-    final tok = await api.login(userId: 1, username: 'ios-user');
-    expect(tok, 'jwt-123');
+    final loginRes = await api.login(username: 'ios-user');
+    expect(loginRes.token, 'jwt-123');
 
     final assets = await api.syncAlbums(userId: 1);
     expect(assets.length, 1);

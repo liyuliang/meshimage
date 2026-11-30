@@ -53,17 +53,17 @@ class _MeshImageAppState extends State<MeshImageApp> {
     });
   }
 
-  Future<void> _saveAndConnect(String url, int userId, String username, String password) async {
+  Future<void> _saveAndConnect(String url, String username, String password) async {
     final api = MeshImageApiClient(baseUrl: url);
-    final tok = await api.login(userId: userId, username: username, password: password);
+    final res = await api.login(username: username, password: password);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyUrl, url);
-    await prefs.setInt(_keyUserId, userId);
+    await prefs.setInt(_keyUserId, res.userId);
     await prefs.setString(_keyUsername, username);
-    await prefs.setString(_keyToken, tok);
+    await prefs.setString(_keyToken, res.token);
     setState(() {
       _serverUrl = url;
-      _userId = userId;
+      _userId = res.userId;
       _username = username;
       _api = api;
     });
@@ -94,7 +94,6 @@ class _MeshImageAppState extends State<MeshImageApp> {
         theme: IOSTheme.buildTheme(),
         home: ServerSetupScreen(
           initialUrl: _serverUrl ?? '',
-          initialUserId: _userId,
           initialUsername: _username,
           onConnected: _saveAndConnect,
         ),

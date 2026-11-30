@@ -16,14 +16,12 @@ String normalizeServerUrl(String raw) {
 
 class ServerSetupScreen extends StatefulWidget {
   final String initialUrl;
-  final int initialUserId;
   final String initialUsername;
-  final Future<void> Function(String url, int userId, String username, String password) onConnected;
+  final Future<void> Function(String url, String username, String password) onConnected;
 
   const ServerSetupScreen({
     super.key,
     this.initialUrl = '',
-    this.initialUserId = 1,
     this.initialUsername = 'admin',
     required this.onConnected,
   });
@@ -34,7 +32,6 @@ class ServerSetupScreen extends StatefulWidget {
 
 class _ServerSetupScreenState extends State<ServerSetupScreen> {
   late final TextEditingController _urlCtrl;
-  late final TextEditingController _userIdCtrl;
   late final TextEditingController _usernameCtrl;
   late final TextEditingController _passwordCtrl;
   bool _checking = false;
@@ -44,7 +41,6 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
   void initState() {
     super.initState();
     _urlCtrl = TextEditingController(text: widget.initialUrl);
-    _userIdCtrl = TextEditingController(text: '${widget.initialUserId}');
     _usernameCtrl = TextEditingController(text: widget.initialUsername);
     _passwordCtrl = TextEditingController();
   }
@@ -66,9 +62,8 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
       if (res.statusCode >= 300) {
         throw Exception('服务器返回 HTTP ${res.statusCode}');
       }
-      final uid = int.tryParse(_userIdCtrl.text.trim()) ?? 1;
       final uname = _usernameCtrl.text.trim().isEmpty ? 'admin' : _usernameCtrl.text.trim();
-      await widget.onConnected(normalized, uid, uname, _passwordCtrl.text);
+      await widget.onConnected(normalized, uname, _passwordCtrl.text);
     } catch (e) {
       setState(() => _error = '连接失败 ($normalized): $e');
     } finally {
@@ -112,13 +107,6 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
                     keyboardType: TextInputType.url,
                     autocorrect: false,
                     clearButtonMode: OverlayVisibilityMode.editing,
-                  ),
-                ),
-                CupertinoFormRow(
-                  prefix: const Text('用户 ID'),
-                  child: CupertinoTextField(
-                    controller: _userIdCtrl,
-                    keyboardType: TextInputType.number,
                   ),
                 ),
                 CupertinoFormRow(

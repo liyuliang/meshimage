@@ -64,16 +64,17 @@ class MeshImageApiClient {
     return h;
   }
 
-  Future<String> login({required int userId, required String username, String password = '', String deviceId = 'flutter-ios'}) async {
+  Future<({String token, int userId})> login({required String username, String password = '', String deviceId = 'flutter-ios'}) async {
     final res = await _http.post(
       Uri.parse('$_cleanBase/app/v1/auth/login'),
       headers: _headers(),
-      body: jsonEncode({'user_id': userId, 'username': username, 'password': password, 'device_id': deviceId}),
+      body: jsonEncode({'username': username, 'password': password, 'device_id': deviceId}),
     );
     if (res.statusCode >= 300) throw Exception('Login failed: ${res.statusCode}');
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     token = (data['token'] ?? '') as String;
-    return token;
+    final uid = (data['user_id'] ?? 1) as int;
+    return (token: token, userId: uid);
   }
 
   Future<Map<String, dynamic>> getOIDCConfig() async {
