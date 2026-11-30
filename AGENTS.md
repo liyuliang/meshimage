@@ -18,3 +18,16 @@
 
 - 严禁将 `config.yaml`、`*.local.yaml`、`.env` 等包含真实密钥的文件提交到版本库，也严禁在文档或日志中输出任何明文 AccessKey / Secret。
 - 对云对象存储进行连通性测试时，严禁上传超过 10MB 的测试文件，测试完成后必须清理测试对象。
+
+## 3. 构建产物必须同步发布到 GitHub Release（强制规则）
+
+每次完成版本发布或向 `main` 推送重要功能构建后，**必须**将全部最新构建产物打包并上传至 GitHub Release：
+
+1. **构建与打包**：执行 `make build`（及 `make build-mobile`）生成最新服务端与多端产物，并将 `bin/web/` 打包为 `bin/meshimage-web.zip`。
+2. **发布到 GitHub Release**：使用 `gh release create <tag>`（或 `gh release upload <tag> --clobber`）上传全部构建物，包括：
+   - `bin/control-plane.exe`
+   - `bin/storage-agent.exe`
+   - `bin/meshimage-desktop.exe`（及 `bin/meshimage-desktop.exe.meta.json`）
+   - `bin/downloads/meshimage-android.apk`（及 `bin/downloads/meshimage-android.apk.meta.json`）
+   - `bin/meshimage-web.zip`
+3. **安全检查**：严禁将 `config.yaml`、`*.local.yaml`、`.env` 或任何含密钥的文件打入 Release 附件。

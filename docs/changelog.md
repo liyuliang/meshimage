@@ -4,6 +4,17 @@
 
 ---
 
+## 2026-11-30（发布 GitHub Release v1.0.0 并在 AGENTS.md 新增构建物发布规范）
+
+### 变更内容
+- `AGENTS.md`：新增第 3 条强制规则「构建产物必须同步发布到 GitHub Release」。
+- 打包 `bin/meshimage-web.zip` 并创建 GitHub Release `v1.0.0`，上传全部构建物（`control-plane.exe`、`storage-agent.exe`、`meshimage-desktop.exe`、`meshimage-android.apk`、`meshimage-web.zip` 及 `.meta.json`）。
+
+### 验证结果
+- `gh release view v1.0.0` 确认全部构建物已成功上传。
+
+---
+
 ## 2026-11-30（外部云存储配额上限配置、超限阻断与总览容量展示）
 
 ### 变更内容
