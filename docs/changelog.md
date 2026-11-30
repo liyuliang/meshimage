@@ -4,6 +4,18 @@
 
 ---
 
+## 2026-11-30（APK 应用内后台静默下载与系统安装器拉起，免跳转浏览器）
+
+### 变更内容
+- `clients/mobile/android/app/src/main/AndroidManifest.xml` & `res/xml/file_paths.xml`：新增 `REQUEST_INSTALL_PACKAGES` 权限与 `FileProvider` 配置。
+- `clients/mobile/android/app/src/main/kotlin/com/example/meshimage_mobile/MainActivity.kt`：`meshimage/updater` 通道新增 `downloadAndInstall` 方法，后台线程自动跟随 GitHub Release 302 重定向下载 APK 至应用缓存目录，实时回传下载百分比，下载完成后通过 `FileProvider` 直接拉起 Android 系统安装器。
+- `clients/mobile/lib/services/hot_update.dart` & `lib/screens/backup_screen.dart`：接入 `downloadAndInstallApk` 与实时进度显示，无需跳转浏览器。
+
+### 验证结果
+- `flutter test` 与 `flutter build apk --release` 全部通过，已推送 `main` 触发 GitHub Actions 自动构建发布。
+
+---
+
 ## 2026-11-30（新增 GitHub Actions CI/CD 自动测试、多端构建与 Release 发布流水线）
 
 ### 变更内容

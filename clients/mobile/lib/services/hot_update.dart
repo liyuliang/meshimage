@@ -104,4 +104,20 @@ class HotUpdateService {
   static Future<void> openDownloadUrl(String url) async {
     await _channel.invokeMethod('openUrl', {'url': url});
   }
+
+  static Future<void> downloadAndInstallApk(
+    String url, {
+    void Function(int percent)? onProgress,
+  }) async {
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onProgress' && onProgress != null) {
+        onProgress((call.arguments as num).toInt());
+      }
+    });
+    try {
+      await _channel.invokeMethod('downloadAndInstall', {'url': url});
+    } finally {
+      _channel.setMethodCallHandler(null);
+    }
+  }
 }

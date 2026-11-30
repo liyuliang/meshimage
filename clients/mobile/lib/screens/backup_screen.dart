@@ -23,6 +23,8 @@ class BackupScreen extends StatefulWidget {
 class _BackupScreenState extends State<BackupScreen> {
   String _status = '就绪';
   bool _running = false;
+  bool _downloadingApk = false;
+  int _downloadPct = 0;
   String _updateInfo = '当前版本: $kAppVersion';
   UpdateCheckResult? _latestUpdate;
 
@@ -66,15 +68,46 @@ class _BackupScreenState extends State<BackupScreen> {
           ),
           CupertinoDialogAction(
             isDefaultAction: true,
-            child: const Text('点击更新 APK'),
+            child: const Text('后台下载并安装'),
             onPressed: () {
               Navigator.of(context).pop();
-              HotUpdateService.openDownloadUrl(res.downloadUrl);
+              _startBackgroundUpdate(res.downloadUrl);
             },
           ),
         ],
       ),
     );
+  }
+
+  Future<void> _startBackgroundUpdate(String url) async {
+    if (_downloadingApk) return;
+    setState(() {
+      _downloadingApk = true;
+      _downloadPct = 0;
+      _updateInfo = '正在后台下载安装包 0%...';
+    });
+    try {
+      await HotUpdateService.downloadAndInstallApk(
+        url,
+        onProgress: (pct) {
+          if (mounted) {
+            setState(() {
+              _downloadPct = pct;
+              _updateInfo = '正在后台下载安装包 $pct%...';
+            });
+          }
+        },
+      );
+      if (mounted) {
+        setState(() => _updateInfo = '下载完成，已拉起系统安装器');
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _updateInfo = '后台下载失败: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _downloadingApk = false);
+    }
   }
 
   Future<void> _runIncrementalBackup() async {
@@ -172,12 +205,14 @@ class _BackupScreenState extends State<BackupScreen> {
                   onTap: () => _checkUpdate(silent: false),
                 ),
                 CupertinoListTile(
-                  title: const Text('点击下载最新 APK (GitHub Release)'),
-                  subtitle: Text(_latestUpdate?.downloadUrl ?? 'https://github.com/liyuliang/meshimage/releases/latest'),
-                  trailing: const CupertinoListTileChevron(),
-                  onTap: () => HotUpdateService.openDownloadUrl(
-                    _latestUpdate?.downloadUrl ?? 'https://github.com/liyuliang/meshimage/releases/latest/download/meshimage-android.apk',
-                  ),
+                  title: const Text('后台静默下载并安装最新 APK'),
+                  subtitle: Text(_downloadingApk ? '下载进度: $_downloadPct%' : (_latestUpdate?.downloadUrl ?? 'https://github.com/liyuliang/meshimage/releases/latest')),
+                  trailing: _downloadingApk ? const CupertinoActivityIndicator() : const CupertinoListTileChevron(),
+                  onTap: _downloadingApk
+                      ? null
+                      : () => _startBackgroundUpdate(
+                            _latestUpdate?.downloadUrl ?? 'https://github.com/liyuliang/meshimage/releases/latest/download/meshimage-android.apk',
+                          ),
                 ),
               ],
             ),
