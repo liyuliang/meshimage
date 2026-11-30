@@ -80,3 +80,20 @@
   - `clients/web` & 控制面控制台：接入 Logto OIDC Authorization Code + PKCE 登录/回调与控制台配置页。
   - `clients/mobile`（Flutter）：接入 `getOIDCConfig` 与 `loginWithOIDC`。
   - `clients/desktop`：支持 `-oidc-token` 参数自动通过 OIDC 交换会话 JWT 并绑定 `owner_id`。
+
+---
+
+## 5. Phase 6 双 Web 端架构、用户角色权限隔离与 5GB 配额体系（✅ 100% Done）
+
+### Task 6：用户系统与双端分离 (`meshimage-admin` & `MyPhoto`)
+- [x] **角色与配额体系**：
+  - 系统初始化自动生成管理员账号（`role: "admin"`），Logto OIDC 首次登录自动创建普通用户（`role: "user"`）并默认分配 **5 GB**（`5 * 1024 * 1024 * 1024` 字节）存储配额。
+  - 管理员可通过「用户管理」接口（`GET/POST /api/v1/admin/users`、`PUT /api/v1/admin/users/{id}/quota`、`PUT /api/v1/admin/users/{id}/role`）动态调整用户空间配额与角色。
+- [x] **严格权限与数据隔离**：
+  - 集群节点、多云对象存储、Logto 配置、用户管理等后台接口严格校验 `role == "admin"`，普通用户访问返回 `403 Forbidden`。
+  - 相册同步、媒体预览/下载、备份提交与删除严格绑定当前登录用户 `ID` 与资产归属权，配额超限返回 `413`。
+- [x] **双 Web 前端**：
+  - `meshimage-admin`（`GET /`）：管理员专属控制台（含节点、多云存储、对象、APK 下载、用户管理与 Logto 配置）。
+  - `MyPhoto`（`GET /myphoto`）：普通用户专属个人云相册端，仅查看与管理本人在 APK / Web 备份的照片与视频，实时展示 5 GB 空间使用进度。
+- [x] **CI/CD 与版本校验**：
+  - 禁止本地构建 APK，统一由 GitHub Actions 自动构建并发布至 GitHub Releases；服务端 `/api/v1/app/update` 基于 GitHub Releases `.meta.json` 做 SemVer 版本号大小比较。

@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/liyuliang/meshimage/server/agent"
+	"github.com/liyuliang/meshimage/server/internal/app/album"
 	"github.com/liyuliang/meshimage/server/internal/control/migrator"
 	"github.com/liyuliang/meshimage/server/internal/control/node"
 	"github.com/liyuliang/meshimage/server/internal/control/scheduler"
@@ -270,4 +272,159 @@ func TestAppRoutes_HTTPIntegration(t *testing.T) {
 		t.Fatalf("batch-delete failed: %d", delResp.StatusCode)
 	}
 	_ = delResp.Body.Close()
+}
+
+func TestRoleIsolationAndQuota(t *testing.T) {
+	appSvc := album.NewService()
+	_, adminUser, err := appSvc.EnsureInitialAdmin("admin", "admin-pass-123", album.DefaultAdminQuotaBytes)
+	if err != nil {
+		t.Fatalf("EnsureInitialAdmin: %v", err)
+	}
+	normalUser, err := appSvc.FindOrCreateByOIDC("sub-123", "alice", "alice@example.com", "", 0)
+	if err != nil {
+		t.Fatalf("FindOrCreateByOIDC: %v", err)
+	}
+	if normalUser.Role != "user" {
+		t.Fatalf("expected OIDC user role 'user', got %q", normalUser.Role)
+	}
+	if normalUser.QuotaBytes != album.DefaultUserQuotaBytes {
+		t.Fatalf("expected OIDC user default 5GB quota (%d), got %d", album.DefaultUserQuotaBytes, normalUser.QuotaBytes)
+	}
+
+	// Also create a password-based ordinary user for login testing
+	bob, err := appSvc.CreateUserWithAuth("bob", "bob-pass", "user", 0)
+	if err != nil {
+		t.Fatalf("CreateUserWithAuth: %v", err)
+	}
+
+	nodes := node.NewManager()
+	mig := migrator.NewService(nodes, scheduler.Config{})
+	handler := NewRouterWithOptions(RouterOptions{
+		Nodes:       nodes,
+		Migrator:    mig,
+		App:         appSvc,
+		RequireAuth: true,
+	})
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	c := srv.Client()
+
+	// MyPhoto HTML shell must be reachable publicly
+	myphotoResp, err := c.Get(srv.URL + "/myphoto")
+	if err != nil || myphotoResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /myphoto failed: err=%v status=%v", err, myphotoResp)
+	}
+	_ = myphotoResp.Body.Close()
+
+	login := func(username, password string) string {
+		body, _ := json.Marshal(map[string]string{"username": username, "password": password})
+		resp, err := c.Post(srv.URL+"/app/v1/auth/login", "application/json", bytes.NewReader(body))
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("login %s failed: err=%v", username, err)
+		}
+		defer resp.Body.Close()
+		var out struct {
+			Token string `json:"token"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return out.Token
+	}
+
+	adminTok := login("admin", "admin-pass-123")
+	bobTok := login("bob", "bob-pass")
+
+	doReq := func(method, path, tok string, body []byte) *http.Response {
+		req, _ := http.NewRequest(method, srv.URL+path, bytes.NewReader(body))
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s failed: %v", method, path, err)
+		}
+		return resp
+	}
+
+	// Ordinary user must get 403 on admin endpoints
+	if resp := doReq(http.MethodGet, "/api/v1/admin/users", bobTok, nil); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for user on /api/v1/admin/users, got %d", resp.StatusCode)
+	}
+	if resp := doReq(http.MethodGet, "/api/v1/nodes", bobTok, nil); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for user on /api/v1/nodes, got %d", resp.StatusCode)
+	}
+	if resp := doReq(http.MethodGet, "/api/v1/external-storages", bobTok, nil); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for user on /api/v1/external-storages, got %d", resp.StatusCode)
+	}
+
+	// Admin can list users and update Bob's quota to 10GB
+	if resp := doReq(http.MethodGet, "/api/v1/admin/users", adminTok, nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for admin on /api/v1/admin/users, got %d", resp.StatusCode)
+	}
+	qBody, _ := json.Marshal(map[string]int64{"quota_bytes": 10 * 1024 * 1024 * 1024})
+	if resp := doReq(http.MethodPut, fmt.Sprintf("/api/v1/admin/users/%d/quota", bob.ID), adminTok, qBody); resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 updating quota, got %d", resp.StatusCode)
+	}
+
+	// Admin commits an asset; Bob cannot view admin's asset via /media/v1/assets/1/original
+	_, err = appSvc.CommitAsset(album.CommitRequest{
+		OwnerID:           adminUser.ID,
+		MediaType:         album.MediaPhoto,
+		OriginalFilename:  "secret.jpg",
+		PrimaryObjectHash: "hash-admin-secret",
+		SizeBytes:         123,
+	})
+	if err != nil {
+		t.Fatalf("CommitAsset: %v", err)
+	}
+	if resp := doReq(http.MethodGet, "/media/v1/assets/1/original", bobTok, nil); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 when bob accesses admin asset, got %d", resp.StatusCode)
+	}
+}
+
+func TestAppUpdateSemverFromReleaseMeta(t *testing.T) {
+	metaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/meshimage-android.apk.meta.json" {
+			_, _ = w.Write([]byte(`{"version":"1.0.4+9999999","build_time":"2026-11-30 17:30:00 UTC"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer metaSrv.Close()
+	t.Setenv("MESHIMAGE_RELEASE_META_BASE", metaSrv.URL)
+
+	nodes := node.NewManager()
+	mig := migrator.NewService(nodes, scheduler.Config{})
+	srv := httptest.NewServer(NewRouter(nodes, mig, nil))
+	defer srv.Close()
+
+	// Current 1.0.4 vs remote 1.0.4+9999999 -> has_update must be false
+	resp, err := srv.Client().Get(srv.URL + "/api/v1/app/update?platform=android&current_version=1.0.4")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/app/update failed: %v", err)
+	}
+	var out struct {
+		LatestVersion string `json:"latest_version"`
+		HasUpdate     bool   `json:"has_update"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	_ = resp.Body.Close()
+	if out.LatestVersion != "1.0.4+9999999" || out.HasUpdate {
+		t.Fatalf("unexpected update response for 1.0.4: %+v", out)
+	}
+
+	// Current 1.0.3 vs remote 1.0.4+9999999 -> has_update must be true
+	resp2, err := srv.Client().Get(srv.URL + "/api/v1/app/update?platform=android&current_version=1.0.3")
+	if err != nil || resp2.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/app/update (1.0.3) failed: %v", err)
+	}
+	var out2 struct {
+		HasUpdate bool `json:"has_update"`
+	}
+	_ = json.NewDecoder(resp2.Body).Decode(&out2)
+	_ = resp2.Body.Close()
+	if !out2.HasUpdate {
+		t.Fatalf("expected has_update=true for 1.0.3 -> 1.0.4+9999999")
+	}
 }

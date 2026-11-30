@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MyPhoto · 个人云端相册</title>
+  <style>
+    :root {
+      --bg-base: #0F1117;
+      --bg-panel: #151822;
+      --bg-elev: #1C2030;
+      --bg-hover: #232838;
+      --bg-active: #2A3046;
+      --border: #272C3C;
+      --border-strong: #363C50;
+      --text: #E7EAF2;
+      --text-dim: #99A1B7;
+      --text-faint: #6B7389;
+      --accent: #5B8CFF;
+      --accent-hover: #7AA0FF;
+      --accent-soft: rgba(91, 140, 255, 0.14);
+      --success: #3FB950;
+      --danger: #F85149;
+      --warn: #D29922;
+      --radius: 10px;
+      --radius-sm: 6px;
+      --shadow: 0 8px 28px rgba(0, 0, 0, 0.38);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Inter", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+      background: var(--bg-base);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #333A4E; border-radius: 6px; border: 2px solid var(--bg-base); }
+    ::-webkit-scrollbar-thumb:hover { background: #454D66; }
+
+    .topbar {
+      height: 48px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 40;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-mark {
+      width: 22px; height: 22px; border-radius: 7px;
+      background: linear-gradient(135deg, #5B8CFF, #8B6BFF);
+      box-shadow: 0 0 16px rgba(91, 140, 255, 0.4);
+      flex-shrink: 0;
+    }
+    .brand-title { font-size: 14px; font-weight: 700; letter-spacing: 0.2px; }
+    .badge {
+      display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px;
+      font-size: 11px; background: var(--bg-active); color: var(--text-dim); border: 1px solid var(--border);
+    }
+    .badge.ok { color: var(--success); border-color: rgba(63,185,80,0.35); }
+    .badge.warn { color: var(--warn); border-color: rgba(210,153,34,0.35); }
+    .badge.danger { color: var(--danger); border-color: rgba(248,81,73,0.35); }
+
+    .topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .quota-pill {
+      display: flex; align-items: center; gap: 8px;
+      background: var(--bg-elev); border: 1px solid var(--border);
+      border-radius: 999px; padding: 4px 10px; font-size: 12px; color: var(--text-dim);
+    }
+    .quota-bar { width: 88px; height: 6px; background: var(--bg-base); border-radius: 999px; overflow: hidden; }
+    .quota-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.25s; }
+    .quota-fill.warn { background: var(--warn); }
+    .quota-fill.danger { background: var(--danger); }
+
+    .btn {
+      border-radius: var(--radius-sm);
+      padding: 6px 12px;
+      font-size: 13px;
+      cursor: pointer;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elev);
+      color: var(--text);
+      transition: background 0.15s, border-color 0.15s;
+      text-decoration: none;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn:hover { background: var(--bg-hover); border-color: #4A5270; }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    .btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn.ghost { background: transparent; border-color: transparent; color: var(--text-dim); }
+    .btn.ghost:hover { background: var(--bg-hover); color: var(--text); }
+    .btn.danger { color: var(--danger); border-color: rgba(248,81,73,0.4); }
+    .btn.danger:hover { background: rgba(248,81,73,0.14); }
+
+    input[type="text"], input[type="password"] {
+      background: var(--bg-base);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      color: var(--text);
+      padding: 8px 10px;
+      font-size: 13px;
+      outline: none;
+    }
+    input:focus { border-color: var(--accent); }
+
+    .unlock-gate {
+      position: fixed; inset: 0; z-index: 200;
+      background: radial-gradient(circle at 50% 15%, rgba(91,140,255,0.16), transparent 45%), var(--bg-base);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .unlock-card {
+      width: 380px; max-width: 100%;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 34px 30px 24px;
+      box-shadow: var(--shadow);
+      display: flex; flex-direction: column; align-items: center; text-align: center;
+    }
+    .unlock-mark {
+      width: 46px; height: 46px; border-radius: 14px;
+      background: linear-gradient(135deg, #5B8CFF, #8B6BFF);
+      box-shadow: 0 0 20px rgba(91, 140, 255, 0.45);
+      margin-bottom: 14px;
+    }
+    .unlock-title { font-size: 20px; font-weight: 700; margin: 0 0 6px; }
+    .unlock-sub { font-size: 12px; color: var(--text-dim); margin: 0 0 18px; line-height: 1.5; }
+    .unlock-form { width: 100%; display: flex; flex-direction: column; gap: 10px; }
+    .unlock-err { font-size: 12px; color: var(--danger); min-height: 18px; }
+
+    .toolbar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 14px 20px; flex-wrap: wrap;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-panel);
+    }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tab {
+      padding: 6px 12px; border-radius: 999px; font-size: 12px; cursor: pointer;
+      border: 1px solid var(--border); background: var(--bg-elev); color: var(--text-dim);
+    }
+    .tab.active { background: var(--accent-soft); color: var(--accent-hover); border-color: rgba(91,140,255,0.45); font-weight: 600; }
+
+    .gallery-wrap { padding: 18px 20px; flex: 1; }
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+      gap: 12px;
+    }
+    .media-card {
+      position: relative;
+      aspect-ratio: 1 / 1;
+      border-radius: var(--radius);
+      overflow: hidden;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: transform 0.15s, border-color 0.15s;
+    }
+    .media-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+    .media-card.selected { border: 2px solid var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .media-card img { width: 100%; height: 100%; object-fit: cover; display: block; background: #0b0d13; }
+    .media-badge {
+      position: absolute; top: 8px; right: 8px;
+      background: rgba(15,17,23,0.78); color: var(--text);
+      font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
+      border: 1px solid rgba(255,255,255,0.12);
+    }
+    .media-check {
+      position: absolute; top: 8px; left: 8px;
+      width: 20px; height: 20px; border-radius: 6px;
+      background: rgba(15,17,23,0.75); border: 1px solid var(--border-strong);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 12px; color: #fff;
+    }
+    .media-card.selected .media-check { background: var(--accent); border-color: var(--accent); }
+    .media-meta {
+      position: absolute; left: 0; right: 0; bottom: 0;
+      padding: 18px 8px 6px;
+      background: linear-gradient(transparent, rgba(15,17,23,0.9));
+      font-size: 11px; color: var(--text-dim);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .empty-state {
+      text-align: center; padding: 64px 16px; color: var(--text-dim);
+      border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--bg-panel);
+    }
+
+    .lightbox {
+      position: fixed; inset: 0; z-index: 180;
+      background: rgba(0,0,0,0.85);
+      display: none; flex-direction: column;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox-top {
+      height: 52px; padding: 0 18px; display: flex; align-items: center; justify-content: space-between;
+      background: var(--bg-panel); border-bottom: 1px solid var(--border);
+    }
+    .lightbox-body {
+      flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px; min-height: 0;
+    }
+    .lightbox-body img, .lightbox-body video {
+      max-width: 100%; max-height: 100%; border-radius: var(--radius); box-shadow: var(--shadow);
+    }
+    .toast {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: var(--bg-elev); border: 1px solid var(--border-strong);
+      color: var(--text); padding: 8px 16px; border-radius: 999px;
+      font-size: 12px; box-shadow: var(--shadow); z-index: 300; display: none;
+    }
+    .hidden { display: none !important; }
+    @media (max-width: 720px) {
+      .topbar { height: auto; padding: 8px 12px; flex-wrap: wrap; }
+      .gallery-grid { grid-template-columns: repeat(auto-fill, minmax(125px, 1fr)); gap: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark"></div>
+      <span class="brand-title">MyPhoto</span>
+      <span id="countBadge" class="badge">0 项</span>
+    </div>
+    <div class="topbar-actions">
+      <div class="quota-pill" title="个人存储空间使用情况">
+        <span id="quotaText">0 B / 5 GB</span>
+        <div class="quota-bar"><div id="quotaFill" class="quota-fill" style="width:0%"></div></div>
+      </div>
+      <span id="userBadge" class="badge">未登录</span>
+      <input id="uploadInput" type="file" accept="image/*,video/*" multiple class="hidden" onchange="handleWebUpload(this.files)" />
+      <button class="btn primary" onclick="document.getElementById('uploadInput').click()">上传照片/视频</button>
+      <button class="btn" onclick="loadGallery()">刷新</button>
+      <a id="adminLink" href="/" class="btn ghost hidden">管理后台</a>
+      <button id="logoutBtn" class="btn danger hidden" onclick="logout()">退出</button>
+    </div>
+  </header>
+
+  <div id="loginGate" class="unlock-gate">
+    <div class="unlock-card">
+      <div class="unlock-mark"></div>
+      <h1 class="unlock-title">MyPhoto 个人相册</h1>
+      <p class="unlock-sub">仅查看与管理本人在手机 APK 或网页端备份的照片与视频（普通用户默认 5 GB 空间）</p>
+      <div class="unlock-form">
+        <button class="btn primary" style="width:100%;justify-content:center;padding:10px" onclick="doLogtoLogin()">使用 Logto OIDC 登录</button>
+        <div style="font-size:11px;color:var(--text-faint);margin:4px 0">或使用本地账号密码登录</div>
+        <input id="loginUser" type="text" placeholder="用户名" />
+        <input id="loginPass" type="password" placeholder="密码" onkeydown="if(event.key==='Enter')doPasswordLogin()" />
+        <div id="loginErr" class="unlock-err"></div>
+        <button class="btn" style="width:100%;justify-content:center;padding:9px" onclick="doPasswordLogin()">账号密码登录</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <div class="tabs">
+      <button class="tab active" data-filter="all" onclick="setFilter('all', this)">全部</button>
+      <button class="tab" data-filter="photo" onclick="setFilter('photo', this)">照片</button>
+      <button class="tab" data-filter="video" onclick="setFilter('video', this)">视频</button>
+      <button class="tab" data-filter="live" onclick="setFilter('live', this)">实况 / 动图</button>
+      <button class="tab" data-filter="screenshot" onclick="setFilter('screenshot', this)">截屏</button>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px">
+      <input id="searchInput" type="text" placeholder="按文件名搜索..." oninput="renderGallery()" style="width:190px" />
+      <button id="selectModeBtn" class="btn" onclick="toggleSelectMode()">多选</button>
+      <button id="batchDelBtn" class="btn danger hidden" onclick="deleteSelected()">删除选中 (<span id="selCount">0</span>)</button>
+    </div>
+  </div>
+
+  <main class="gallery-wrap">
+    <div id="galleryGrid" class="gallery-grid"></div>
+    <div id="emptyState" class="empty-state hidden">
+      <div style="font-size:15px;font-weight:600;margin-bottom:6px">暂无备份的照片或视频</div>
+      <div style="font-size:12px;color:var(--text-faint)">请使用手机 MeshImage APK 自动备份，或点击右上角「上传照片/视频」</div>
+    </div>
+  </main>
+
+  <div id="lightbox" class="lightbox" onclick="if(event.target===this)closeLightbox()">
+    <div class="lightbox-top">
+      <div>
+        <strong id="lbTitle">-</strong>
+        <span id="lbMeta" style="margin-left:10px;font-size:12px;color:var(--text-dim)"></span>
+      </div>
+      <div style="display:flex;gap:8px">
+        <a id="lbDownload" class="btn" target="_blank" rel="noopener">下载原文件</a>
+        <button class="btn danger" onclick="deleteCurrentLightbox()">删除</button>
+        <button class="btn" onclick="closeLightbox()">关闭</button>
+      </div>
+    </div>
+    <div id="lbBody" class="lightbox-body"></div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    let authToken = localStorage.getItem('myphoto_jwt') || localStorage.getItem('meshimage_jwt') || '';
+    let currentUser = null;
+    let allAssets = [];
+    let currentFilter = 'all';
+    let selectMode = false;
+    let selectedIds = new Set();
+    let lightboxAsset = null;
+
+    function fmtBytes(b) {
+      if (!b || b <= 0) return '0 B';
+      const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+      const i = Math.floor(Math.log(b) / Math.log(1024));
+      return (b / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 2) + ' ' + u[i];
+    }
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => { el.style.display = 'none'; }, 2800);
+    }
+    async function api(url, opts = {}) {
+      const headers = new Headers(opts.headers || {});
+      if (authToken) headers.set('Authorization', 'Bearer ' + authToken);
+      const res = await fetch(url, { ...opts, headers });
+      const text = await res.text();
+      let data = {};
+      try { data = text ? JSON.parse(text) : {}; } catch {}
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      return data;
+    }
+
+    function sha256FallbackBytes(bytes) {
+      const K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+      const H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+      const bitLen = bytes.length * 8;
+      const padded = new Uint8Array(((bytes.length + 9 + 63) >> 6) << 6);
+      padded.set(bytes); padded[bytes.length] = 0x80;
+      const dv = new DataView(padded.buffer);
+      dv.setUint32(padded.length - 4, bitLen >>> 0, false);
+      dv.setUint32(padded.length - 8, Math.floor(bitLen / 0x100000000), false);
+      const w = new Int32Array(64), r = (x,n) => (x>>>n)|(x<<(32-n));
+      for (let i = 0; i < padded.length; i += 64) {
+        for (let j = 0; j < 16; j++) w[j] = dv.getInt32(i + j * 4, false);
+        for (let j = 16; j < 64; j++) {
+          const s0 = r(w[j-15],7)^r(w[j-15],18)^(w[j-15]>>>3), s1 = r(w[j-2],17)^r(w[j-2],19)^(w[j-2]>>>10);
+          w[j] = (w[j-16] + s0 + w[j-7] + s1) | 0;
+        }
+        let [a,b,c,d,e,f,g,h] = H;
+        for (let j = 0; j < 64; j++) {
+          const S1 = r(e,6)^r(e,11)^r(e,25), ch = (e&f)^(~e&g), t1 = (h+S1+ch+K[j]+w[j])|0;
+          const S0 = r(a,2)^r(a,13)^r(a,22), maj = (a&b)^(a&c)^(b&c), t2 = (S0+maj)|0;
+          h=g; g=f; f=e; e=(d+t1)|0; d=c; c=b; b=a; a=(t1+t2)|0;
+        }
+        H[0]=(H[0]+a)|0; H[1]=(H[1]+b)|0; H[2]=(H[2]+c)|0; H[3]=(H[3]+d)|0;
+        H[4]=(H[4]+e)|0; H[5]=(H[5]+f)|0; H[6]=(H[6]+g)|0; H[7]=(H[7]+h)|0;
+      }
+      const out = new Uint8Array(32), od = new DataView(out.buffer);
+      H.forEach((v, idx) => od.setUint32(idx * 4, v, false));
+      return out;
+    }
+    async function sha256Digest(bytes) {
+      if (window.crypto && window.crypto.subtle) {
+        return new Uint8Array(await window.crypto.subtle.digest('SHA-256', bytes));
+      }
+      return sha256FallbackBytes(bytes);
+    }
+    function toHex(bytes) {
+      return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    async function doLogtoLogin() {
+      try {
+        const cfg = await api('/app/v1/auth/oidc/config');
+        if (!cfg.enabled) { document.getElementById('loginErr').textContent = '服务端尚未配置 Logto OIDC'; return; }
+        const arr = new Uint8Array(32); crypto.getRandomValues(arr);
+        const verifier = btoa(String.fromCharCode(...arr)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+        const dig = await sha256Digest(new TextEncoder().encode(verifier));
+        const challenge = btoa(String.fromCharCode(...dig)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+        sessionStorage.setItem('myphoto_pkce_verifier', verifier);
+        const redirectUri = window.location.origin + window.location.pathname;
+        const q = new URLSearchParams({ client_id:cfg.app_id, redirect_uri:redirectUri, response_type:'code', scope:'openid profile email', code_challenge:challenge, code_challenge_method:'S256' });
+        window.location.href = cfg.endpoint + '/oidc/auth?' + q.toString();
+      } catch (e) { document.getElementById('loginErr').textContent = e.message; }
+    }
+
+    async function doPasswordLogin() {
+      const username = document.getElementById('loginUser').value.trim();
+      const password = document.getElementById('loginPass').value;
+      if (!username) { document.getElementById('loginErr').textContent = '请输入用户名'; return; }
+      try {
+        const res = await api('/app/v1/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password, device_id: 'myphoto-web' })
+        });
+        authToken = res.token;
+        localStorage.setItem('myphoto_jwt', authToken);
+        await enterApp();
+      } catch (e) {
+        document.getElementById('loginErr').textContent = '登录失败: ' + e.message;
+      }
+    }
+
+    function logout() {
+      authToken = '';
+      localStorage.removeItem('myphoto_jwt');
+      localStorage.removeItem('meshimage_jwt');
+      location.reload();
+    }
+
+    function updateQuotaUI(u) {
+      currentUser = u;
+      const used = u.used_bytes || 0;
+      const quota = u.quota_bytes || (5 * 1024 * 1024 * 1024);
+      const pct = quota > 0 ? Math.min(100, Math.round(used * 100 / quota)) : 0;
+      document.getElementById('quotaText').textContent = `${fmtBytes(used)} / ${fmtBytes(quota)}`;
+      const fill = document.getElementById('quotaFill');
+      fill.style.width = pct + '%';
+      fill.className = 'quota-fill' + (pct >= 95 ? ' danger' : pct >= 80 ? ' warn' : '');
+      document.getElementById('userBadge').textContent = `${u.username} (${u.role === 'admin' ? '管理员' : '普通用户'})`;
+      document.getElementById('adminLink').classList.toggle('hidden', u.role !== 'admin');
+    }
+
+    async function enterApp() {
+      const me = await api('/app/v1/auth/me');
+      document.getElementById('loginGate').classList.add('hidden');
+      document.getElementById('logoutBtn').classList.remove('hidden');
+      updateQuotaUI(me);
+      await loadGallery();
+    }
+
+    async function loadGallery() {
+      if (!currentUser) return;
+      const me = await api('/app/v1/auth/me');
+      updateQuotaUI(me);
+      const res = await api(`/app/v1/albums/sync?user_id=${me.id}&cursor=0`);
+      allAssets = (res.assets || []).slice().sort((a, b) => (b.id || 0) - (a.id || 0));
+      renderGallery();
+    }
+
+    function setFilter(f, btn) {
+      currentFilter = f;
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      renderGallery();
+    }
+
+    function toggleSelectMode() {
+      selectMode = !selectMode;
+      selectedIds.clear();
+      document.getElementById('selectModeBtn').textContent = selectMode ? '取消多选' : '多选';
+      document.getElementById('batchDelBtn').classList.toggle('hidden', !selectMode);
+      document.getElementById('selCount').textContent = '0';
+      renderGallery();
+    }
+
+    function renderGallery() {
+      const q = (document.getElementById('searchInput').value || '').trim().toLowerCase();
+      const filtered = allAssets.filter(a => {
+        if (currentFilter === 'photo' && a.media_type !== 'photo') return false;
+        if (currentFilter === 'video' && a.media_type !== 'video') return false;
+        if (currentFilter === 'live' && a.media_type !== 'live_photo' && a.media_type !== 'animated' && !a.is_animated) return false;
+        if (currentFilter === 'screenshot' && !a.is_screenshot && a.asset_category !== 'screenshot') return false;
+        if (q && !(a.original_filename || '').toLowerCase().includes(q)) return false;
+        return true;
+      });
+      document.getElementById('countBadge').textContent = `${filtered.length} 项`;
+      const grid = document.getElementById('galleryGrid');
+      const empty = document.getElementById('emptyState');
+      if (!filtered.length) {
+        grid.innerHTML = '';
+        empty.classList.remove('hidden');
+        return;
+      }
+      empty.classList.add('hidden');
+      grid.innerHTML = filtered.map(a => {
+        const isSel = selectedIds.has(a.id);
+        const thumbUrl = `/media/v1/assets/${a.id}/thumb_md?token=${encodeURIComponent(authToken)}`;
+        const fallbackUrl = `/media/v1/assets/${a.id}/original?token=${encodeURIComponent(authToken)}`;
+        const badge = a.media_type === 'video' ? 'VIDEO' : (a.media_type === 'live_photo' ? 'LIVE' : (a.is_animated ? 'GIF' : ''));
+        return `<div class="media-card ${isSel ? 'selected' : ''}" onclick="onCardClick(${a.id})">
+          ${selectMode ? `<div class="media-check">${isSel ? '✓' : ''}</div>` : ''}
+          ${badge ? `<div class="media-badge">${badge}</div>` : ''}
+          <img loading="lazy" src="${thumbUrl}" onerror="if(this.src!=='${fallbackUrl}')this.src='${fallbackUrl}'" alt="${a.original_filename || ''}" />
+          <div class="media-meta">${a.original_filename || ('#' + a.id)} · ${fmtBytes(a.size_bytes)}</div>
+        </div>`;
+      }).join('');
+    }
+
+    function onCardClick(id) {
+      const a = allAssets.find(x => x.id === id);
+      if (!a) return;
+      if (selectMode) {
+        if (selectedIds.has(id)) selectedIds.delete(id);
+        else selectedIds.add(id);
+        document.getElementById('selCount').textContent = String(selectedIds.size);
+        renderGallery();
+        return;
+      }
+      openLightbox(a);
+    }
+
+    function openLightbox(a) {
+      lightboxAsset = a;
+      const origUrl = `/media/v1/assets/${a.id}/original?token=${encodeURIComponent(authToken)}`;
+      document.getElementById('lbTitle').textContent = a.original_filename || ('Asset #' + a.id);
+      document.getElementById('lbMeta').textContent = `${fmtBytes(a.size_bytes)} · ${a.storage_tier || 'STANDARD'}`;
+      document.getElementById('lbDownload').href = origUrl;
+      const body = document.getElementById('lbBody');
+      if (a.media_type === 'video') {
+        body.innerHTML = `<video controls autoplay playsinline src="${origUrl}"></video>`;
+      } else {
+        body.innerHTML = `<img src="${origUrl}" alt="${a.original_filename || ''}" />`;
+      }
+      document.getElementById('lightbox').classList.add('open');
+    }
+    function closeLightbox() {
+      document.getElementById('lightbox').classList.remove('open');
+      document.getElementById('lbBody').innerHTML = '';
+      lightboxAsset = null;
+    }
+
+    async function deleteSelected() {
+      if (!selectedIds.size) return;
+      await api('/app/v1/assets/batch-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor_id: currentUser.id, asset_ids: Array.from(selectedIds) })
+      });
+      toast(`已删除 ${selectedIds.size} 项`);
+      toggleSelectMode();
+      await loadGallery();
+    }
+
+    async function deleteCurrentLightbox() {
+      if (!lightboxAsset) return;
+      await api('/app/v1/assets/batch-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor_id: currentUser.id, asset_ids: [lightboxAsset.id] })
+      });
+      closeLightbox();
+      toast('已删除');
+      await loadGallery();
+    }
+
+    async function handleWebUpload(files) {
+      if (!files || !files.length || !currentUser) return;
+      for (const f of files) {
+        try {
+          const buf = new Uint8Array(await f.arrayBuffer());
+          const hash = toHex(await sha256Digest(buf));
+          const putRes = await api('/api/v1/objects?replicas=2', {
+            method: 'PUT',
+            headers: { 'Content-Type': f.type || 'application/octet-stream' },
+            body: buf
+          });
+          const mediaType = (f.type || '').startsWith('video/') ? 'video' : 'photo';
+          await api('/app/v1/backup/commit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              owner_id: currentUser.id,
+              device_id: 'myphoto-web',
+              media_type: mediaType,
+              mime_type: f.type || 'application/octet-stream',
+              original_filename: f.name,
+              primary_object_hash: putRes.hash || hash,
+              size_bytes: f.size
+            })
+          });
+          toast('上传成功: ' + f.name);
+        } catch (e) {
+          toast('上传失败 (' + f.name + '): ' + e.message);
+        }
+      }
+      document.getElementById('uploadInput').value = '';
+      await loadGallery();
+    }
+
+    async function init() {
+      const q = new URLSearchParams(window.location.search);
+      const code = q.get('code');
+      if (code) {
+        try {
+          const verifier = sessionStorage.getItem('myphoto_pkce_verifier') || '';
+          const redirectUri = window.location.origin + window.location.pathname;
+          const res = await api('/app/v1/auth/oidc/callback', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code, redirect_uri: redirectUri, code_verifier: verifier })
+          });
+          authToken = res.token;
+          localStorage.setItem('myphoto_jwt', authToken);
+          window.history.replaceState({}, document.title, window.location.pathname);
+        } catch (e) {
+          document.getElementById('loginErr').textContent = 'OIDC 登录失败: ' + e.message;
+          return;
+        }
+      }
+      if (!authToken) return;
+      try {
+        await enterApp();
+      } catch {
+        authToken = '';
+        localStorage.removeItem('myphoto_jwt');
+      }
+    }
+    init();
+  </script>
+</body>
+</html>

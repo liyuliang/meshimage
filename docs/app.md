@@ -84,7 +84,11 @@ CREATE TABLE users (
     id              BIGSERIAL PRIMARY KEY,
     username        VARCHAR(64) UNIQUE NOT NULL,
     password_hash   VARCHAR(255) NOT NULL,
-    quota_bytes     BIGINT NOT NULL DEFAULT 107374182400, -- 逻辑配额
+    oidc_sub        VARCHAR(255) UNIQUE,
+    email           VARCHAR(255) NOT NULL DEFAULT '',
+    avatar_url      TEXT NOT NULL DEFAULT '',
+    role            VARCHAR(32) NOT NULL DEFAULT 'user', -- 'admin' (系统初始化) | 'user' (Logto OIDC / 普通用户)
+    quota_bytes     BIGINT NOT NULL DEFAULT 5368709120,  -- 默认普通用户 5GB 逻辑配额，可由管理员在 meshimage-admin 调整
     used_bytes      BIGINT NOT NULL DEFAULT 0,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

@@ -4,6 +4,29 @@
 
 ---
 
+## 2026-11-30（双 Web 端架构升级：meshimage-admin 与 MyPhoto、用户角色与 5GB 配额体系、GitHub Release 版本校验修复）
+
+### 变更内容
+- **禁止本地构建 APK，统一由 GitHub Actions CI 发布**：
+  - `Makefile`：`build-mobile` 改为跳过提示，APK 统一由 `.github/workflows/release.yml` 在云端自动构建并发布到 GitHub Releases。
+- **修复 APK / 桌面端版本检查误报旧版本问题**：
+  - `server/internal/gateway/native/router.go`：`GET /api/v1/app/update` 与 `GET /api/v1/downloads` 改为优先拉取并缓存 GitHub Releases `/releases/latest/download/*.meta.json`（失败时回退本地 `.meta.json`），并引入 `compareSemver` 进行语义化版本号比较，仅当远端版本严格高于当前版本时才提示更新。
+- **用户系统、角色权限隔离与默认 5GB 配额**：
+  - `server/internal/app/album/service.go`：定义 `DefaultUserQuotaBytes`（5 GB）与 `DefaultAdminQuotaBytes`（50 GB）；`EnsureInitialAdmin` 初始化系统管理员（`admin`）；`FindOrCreateByOIDC`（Logto 登录）默认创建普通用户（`user`）并分配 5 GB 空间；新增 `ListUsers`、`UpdateUserQuota`、`UpdateUserRole`、`CanAccessAsset`，并在 `BatchDelete` 中同步持久化 `used_bytes` 与软删除状态。
+  - `server/internal/gateway/native/router.go`：完善基于上下文的用户角色与资源归属隔离：
+    - 管理接口（`/api/v1/nodes/*`、`/api/v1/cluster/reconcile`、`/api/v1/objects`、`/api/v1/external-storages*`、`PUT /api/v1/app/hot-config`、`PUT /app/v1/auth/oidc/config`、`/api/v1/admin/users*`）严格校验 `role == "admin"`，普通用户返回 `403 Forbidden`。
+    - 相册/媒体接口（`/app/v1/albums/sync`、`/app/v1/backup/commit`、`/app/v1/assets/batch-delete`、`/media/v1/assets/{id}/{variant}`）强制绑定已认证用户 `ID` 与归属权校验，配额超限返回 `413`。
+- **双 Web 端界面重构**：
+  - `meshimage-admin`（`GET /`，`server/internal/gateway/native/ui/index.html`）：仅限管理员登录，新增「用户管理 (Users)」面板（创建用户、查看已用/配额、动态分配 GB 空间、切换 `admin`/`user` 角色）。
+  - `MyPhoto`（`GET /myphoto`，`server/internal/gateway/native/ui/myphoto.html`）：遵循 CloudShelf Design System 的专用普通用户云相册端，支持 Logto OIDC 与账号密码登录，展示个人 5 GB 空间进度条、照片/视频/实况/截屏分类筛选、原图大图与视频在线播放、网页补传与批量删除，严格隔离仅查看本人备份媒体。
+- **文档同步**：同步更新 `docs/roadmap.md`、`docs/structure.md`、`docs/app.md` 与 `docs/changelog.md`。
+
+### 验证结果
+- `cd server && go test -count=1 ./...` 全部通过（含新增 `TestRoleIsolationAndQuota`、`TestAppUpdateSemverFromReleaseMeta`）。
+- `cd clients/web && npm test` 与 `cd clients/desktop && go test -count=1 ./...` 全部通过。
+
+---
+
 ## 2026-11-30（修复 HTTP 局域网访问下 Logto PKCE 报 crypto.subtle.digest undefined 问题）
 
 ### 变更内容

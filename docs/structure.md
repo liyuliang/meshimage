@@ -16,7 +16,7 @@ meshimage/
 │   │
 │   ├── internal/
 │   │   ├── gateway/                    # [模块] 北向接入与协议适配层
-│   │   │   ├── native/                 # 原生 REST 路由、JWT 鉴权、短期签名 URL 签发
+│   │   │   ├── native/                 # 原生 REST 路由、JWT/RBAC 鉴权、双 Web UI (ui/index.html meshimage-admin & ui/myphoto.html MyPhoto)
 │   │   │   ├── s3adapter/              # AWS S3 SigV4 协议适配器
 │   │   │   └── ossadapter/             # 阿里云 OSS 协议适配器
 │   │   │

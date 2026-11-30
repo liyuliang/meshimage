@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MeshImage 分布式存储与云对象控制台</title>
+  <title>meshimage-admin · 分布式存储与用户管理控制台</title>
   <style>
     :root { --bg:#f4f6f9; --sidebar:#161e2e; --sidebar-hover:#252f45; --sidebar-active:#ff6a00; --surface:#fff; --border:#e2e8f0; --text:#1e293b; --muted:#64748b; --primary:#0064c8; --accent:#ff6a00; --ok:#16a34a; --danger:#dc2626; }
     * { box-sizing:border-box; }
@@ -81,10 +81,11 @@
   <header class="topbar">
     <div class="brand">
       <button id="menuToggleBtn" class="menu-toggle" aria-label="菜单">&#9776;</button>
-      <span class="logo">MeshImage Console</span>
-      <span class="subtitle">分布式存储节点 &amp; 多云对象存储控制面</span>
+      <span class="logo">meshimage-admin</span>
+      <span class="subtitle">分布式存储节点 · 多云对象存储 · 用户与配额管理</span>
     </div>
     <div style="display:flex;align-items:center;gap:10px">
+      <a href="/myphoto" class="btn" style="text-decoration:none">MyPhoto 用户相册</a>
       <span id="currentUserBadge" class="badge">未登录</span>
       <button id="logoutBtn" class="btn danger hidden" onclick="logout()">退出登录</button>
     </div>
@@ -92,13 +93,16 @@
 
   <div id="loginOverlay" style="position:fixed;inset:0;background:rgba(15,23,42,0.88);z-index:200;display:flex;align-items:center;justify-content:center;padding:16px">
     <div class="card" style="width:100%;max-width:380px;margin:0">
-      <h3 style="margin-bottom:14px">登录 MeshImage 控制台</h3>
-      <div class="form-col"><label>用户名</label><input id="loginUsername" type="text" value="admin" /></div>
+      <h3 style="margin-bottom:14px">登录 meshimage-admin 管理控制台</h3>
+      <div class="form-col"><label>管理员用户名</label><input id="loginUsername" type="text" value="admin" /></div>
       <div class="form-col"><label>密码（首次启动见服务端日志或 data/initial-admin.txt）</label><input id="loginPassword" type="password" placeholder="请输入密码" /></div>
       <div id="loginError" class="status-line" style="color:#dc2626"></div>
       <div class="form-row" style="margin-top:8px">
-        <button class="btn accent" style="flex:1" onclick="doPasswordLogin()">登录</button>
+        <button class="btn accent" style="flex:1" onclick="doPasswordLogin()">管理员登录</button>
         <button class="btn primary" onclick="doLogtoLogin()">Logto OIDC 登录</button>
+      </div>
+      <div class="status-line" style="margin-top:12px;text-align:center">
+        普通用户请前往 <a href="/myphoto" style="color:#0064c8;font-weight:600">MyPhoto 个人相册端</a>
       </div>
     </div>
   </div>
@@ -117,6 +121,8 @@
       <div class="nav-section">数据视图</div>
       <button class="nav-item" data-nav="objects">全网存储对象</button>
       <button class="nav-item" data-nav="downloads">客户端下载 (APK)</button>
+      <div class="nav-section">系统与用户</div>
+      <button class="nav-item" data-nav="users">用户管理 (Users)</button>
       <button class="nav-item" data-nav="auth">账号与 Logto OIDC</button>
     </aside>
 
@@ -309,6 +315,41 @@
         </div>
       </section>
 
+      <section id="panel-users" class="panel">
+        <div class="page-header">
+          <h1 class="page-title">用户管理与空间配额分配</h1>
+          <button class="btn primary" onclick="loadUsers()">刷新用户</button>
+        </div>
+        <div class="kpi-grid">
+          <div class="kpi-card"><div class="kpi-label">总用户数</div><div class="kpi-value" id="kpiTotalUsers">-</div><div class="kpi-sub">管理员 + 普通用户</div></div>
+          <div class="kpi-card"><div class="kpi-label">管理员</div><div class="kpi-value" id="kpiAdminUsers">-</div><div class="kpi-sub">拥有控制台全部权限</div></div>
+          <div class="kpi-card"><div class="kpi-label">普通用户</div><div class="kpi-value" id="kpiNormalUsers">-</div><div class="kpi-sub">默认 5 GB，仅访问 MyPhoto / APK</div></div>
+          <div class="kpi-card"><div class="kpi-label">总已用空间</div><div class="kpi-value" id="kpiUsersUsed">-</div><div class="kpi-sub">跨用户备份占用总计</div></div>
+        </div>
+        <div class="card">
+          <h3>新建用户</h3>
+          <div class="form-row">
+            <input id="newUsernameInput" type="text" placeholder="用户名" />
+            <input id="newPasswordInput" type="password" placeholder="初始密码（可空）" />
+            <select id="newUserRoleSelect">
+              <option value="user">普通用户 (user · 默认5GB)</option>
+              <option value="admin">管理员 (admin)</option>
+            </select>
+            <input id="newUserQuotaGbInput" type="number" value="5" min="1" step="1" style="width:90px" />
+            <span class="status-line" style="margin:0">GB</span>
+            <button class="btn accent" onclick="createAdminUser()">创建用户</button>
+          </div>
+          <div id="userCreateStatus" class="status-line"></div>
+        </div>
+        <div class="card">
+          <h3>用户列表与空间分配</h3>
+          <table class="data-table">
+            <thead><tr><th>ID</th><th>用户名</th><th>角色</th><th>邮箱 / OIDC</th><th>已用 / 配额空间</th><th>分配空间 (GB)</th><th>操作</th></tr></thead>
+            <tbody id="usersTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
       <section id="panel-auth" class="panel">
         <div class="page-header"><h1 class="page-title">账号系统与 Logto OIDC 统一认证</h1></div>
         <div class="card">
@@ -455,6 +496,7 @@
       if (target === 'nodes') loadNodes();
       if (target === 'objects') loadObjects();
       if (target === 'downloads') loadDownloads();
+      if (target === 'users') loadUsers();
       if (target === 'auth') loadLogtoConfig();
     }
     document.querySelectorAll('.nav-item').forEach(b => b.addEventListener('click', () => switchNav(b.dataset.nav)));
@@ -629,6 +671,62 @@
       })});
       document.getElementById('logtoStatus').textContent = out.enabled ? '已保存并启用 Logto OIDC' : '已保存';
     }
+    async function loadUsers() {
+      const res = await api('/api/v1/admin/users');
+      const users = res.users || [];
+      const admins = users.filter(u => u.role === 'admin').length;
+      const usedSum = users.reduce((acc, u) => acc + (u.used_bytes || 0), 0);
+      document.getElementById('kpiTotalUsers').textContent = users.length;
+      document.getElementById('kpiAdminUsers').textContent = admins;
+      document.getElementById('kpiNormalUsers').textContent = users.length - admins;
+      document.getElementById('kpiUsersUsed').textContent = fmtBytes(usedSum);
+      document.getElementById('usersTableBody').innerHTML = users.map(u => {
+        const quotaGb = Math.max(1, Math.round((u.quota_bytes || 0) / (1024*1024*1024)));
+        const pct = u.quota_bytes > 0 ? Math.min(100, Math.round((u.used_bytes || 0) * 100 / u.quota_bytes)) : 0;
+        const nextRole = u.role === 'admin' ? 'user' : 'admin';
+        return `<tr>
+          <td><code>#${u.id}</code></td>
+          <td><strong>${u.username}</strong></td>
+          <td><span class="badge ${u.role==='admin'?'ok':'warn'}">${u.role==='admin'?'管理员 (admin)':'普通用户 (user)'}</span></td>
+          <td>${u.email || (u.oidc_sub ? 'OIDC:'+u.oidc_sub.slice(0,10) : '-')}</td>
+          <td>${fmtBytes(u.used_bytes||0)} / ${fmtBytes(u.quota_bytes||0)} (${pct}%)</td>
+          <td>
+            <div style="display:flex;gap:6px;align-items:center">
+              <input id="quotaInput-${u.id}" type="number" min="1" value="${quotaGb}" style="width:76px" />
+              <button class="btn primary" onclick="saveUserQuota(${u.id})">保存配额</button>
+            </div>
+          </td>
+          <td>
+            <button class="btn" onclick="toggleUserRole(${u.id}, '${nextRole}')">${u.role==='admin'?'设为普通用户':'设为管理员'}</button>
+          </td>
+        </tr>`;
+      }).join('');
+    }
+    async function createAdminUser() {
+      const username = document.getElementById('newUsernameInput').value.trim();
+      const password = document.getElementById('newPasswordInput').value;
+      const role = document.getElementById('newUserRoleSelect').value;
+      const gb = Number(document.getElementById('newUserQuotaGbInput').value || 5);
+      const st = document.getElementById('userCreateStatus');
+      if (!username) { st.textContent = '请输入用户名'; return; }
+      try {
+        await api('/api/v1/admin/users', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ username, password, role, quota_bytes: Math.round(gb * 1024 * 1024 * 1024) }) });
+        st.textContent = `用户 ${username} 创建成功（配额 ${gb} GB）`;
+        document.getElementById('newUsernameInput').value = '';
+        document.getElementById('newPasswordInput').value = '';
+        await loadUsers();
+      } catch (e) { st.textContent = '创建失败: ' + e.message; }
+    }
+    async function saveUserQuota(uid) {
+      const gb = Number(document.getElementById('quotaInput-' + uid).value || 0);
+      if (gb <= 0) return;
+      await api('/api/v1/admin/users/' + uid + '/quota', { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ quota_bytes: Math.round(gb * 1024 * 1024 * 1024) }) });
+      await loadUsers();
+    }
+    async function toggleUserRole(uid, role) {
+      await api('/api/v1/admin/users/' + uid + '/role', { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ role }) });
+      await loadUsers();
+    }
     async function initAuthAndLoad() {
       const q = new URLSearchParams(window.location.search);
       const code = q.get('code');
@@ -651,7 +749,13 @@
       }
       try {
         const me = await api('/app/v1/auth/me');
-        hideLoginGate(me.username || 'admin');
+        if (me.role !== 'admin') {
+          authToken = '';
+          localStorage.removeItem('meshimage_jwt');
+          showLoginGate(`账号 ${me.username} 为普通用户（5GB），无权访问 meshimage-admin，请前往 /myphoto 查看个人相册。`);
+          return;
+        }
+        hideLoginGate((me.username || 'admin') + ' (admin)');
         await loadOverview();
       } catch {
         showLoginGate();

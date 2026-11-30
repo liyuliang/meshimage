@@ -2,6 +2,7 @@ package native
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/liyuliang/meshimage/server/internal/app/album"
@@ -95,7 +97,41 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 	}
 
 	mux.HandleFunc("GET /{$}", serveUI("ui/index.html"))
+	mux.HandleFunc("GET /myphoto", serveUI("ui/myphoto.html"))
+	mux.HandleFunc("GET /myphoto/{$}", serveUI("ui/myphoto.html"))
 	mux.HandleFunc("GET /objects", serveUI("ui/objects.html"))
+
+	type authUserCtxKey struct{}
+	withAuthUser := func(ctx context.Context, u *album.User) context.Context {
+		return context.WithValue(ctx, authUserCtxKey{}, u)
+	}
+	authUserFromCtx := func(ctx context.Context) (*album.User, bool) {
+		u, ok := ctx.Value(authUserCtxKey{}).(*album.User)
+		return u, ok && u != nil
+	}
+	requireAdmin := func(w http.ResponseWriter, r *http.Request) bool {
+		if !opts.RequireAuth {
+			return true
+		}
+		u, ok := authUserFromCtx(r.Context())
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+			return false
+		}
+		if u.Role != "admin" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin permission required"})
+			return false
+		}
+		return true
+	}
+	resolveActorID := func(r *http.Request, fallback int64) int64 {
+		if opts.RequireAuth {
+			if u, ok := authUserFromCtx(r.Context()); ok {
+				return u.ID
+			}
+		}
+		return fallback
+	}
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -103,6 +139,9 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 
 	// Control plane: invite generation & invite-gated node registration
 	mux.HandleFunc("POST /api/v1/nodes/invites", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(w, r) {
+			return
+		}
 		var req node.CreateInviteRequest
 		if r.Body != nil && r.ContentLength != 0 {
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -168,7 +207,10 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 	mux.HandleFunc("POST /api/v1/nodes/join", handleJoin)
 	mux.HandleFunc("POST /api/v1/nodes/register", handleJoin)
 
-	mux.HandleFunc("GET /api/v1/nodes", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /api/v1/nodes", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(w, r) {
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"nodes": nodes.List()})
 	})
 
@@ -191,6 +233,9 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 	})
 
 	mux.HandleFunc("POST /api/v1/nodes/{id}/decommission/evaluate", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(w, r) {
+			return
+		}
 		report, err := svc.EvaluateDecommission(r.PathValue("id"))
 		if err != nil {
 			status := http.StatusInternalServerError
@@ -204,6 +249,9 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 	})
 
 	mux.HandleFunc("POST /api/v1/nodes/{id}/decommission/start", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(w, r) {
+			return
+		}
 		report, err := svc.DecommissionNode(r.Context(), r.PathValue("id"))
 		if err != nil {
 			status := http.StatusInternalServerError
@@ -220,6 +268,9 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 	})
 
 	mux.HandleFunc("DELETE /api/v1/nodes/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(w, r) {
+			return
+		}
 		err := nodes.Remove(r.PathValue("id"))
 		if err != nil {
 			status := http.StatusInternalServerError
@@ -236,6 +287,9 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 	})
 
 	mux.HandleFunc("POST /api/v1/cluster/reconcile", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(w, r) {
+			return
+		}
 		res, err := svc.ReconcileReplicas(r.Context())
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -245,7 +299,10 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 	})
 
 	// Data plane gateway: object upload, listing & region-aware download
-	mux.HandleFunc("GET /api/v1/objects", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /api/v1/objects", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(w, r) {
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"objects": svc.ListObjects()})
 	})
 
@@ -285,6 +342,9 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 
 	// App plane: users, groups, backup, delta sync, similar clustering, delete & archive restore
 	mux.HandleFunc("POST /app/v1/auth/users", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(w, r) {
+			return
+		}
 		var req struct {
 			Username   string `json:"username"`
 			QuotaBytes int64  `json:"quota_bytes"`
@@ -299,6 +359,88 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusCreated, u)
+	})
+
+	// Admin user management: list, create, update quota, update role
+	mux.HandleFunc("GET /api/v1/admin/users", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(w, r) {
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"users": appSvc.ListUsers()})
+	})
+
+	mux.HandleFunc("POST /api/v1/admin/users", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(w, r) {
+			return
+		}
+		var req struct {
+			Username   string `json:"username"`
+			Password   string `json:"password"`
+			Role       string `json:"role"`
+			QuotaBytes int64  `json:"quota_bytes"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		u, err := appSvc.CreateUserWithAuth(strings.TrimSpace(req.Username), req.Password, req.Role, req.QuotaBytes)
+		if err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, album.ErrAlreadyExists) {
+				status = http.StatusConflict
+			}
+			writeJSON(w, status, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusCreated, u)
+	})
+
+	mux.HandleFunc("PUT /api/v1/admin/users/{id}/quota", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(w, r) {
+			return
+		}
+		uid, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		var req struct {
+			QuotaBytes int64 `json:"quota_bytes"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		u, err := appSvc.UpdateUserQuota(uid, req.QuotaBytes)
+		if err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, album.ErrNotFound) {
+				status = http.StatusNotFound
+			}
+			writeJSON(w, status, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, u)
+	})
+
+	mux.HandleFunc("PUT /api/v1/admin/users/{id}/role", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(w, r) {
+			return
+		}
+		uid, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		var req struct {
+			Role string `json:"role"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		u, err := appSvc.UpdateUserRole(uid, req.Role)
+		if err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, album.ErrNotFound) {
+				status = http.StatusNotFound
+			}
+			writeJSON(w, status, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, u)
 	})
 
 	mux.HandleFunc("POST /app/v1/groups", func(w http.ResponseWriter, r *http.Request) {
@@ -386,9 +528,14 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		req.OwnerID = resolveActorID(r, req.OwnerID)
 		asset, err := appSvc.CommitAsset(req)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			status := http.StatusBadRequest
+			if errors.Is(err, album.ErrQuotaExceeded) {
+				status = http.StatusRequestEntityTooLarge
+			}
+			writeJSON(w, status, map[string]string{"error": err.Error()})
 			return
 		}
 		writeJSON(w, http.StatusCreated, asset)
@@ -396,6 +543,7 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 
 	mux.HandleFunc("GET /app/v1/albums/sync", func(w http.ResponseWriter, r *http.Request) {
 		uid, _ := strconv.ParseInt(r.URL.Query().Get("user_id"), 10, 64)
+		uid = resolveActorID(r, uid)
 		gid, _ := strconv.ParseInt(r.URL.Query().Get("group_id"), 10, 64)
 		cursor, _ := strconv.ParseInt(r.URL.Query().Get("cursor"), 10, 64)
 		excl := r.URL.Query().Get("exclude_screenshots") == "true"
@@ -414,6 +562,7 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 
 	mux.HandleFunc("GET /app/v1/albums/similar-groups", func(w http.ResponseWriter, r *http.Request) {
 		uid, _ := strconv.ParseInt(r.URL.Query().Get("user_id"), 10, 64)
+		uid = resolveActorID(r, uid)
 		writeJSON(w, http.StatusOK, map[string]any{"groups": appSvc.FindSimilarGroups(uid)})
 	})
 
@@ -426,7 +575,8 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		imm, del := appSvc.BatchDelete(req.ActorID, req.AssetIDs, time.Now().UTC())
+		actorID := resolveActorID(r, req.ActorID)
+		imm, del := appSvc.BatchDelete(actorID, req.AssetIDs, time.Now().UTC())
 		writeJSON(w, http.StatusOK, map[string]any{
 			"immediate_purge_ids": imm,
 			"delayed_purge_ids":   del,
@@ -442,7 +592,8 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		asset, err := appSvc.RequestRestore(req.ActorID, aid)
+		actorID := resolveActorID(r, req.ActorID)
+		asset, err := appSvc.RequestRestore(actorID, aid)
 		if err != nil {
 			status := http.StatusBadRequest
 			if errors.Is(err, album.ErrPermissionDenied) {
@@ -479,6 +630,9 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 	})
 
 	mux.HandleFunc("PUT /app/v1/auth/oidc/config", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(w, r) {
+			return
+		}
 		var req struct {
 			Endpoint  string `json:"endpoint"`
 			AppID     string `json:"app_id"`
@@ -532,7 +686,7 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
 			return
 		}
-		user, err := appSvc.FindOrCreateByOIDC(claims.Sub, claims.Name, claims.Email, claims.Picture, 100*1024*1024*1024)
+		user, err := appSvc.FindOrCreateByOIDC(claims.Sub, claims.Name, claims.Email, claims.Picture, album.DefaultUserQuotaBytes)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -566,7 +720,7 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 		v := loadLogtoVerifier()
 		if v.Enabled() {
 			if oidcClaims, err := v.VerifyToken(r.Context(), tok); err == nil {
-				u, err := appSvc.FindOrCreateByOIDC(oidcClaims.Sub, oidcClaims.Name, oidcClaims.Email, oidcClaims.Picture, 100*1024*1024*1024)
+				u, err := appSvc.FindOrCreateByOIDC(oidcClaims.Sub, oidcClaims.Name, oidcClaims.Email, oidcClaims.Picture, album.DefaultUserQuotaBytes)
 				if err == nil {
 					writeJSON(w, http.StatusOK, u)
 					return
@@ -587,6 +741,7 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 			return
 		}
 		uid := req.UserID
+		var authedUser *album.User
 		if opts.RequireAuth || req.Password != "" {
 			u, err := appSvc.VerifyPassword(req.Username, req.Password)
 			if err != nil {
@@ -594,6 +749,9 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 				return
 			}
 			uid = u.ID
+			authedUser = u
+		} else if uid > 0 {
+			authedUser, _ = appSvc.GetUser(uid)
 		}
 		tok, err := jwtMgr.Issue(uid, req.Username, req.DeviceID)
 		if err != nil {
@@ -603,6 +761,7 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"token":   tok,
 			"user_id": uid,
+			"user":    authedUser,
 		})
 	})
 
@@ -624,6 +783,14 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 	mux.HandleFunc("GET /media/v1/assets/{id}/{variant}", func(w http.ResponseWriter, r *http.Request) {
 		aid, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		variant := r.PathValue("variant")
+		if opts.RequireAuth {
+			if u, ok := authUserFromCtx(r.Context()); ok {
+				if !appSvc.CanAccessAsset(u.ID, aid) {
+					writeJSON(w, http.StatusForbidden, map[string]string{"error": "access denied"})
+					return
+				}
+			}
+		}
 		asset, err := appSvc.GetAsset(aid)
 		if err != nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
@@ -1161,6 +1328,56 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 		return ""
 	}
 
+	type releaseMeta struct {
+		Version   string `json:"version"`
+		BuildTime string `json:"build_time"`
+	}
+	type cachedReleaseMeta struct {
+		meta      releaseMeta
+		fetchedAt time.Time
+	}
+	var releaseMetaMu sync.Mutex
+	releaseMetaCache := make(map[string]cachedReleaseMeta)
+	fetchLatestReleaseMeta := func(filename string) (releaseMeta, bool) {
+		releaseMetaMu.Lock()
+		if cached, ok := releaseMetaCache[filename]; ok && time.Since(cached.fetchedAt) < 5*time.Minute {
+			releaseMetaMu.Unlock()
+			return cached.meta, true
+		}
+		releaseMetaMu.Unlock()
+
+		base := strings.TrimRight(os.Getenv("MESHIMAGE_RELEASE_META_BASE"), "/")
+		if base == "" {
+			base = "https://github.com/liyuliang/meshimage/releases/latest/download"
+		}
+		client := &http.Client{Timeout: 4 * time.Second}
+		resp, err := client.Get(base + "/" + filename + ".meta.json")
+		if err == nil {
+			defer resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+				raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
+				var meta releaseMeta
+				if json.Unmarshal(raw, &meta) == nil && meta.Version != "" {
+					releaseMetaMu.Lock()
+					releaseMetaCache[filename] = cachedReleaseMeta{meta: meta, fetchedAt: time.Now()}
+					releaseMetaMu.Unlock()
+					return meta, true
+				}
+			}
+		}
+		if p := resolveArtifact(filename); p != "" {
+			if raw, err := os.ReadFile(p + ".meta.json"); err == nil {
+				raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
+				var meta releaseMeta
+				if json.Unmarshal(raw, &meta) == nil && meta.Version != "" {
+					return meta, true
+				}
+			}
+		}
+		return releaseMeta{}, false
+	}
+
 	mux.HandleFunc("GET /api/v1/downloads", func(w http.ResponseWriter, _ *http.Request) {
 		type artifactItem struct {
 			ID          string `json:"id"`
@@ -1188,7 +1405,7 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 				Available:   true,
 				DownloadURL: githubAPKURL,
 				ReleaseURL:  githubReleasePage,
-				BuildHint:   "从 GitHub Releases 下载最新版本",
+				BuildHint:   "由 GitHub Actions CI 自动构建并发布至 Releases",
 			},
 			{
 				ID:          "desktop-win",
@@ -1198,7 +1415,7 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 				Version:     "1.0.0",
 				DownloadURL: "/downloads/meshimage-desktop.exe",
 				ReleaseURL:  githubReleasePage,
-				BuildHint:   "执行 make build-desktop 生成",
+				BuildHint:   "执行 make build-desktop 或从 GitHub Releases 下载",
 			},
 		}
 		for i := range specs {
@@ -1209,19 +1426,11 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 					specs[i].UpdatedAt = st.ModTime().UTC().Format(time.RFC3339)
 					specs[i].BuildTime = st.ModTime().Format("2006-01-02 15:04:05")
 				}
-				if raw, err := os.ReadFile(p + ".meta.json"); err == nil {
-					var meta struct {
-						Version   string `json:"version"`
-						BuildTime string `json:"build_time"`
-					}
-					if json.Unmarshal(raw, &meta) == nil {
-						if meta.Version != "" {
-							specs[i].Version = meta.Version
-						}
-						if meta.BuildTime != "" {
-							specs[i].BuildTime = meta.BuildTime
-						}
-					}
+			}
+			if meta, ok := fetchLatestReleaseMeta(specs[i].Filename); ok {
+				specs[i].Version = meta.Version
+				if meta.BuildTime != "" {
+					specs[i].BuildTime = meta.BuildTime
 				}
 			}
 		}
@@ -1289,27 +1498,11 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 		}
 		latestVer := "1.0.0"
 		buildTime := ""
-		if p := resolveArtifact(filename); p != "" {
-			if st, err := os.Stat(p); err == nil {
-				buildTime = st.ModTime().Format("2006-01-02 15:04:05")
-			}
-			if raw, err := os.ReadFile(p + ".meta.json"); err == nil {
-				raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
-				var meta struct {
-					Version   string `json:"version"`
-					BuildTime string `json:"build_time"`
-				}
-				if json.Unmarshal(raw, &meta) == nil {
-					if meta.Version != "" {
-						latestVer = meta.Version
-					}
-					if meta.BuildTime != "" {
-						buildTime = meta.BuildTime
-					}
-				}
-			}
+		if meta, ok := fetchLatestReleaseMeta(filename); ok {
+			latestVer = meta.Version
+			buildTime = meta.BuildTime
 		}
-		hasUpdate := curVer != "" && curVer != latestVer
+		hasUpdate := curVer != "" && compareSemver(latestVer, curVer) > 0
 		writeJSON(w, http.StatusOK, map[string]any{
 			"platform":            platform,
 			"latest_version":      latestVer,
@@ -1322,6 +1515,9 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 	})
 
 	mux.HandleFunc("PUT /api/v1/app/hot-config", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(w, r) {
+			return
+		}
 		var m hotUpdateManifest
 		if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -1347,6 +1543,8 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		isPublic := p == "/" ||
+			p == "/myphoto" ||
+			p == "/myphoto/" ||
 			p == "/objects" ||
 			p == "/healthz" ||
 			p == "/api/v1/app/update" ||
@@ -1374,19 +1572,64 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 			return
 		}
-		if _, err := jwtMgr.Verify(tok); err == nil {
-			mux.ServeHTTP(w, r)
+
+		var authedUser *album.User
+		if claims, err := jwtMgr.Verify(tok); err == nil {
+			if u, err := appSvc.GetUser(claims.UserID); err == nil {
+				authedUser = u
+			} else {
+				authedUser = &album.User{ID: claims.UserID, Username: claims.Username, Role: "user"}
+			}
+		} else {
+			v := loadLogtoVerifier()
+			if v.Enabled() {
+				if oidcClaims, err := v.VerifyToken(r.Context(), tok); err == nil {
+					if u, err := appSvc.FindOrCreateByOIDC(oidcClaims.Sub, oidcClaims.Name, oidcClaims.Email, oidcClaims.Picture, album.DefaultUserQuotaBytes); err == nil {
+						authedUser = u
+					}
+				}
+			}
+		}
+		if authedUser == nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired token"})
 			return
 		}
-		v := loadLogtoVerifier()
-		if v.Enabled() {
-			if _, err := v.VerifyToken(r.Context(), tok); err == nil {
-				mux.ServeHTTP(w, r)
+		if strings.HasPrefix(p, "/api/v1/external-storages") || strings.HasPrefix(p, "/api/v1/admin/") {
+			if authedUser.Role != "admin" {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin permission required"})
 				return
 			}
 		}
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired token"})
+		mux.ServeHTTP(w, r.WithContext(withAuthUser(r.Context(), authedUser)))
 	})
+}
+
+func compareSemver(a, b string) int {
+	parse := func(v string) [3]int {
+		v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+		if idx := strings.IndexByte(v, '+'); idx >= 0 {
+			v = v[:idx]
+		}
+		if idx := strings.IndexByte(v, '-'); idx >= 0 {
+			v = v[:idx]
+		}
+		parts := strings.Split(v, ".")
+		var out [3]int
+		for i := 0; i < 3 && i < len(parts); i++ {
+			out[i], _ = strconv.Atoi(parts[i])
+		}
+		return out
+	}
+	pa, pb := parse(a), parse(b)
+	for i := 0; i < 3; i++ {
+		if pa[i] > pb[i] {
+			return 1
+		}
+		if pa[i] < pb[i] {
+			return -1
+		}
+	}
+	return 0
 }
 
 func writeStream(w http.ResponseWriter, rc interface{ Read([]byte) (int, error) }) (int64, error) {

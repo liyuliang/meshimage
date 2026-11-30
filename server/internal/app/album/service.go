@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math/bits"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -19,8 +20,10 @@ var (
 	ErrPermissionDenied  = errors.New("permission denied")
 	ErrAlreadyExists     = errors.New("already exists")
 	ErrInvalidInput      = errors.New("invalid input")
-	ErrQuotaExceeded     = errors.New("user storage quota exceeded")
-	DefaultArchiveDays   = 180
+	ErrQuotaExceeded       = errors.New("user storage quota exceeded")
+	DefaultUserQuotaBytes  = int64(5 * 1024 * 1024 * 1024)
+	DefaultAdminQuotaBytes = int64(50 * 1024 * 1024 * 1024)
+	DefaultArchiveDays     = 180
 	ScreenshotArchiveDay = 60
 	ArchiveMinHoldDays   = 60
 )
@@ -96,6 +99,9 @@ func NewServiceWithDB(db *sql.DB) (*Service, error) {
 		if err := uRows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.OIDCSub, &u.Email, &u.AvatarURL, &u.Role, &u.QuotaBytes, &u.UsedBytes, &u.CreatedAt); err != nil {
 			_ = uRows.Close()
 			return nil, err
+		}
+		if u.Role == "" || u.Role == "member" {
+			u.Role = "user"
 		}
 		s.users[u.ID] = &u
 		if u.ID >= s.nextUserID {
@@ -195,13 +201,29 @@ func NewServiceWithDB(db *sql.DB) (*Service, error) {
 	return s, nil
 }
 
-// CreateUser registers a new album user.
+// CreateUser registers a new ordinary album user with a default 5GB quota.
 func (s *Service) CreateUser(username string, quotaBytes int64) (*User, error) {
+	return s.CreateUserWithAuth(username, "", "user", quotaBytes)
+}
+
+// CreateUserWithAuth registers a user with optional password, role ("admin" or "user"), and quota.
+func (s *Service) CreateUserWithAuth(username, passwordPlain, role string, quotaBytes int64) (*User, error) {
 	if username == "" {
 		return nil, ErrInvalidInput
 	}
+	if role != "admin" {
+		role = "user"
+	}
 	if quotaBytes <= 0 {
-		quotaBytes = 100 * 1024 * 1024 * 1024
+		quotaBytes = DefaultUserQuotaBytes
+	}
+	var hash string
+	if passwordPlain != "" {
+		var err error
+		hash, err = hashPassword(passwordPlain)
+		if err != nil {
+			return nil, err
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -212,21 +234,24 @@ func (s *Service) CreateUser(username string, quotaBytes int64) (*User, error) {
 		}
 	}
 	u := &User{
-		ID:         s.nextUserID,
-		Username:   username,
-		QuotaBytes: quotaBytes,
-		CreatedAt:  time.Now().UTC(),
+		ID:           s.nextUserID,
+		Username:     username,
+		PasswordHash: hash,
+		Role:         role,
+		QuotaBytes:   quotaBytes,
+		CreatedAt:    time.Now().UTC(),
 	}
 	s.nextUserID++
 	s.users[u.ID] = u
 	if s.db != nil {
 		_ = s.db.QueryRow(`
-			INSERT INTO users (username, password_hash, quota_bytes, used_bytes, created_at)
-			VALUES ($1,'', $2, 0, $3) RETURNING id`,
-			u.Username, u.QuotaBytes, u.CreatedAt,
+			INSERT INTO users (username, password_hash, role, quota_bytes, used_bytes, created_at)
+			VALUES ($1,$2,$3,$4,0,$5) RETURNING id`,
+			u.Username, u.PasswordHash, u.Role, u.QuotaBytes, u.CreatedAt,
 		).Scan(&u.ID)
 	}
-	return u, nil
+	cp := *u
+	return &cp, nil
 }
 
 // GetUser returns a user by ID.
@@ -343,13 +368,13 @@ func checkPassword(plain, encoded string) bool {
 	return subtle.ConstantTimeCompare(sum[:], expected) == 1
 }
 
-// FindOrCreateByOIDC maps a Logto OIDC `sub` claim to a local User (JIT provisioning).
+// FindOrCreateByOIDC maps a Logto OIDC `sub` claim to an ordinary local User (JIT provisioning, default 5GB).
 func (s *Service) FindOrCreateByOIDC(sub, username, email, avatarURL string, defaultQuota int64) (*User, error) {
 	if sub == "" {
 		return nil, ErrInvalidInput
 	}
 	if defaultQuota <= 0 {
-		defaultQuota = 100 * 1024 * 1024 * 1024
+		defaultQuota = DefaultUserQuotaBytes
 	}
 	if username == "" {
 		if email != "" {
@@ -391,10 +416,7 @@ func (s *Service) FindOrCreateByOIDC(sub, username, email, avatarURL string, def
 
 	id := s.nextUserID
 	s.nextUserID++
-	role := "member"
-	if len(s.users) == 0 {
-		role = "admin"
-	}
+	role := "user"
 	u := &User{
 		ID:         id,
 		Username:   username,
@@ -809,22 +831,101 @@ func (s *Service) BatchDelete(actorID int64, assetIDs []int64, now time.Time) (i
 		a.DeletedAt = &t
 		if u, ok := s.users[actorID]; ok && u.UsedBytes >= a.SizeBytes {
 			u.UsedBytes -= a.SizeBytes
+			if s.db != nil {
+				_, _ = s.db.Exec(`UPDATE users SET used_bytes = $1 WHERE id = $2`, u.UsedBytes, u.ID)
+			}
 		}
 
 		if a.StorageTier == "STANDARD" {
 			a.PurgeAfterAt = &t
 			immediatePurge = append(immediatePurge, aid)
-			continue
-		}
-
-		minHoldEnd := a.ArchiveAfterAt.Add(time.Duration(ArchiveMinHoldDays) * 24 * time.Hour)
-		if !now.Before(minHoldEnd) {
-			a.PurgeAfterAt = &t
-			immediatePurge = append(immediatePurge, aid)
 		} else {
-			a.PurgeAfterAt = &minHoldEnd
-			delayedPurge = append(delayedPurge, aid)
+			minHoldEnd := a.ArchiveAfterAt.Add(time.Duration(ArchiveMinHoldDays) * 24 * time.Hour)
+			if !now.Before(minHoldEnd) {
+				a.PurgeAfterAt = &t
+				immediatePurge = append(immediatePurge, aid)
+			} else {
+				a.PurgeAfterAt = &minHoldEnd
+				delayedPurge = append(delayedPurge, aid)
+			}
+		}
+		if s.db != nil {
+			_, _ = s.db.Exec(`UPDATE media_assets SET is_deleted = TRUE, deleted_at = $1, purge_after_at = $2 WHERE id = $3`, a.DeletedAt, a.PurgeAfterAt, a.ID)
 		}
 	}
 	return immediatePurge, delayedPurge
+}
+
+// ListUsers returns all registered users sorted by ID ascending.
+func (s *Service) ListUsers() []*User {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]*User, 0, len(s.users))
+	for _, u := range s.users {
+		cp := *u
+		out = append(out, &cp)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// UpdateUserQuota updates a user's storage quota in bytes.
+func (s *Service) UpdateUserQuota(userID, quotaBytes int64) (*User, error) {
+	if quotaBytes < 0 {
+		return nil, ErrInvalidInput
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[userID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	u.QuotaBytes = quotaBytes
+	if s.db != nil {
+		_, _ = s.db.Exec(`UPDATE users SET quota_bytes = $1 WHERE id = $2`, u.QuotaBytes, u.ID)
+	}
+	cp := *u
+	return &cp, nil
+}
+
+// UpdateUserRole updates a user's role ("admin" or "user").
+func (s *Service) UpdateUserRole(userID int64, role string) (*User, error) {
+	if role != "admin" && role != "user" {
+		return nil, ErrInvalidInput
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[userID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	u.Role = role
+	if s.db != nil {
+		_, _ = s.db.Exec(`UPDATE users SET role = $1 WHERE id = $2`, u.Role, u.ID)
+	}
+	cp := *u
+	return &cp, nil
+}
+
+// CanAccessAsset returns true if userID owns the asset or is a member of a group the asset is shared to.
+func (s *Service) CanAccessAsset(userID, assetID int64) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	a, ok := s.assets[assetID]
+	if !ok || a.IsDeleted {
+		return false
+	}
+	if a.OwnerID == userID {
+		return true
+	}
+	for gid, shared := range s.groupShares {
+		if shared[assetID] {
+			if members, ok := s.members[gid]; ok {
+				if _, isMember := members[userID]; isMember {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
