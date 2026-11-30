@@ -1,0 +1,133 @@
+import 'package:flutter/cupertino.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'screens/backup_screen.dart';
+import 'screens/gallery_screen.dart';
+import 'screens/groups_screen.dart';
+import 'screens/server_setup_screen.dart';
+import 'services/api_client.dart';
+import 'theme/ios_theme.dart';
+
+void main() {
+  runApp(const MeshImageApp());
+}
+
+class MeshImageApp extends StatefulWidget {
+  const MeshImageApp({super.key});
+
+  @override
+  State<MeshImageApp> createState() => _MeshImageAppState();
+}
+
+class _MeshImageAppState extends State<MeshImageApp> {
+  static const _keyUrl = 'meshimage_server_url';
+  static const _keyUserId = 'meshimage_user_id';
+  static const _keyUsername = 'meshimage_username';
+
+  bool _loaded = false;
+  String? _serverUrl;
+  int _userId = 1;
+  String _username = 'mobile';
+  MeshImageApiClient? _api;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedServer();
+  }
+
+  Future<void> _loadSavedServer() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedUrl = prefs.getString(_keyUrl);
+    final savedUid = prefs.getInt(_keyUserId) ?? 1;
+    final savedName = prefs.getString(_keyUsername) ?? 'mobile';
+    setState(() {
+      _serverUrl = (savedUrl != null && savedUrl.isNotEmpty) ? savedUrl : null;
+      _userId = savedUid;
+      _username = savedName;
+      if (_serverUrl != null) {
+        _api = MeshImageApiClient(baseUrl: _serverUrl!);
+      }
+      _loaded = true;
+    });
+  }
+
+  Future<void> _saveAndConnect(String url, int userId, String username) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyUrl, url);
+    await prefs.setInt(_keyUserId, userId);
+    await prefs.setString(_keyUsername, username);
+    final api = MeshImageApiClient(baseUrl: url);
+    try {
+      await api.login(userId: userId, username: username);
+    } catch (_) {
+      // Allow entering gallery even if auth endpoint is optional.
+    }
+    setState(() {
+      _serverUrl = url;
+      _userId = userId;
+      _username = username;
+      _api = api;
+    });
+  }
+
+  void _resetServer() {
+    setState(() {
+      _api = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_loaded) {
+      return CupertinoApp(
+        theme: IOSTheme.buildTheme(),
+        home: const CupertinoPageScaffold(
+          child: Center(child: CupertinoActivityIndicator()),
+        ),
+      );
+    }
+
+    if (_api == null) {
+      return CupertinoApp(
+        title: 'MeshImage',
+        theme: IOSTheme.buildTheme(),
+        home: ServerSetupScreen(
+          initialUrl: _serverUrl ?? '',
+          initialUserId: _userId,
+          initialUsername: _username,
+          onConnected: _saveAndConnect,
+        ),
+      );
+    }
+
+    return CupertinoApp(
+      title: 'MeshImage',
+      theme: IOSTheme.buildTheme(),
+      home: CupertinoTabScaffold(
+        tabBar: CupertinoTabBar(
+          items: const [
+            BottomNavigationBarItem(icon: Icon(CupertinoIcons.photo_on_rectangle), label: '图库'),
+            BottomNavigationBarItem(icon: Icon(CupertinoIcons.person_2_fill), label: '群组'),
+            BottomNavigationBarItem(icon: Icon(CupertinoIcons.cloud_upload), label: '备份'),
+          ],
+        ),
+        tabBuilder: (context, index) {
+          switch (index) {
+            case 0:
+              return CupertinoTabView(builder: (_) => GalleryScreen(api: _api!, userId: _userId));
+            case 1:
+              return CupertinoTabView(builder: (_) => GroupsScreen(api: _api!, userId: _userId));
+            default:
+              return CupertinoTabView(
+                builder: (_) => BackupScreen(
+                  api: _api!,
+                  userId: _userId,
+                  onChangeServer: _resetServer,
+                ),
+              );
+          }
+        },
+      ),
+    );
+  }
+}

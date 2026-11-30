@@ -1,6 +1,7 @@
 package album
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"math/bits"
@@ -44,6 +45,7 @@ type CommitRequest struct {
 // Service implements album backup, group sharing, similarity clustering, and archive lifecycle logic.
 type Service struct {
 	mu          sync.RWMutex
+	db          *sql.DB
 	nextUserID  int64
 	nextGroupID int64
 	nextAssetID int64
@@ -58,7 +60,14 @@ type Service struct {
 
 // NewService creates an in-memory album application service.
 func NewService() *Service {
-	return &Service{
+	svc, _ := NewServiceWithDB(nil)
+	return svc
+}
+
+// NewServiceWithDB creates an album service backed by PostgreSQL, loading existing users, groups, and assets.
+func NewServiceWithDB(db *sql.DB) (*Service, error) {
+	s := &Service{
+		db:          db,
 		nextUserID:  1,
 		nextGroupID: 1,
 		nextAssetID: 1,
@@ -69,6 +78,116 @@ func NewService() *Service {
 		hashIndex:   make(map[string]bool),
 		groupShares: make(map[int64]map[int64]bool),
 	}
+	if db == nil {
+		return s, nil
+	}
+
+	uRows, err := db.Query(`SELECT id, username, quota_bytes, used_bytes, created_at FROM users`)
+	if err != nil {
+		return nil, err
+	}
+	for uRows.Next() {
+		var u User
+		if err := uRows.Scan(&u.ID, &u.Username, &u.QuotaBytes, &u.UsedBytes, &u.CreatedAt); err != nil {
+			_ = uRows.Close()
+			return nil, err
+		}
+		s.users[u.ID] = &u
+		if u.ID >= s.nextUserID {
+			s.nextUserID = u.ID + 1
+		}
+	}
+	_ = uRows.Close()
+
+	gRows, err := db.Query(`SELECT id, name, creator_id, COALESCE(invite_code,''), created_at FROM user_groups`)
+	if err != nil {
+		return nil, err
+	}
+	for gRows.Next() {
+		var g Group
+		if err := gRows.Scan(&g.ID, &g.Name, &g.CreatorID, &g.InviteCode, &g.CreatedAt); err != nil {
+			_ = gRows.Close()
+			return nil, err
+		}
+		s.groups[g.ID] = &g
+		s.members[g.ID] = make(map[int64]*GroupMember)
+		s.groupShares[g.ID] = make(map[int64]bool)
+		if g.ID >= s.nextGroupID {
+			s.nextGroupID = g.ID + 1
+		}
+	}
+	_ = gRows.Close()
+
+	mRows, err := db.Query(`SELECT group_id, user_id, role, can_restore, joined_at FROM group_members`)
+	if err != nil {
+		return nil, err
+	}
+	for mRows.Next() {
+		var m GroupMember
+		if err := mRows.Scan(&m.GroupID, &m.UserID, &m.Role, &m.CanRestore, &m.JoinedAt); err != nil {
+			_ = mRows.Close()
+			return nil, err
+		}
+		if s.members[m.GroupID] == nil {
+			s.members[m.GroupID] = make(map[int64]*GroupMember)
+		}
+		s.members[m.GroupID][m.UserID] = &m
+	}
+	_ = mRows.Close()
+
+	aRows, err := db.Query(`
+		SELECT id, owner_id, COALESCE(device_id,''), media_type, asset_category, mime_type, original_filename,
+		       is_animated, is_screenshot, primary_object_hash, COALESCE(paired_video_hash,''),
+		       COALESCE(thumb_sm_hash,''), COALESCE(thumb_md_hash,''),
+		       access_path, thumb_sm_path, thumb_md_path, COALESCE(paired_video_path,''),
+		       COALESCE(width,0), COALESCE(height,0), COALESCE(duration_ms,0), COALESCE(phash,0),
+		       captured_at, uploaded_at, archive_after_at, is_deleted, deleted_at, purge_after_at
+		FROM media_assets`)
+	if err != nil {
+		return nil, err
+	}
+	for aRows.Next() {
+		var a MediaAsset
+		var phash int64
+		if err := aRows.Scan(
+			&a.ID, &a.OwnerID, &a.DeviceID, &a.MediaType, &a.AssetCategory, &a.MimeType, &a.OriginalFilename,
+			&a.IsAnimated, &a.IsScreenshot, &a.PrimaryObjectHash, &a.PairedVideoHash,
+			&a.ThumbSMHash, &a.ThumbMDHash,
+			&a.AccessPath, &a.ThumbSMPath, &a.ThumbMDPath, &a.PairedVideoPath,
+			&a.Width, &a.Height, &a.DurationMs, &phash,
+			&a.CapturedAt, &a.UploadedAt, &a.ArchiveAfterAt, &a.IsDeleted, &a.DeletedAt, &a.PurgeAfterAt,
+		); err != nil {
+			_ = aRows.Close()
+			return nil, err
+		}
+		a.PHash = uint64(phash)
+		a.StorageTier = "STANDARD"
+		a.RestoreStatus = "NONE"
+		s.assets[a.ID] = &a
+		s.hashIndex[a.PrimaryObjectHash] = true
+		if a.ID >= s.nextAssetID {
+			s.nextAssetID = a.ID + 1
+		}
+	}
+	_ = aRows.Close()
+
+	shRows, err := db.Query(`SELECT group_id, asset_id FROM group_shared_assets`)
+	if err != nil {
+		return nil, err
+	}
+	for shRows.Next() {
+		var gid, aid int64
+		if err := shRows.Scan(&gid, &aid); err != nil {
+			_ = shRows.Close()
+			return nil, err
+		}
+		if s.groupShares[gid] == nil {
+			s.groupShares[gid] = make(map[int64]bool)
+		}
+		s.groupShares[gid][aid] = true
+	}
+	_ = shRows.Close()
+	return s, nil
 }
 
 // CreateUser registers a new album user.
@@ -95,6 +214,13 @@ func (s *Service) CreateUser(username string, quotaBytes int64) (*User, error) {
 	}
 	s.nextUserID++
 	s.users[u.ID] = u
+	if s.db != nil {
+		_ = s.db.QueryRow(`
+			INSERT INTO users (username, password_hash, quota_bytes, used_bytes, created_at)
+			VALUES ($1,'', $2, 0, $3) RETURNING id`,
+			u.Username, u.QuotaBytes, u.CreatedAt,
+		).Scan(&u.ID)
+	}
 	return u, nil
 }
 
@@ -243,6 +369,21 @@ func (s *Service) CommitAsset(req CommitRequest) (*MediaAsset, error) {
 	s.assets[id] = asset
 	s.hashIndex[req.PrimaryObjectHash] = true
 	u.UsedBytes += req.SizeBytes
+	if s.db != nil {
+		_, _ = s.db.Exec(`
+			INSERT INTO media_assets (
+				owner_id, device_id, media_type, asset_category, mime_type, original_filename,
+				is_animated, is_screenshot, primary_object_hash, paired_video_hash,
+				thumb_sm_hash, thumb_md_hash, access_path, thumb_sm_path, thumb_md_path, paired_video_path,
+				width, height, duration_ms, phash, captured_at, uploaded_at, archive_after_at
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
+			asset.OwnerID, asset.DeviceID, string(asset.MediaType), string(asset.AssetCategory), asset.MimeType, asset.OriginalFilename,
+			asset.IsAnimated, asset.IsScreenshot, asset.PrimaryObjectHash, asset.PairedVideoHash,
+			asset.ThumbSMHash, asset.ThumbMDHash, asset.AccessPath, asset.ThumbSMPath, asset.ThumbMDPath, asset.PairedVideoPath,
+			asset.Width, asset.Height, asset.DurationMs, int64(asset.PHash), asset.CapturedAt, asset.UploadedAt, asset.ArchiveAfterAt,
+		)
+		_, _ = s.db.Exec(`UPDATE users SET used_bytes = $1 WHERE id = $2`, u.UsedBytes, u.ID)
+	}
 	return asset, nil
 }
 
@@ -421,6 +562,38 @@ func (s *Service) RequestRestore(actorID, assetID int64) (*MediaAsset, error) {
 		a.RestoreStatus = "RESTORING"
 	}
 	return a, nil
+}
+
+// PurgeExpiredAssets removes soft-deleted assets whose purge_after_at <= now.
+func (s *Service) PurgeExpiredAssets(now time.Time) []int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var purged []int64
+	for id, a := range s.assets {
+		if a.IsDeleted && a.PurgeAfterAt != nil && !now.Before(*a.PurgeAfterAt) {
+			delete(s.assets, id)
+			if s.db != nil {
+				_, _ = s.db.Exec(`DELETE FROM group_shared_assets WHERE asset_id = $1`, id)
+				_, _ = s.db.Exec(`DELETE FROM media_assets WHERE id = $1`, id)
+			}
+			purged = append(purged, id)
+		}
+	}
+	return purged
+}
+
+// GetAsset returns a single non-deleted MediaAsset by ID.
+func (s *Service) GetAsset(assetID int64) (*MediaAsset, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	a, ok := s.assets[assetID]
+	if !ok || a.IsDeleted {
+		return nil, ErrNotFound
+	}
+	copyAsset := *a
+	return &copyAsset, nil
 }
 
 // BatchDelete soft-deletes assets and sets purge_after_at to avoid OSS 60-day early-deletion penalties.

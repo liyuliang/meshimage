@@ -4,15 +4,24 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/liyuliang/meshimage/server/internal/app/album"
+	"github.com/liyuliang/meshimage/server/internal/app/auth"
+	"github.com/liyuliang/meshimage/server/internal/control/config"
 	"github.com/liyuliang/meshimage/server/internal/control/migrator"
 	"github.com/liyuliang/meshimage/server/internal/control/node"
+	"github.com/liyuliang/meshimage/server/internal/driver"
+	"github.com/liyuliang/meshimage/server/internal/driver/aliyunoss"
+	"github.com/liyuliang/meshimage/server/internal/driver/awss3"
+	"github.com/liyuliang/meshimage/server/internal/gateway/ossadapter"
+	"github.com/liyuliang/meshimage/server/internal/gateway/s3adapter"
 )
 
 //go:embed ui/*.html
@@ -20,15 +29,24 @@ var uiFS embed.FS
 
 // NewRouter builds the HTTP handler for the native REST gateway, node management, and album app endpoints.
 func NewRouter(nodes *node.Manager, svc *migrator.Service, invites *node.InviteManager, apps ...*album.Service) http.Handler {
+	var appSvc *album.Service
+	if len(apps) > 0 && apps[0] != nil {
+		appSvc = apps[0]
+	}
+	return NewRouterWithConfig(nodes, svc, invites, appSvc, nil)
+}
+
+// NewRouterWithConfig builds the HTTP handler with an explicit config/credential manager for external OSS/S3 management.
+func NewRouterWithConfig(nodes *node.Manager, svc *migrator.Service, invites *node.InviteManager, appSvc *album.Service, cfgMgr *config.Manager) http.Handler {
 	mux := http.NewServeMux()
 	if invites == nil {
 		invites = node.NewInviteManager()
 	}
-	var appSvc *album.Service
-	if len(apps) > 0 && apps[0] != nil {
-		appSvc = apps[0]
-	} else {
+	if appSvc == nil {
 		appSvc = album.NewService()
+	}
+	if cfgMgr == nil {
+		cfgMgr = config.NewManager("", nil)
 	}
 
 	serveUI := func(file string) http.HandlerFunc {
@@ -319,8 +337,19 @@ func NewRouter(nodes *node.Manager, svc *migrator.Service, invites *node.InviteM
 	})
 
 	mux.HandleFunc("POST /app/v1/backup/commit", func(w http.ResponseWriter, r *http.Request) {
+		var raw map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if _, ok := raw["owner_id"]; !ok {
+			if uid, ok := raw["user_id"]; ok {
+				raw["owner_id"] = uid
+			}
+		}
+		b, _ := json.Marshal(raw)
 		var req album.CommitRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.Unmarshal(b, &req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
@@ -394,6 +423,667 @@ func NewRouter(nodes *node.Manager, svc *migrator.Service, invites *node.InviteM
 		writeJSON(w, http.StatusOK, asset)
 	})
 
+	jwtMgr := auth.NewJWTManager(os.Getenv("MESHIMAGE_JWT_SECRET"), 24*time.Hour)
+	mux.HandleFunc("POST /app/v1/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			UserID   int64  `json:"user_id"`
+			Username string `json:"username"`
+			DeviceID string `json:"device_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Username == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "username is required"})
+			return
+		}
+		tok, err := jwtMgr.Issue(req.UserID, req.Username, req.DeviceID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"token": tok})
+	})
+
+	mux.HandleFunc("POST /app/v1/backup/upload-init", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Region   string `json:"region"`
+			Replicas int    `json:"replicas"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.Replicas <= 0 {
+			req.Replicas = 2
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"upload_method": "PUT",
+			"upload_path":   "/api/v1/objects?region=" + req.Region + "&replicas=" + strconv.Itoa(req.Replicas),
+		})
+	})
+
+	mux.HandleFunc("GET /media/v1/assets/{id}/{variant}", func(w http.ResponseWriter, r *http.Request) {
+		aid, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		variant := r.PathValue("variant")
+		asset, err := appSvc.GetAsset(aid)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+
+		targetHash := asset.PrimaryObjectHash
+		switch variant {
+		case "thumb_sm":
+			if asset.ThumbSMHash != "" {
+				targetHash = asset.ThumbSMHash
+			}
+		case "thumb_md":
+			if asset.ThumbMDHash != "" {
+				targetHash = asset.ThumbMDHash
+			}
+		case "motion":
+			if asset.PairedVideoHash == "" {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "no paired live photo video"})
+				return
+			}
+			targetHash = asset.PairedVideoHash
+		}
+
+		if (variant == "original" || variant == "motion") && asset.StorageTier == "ARCHIVE" && asset.RestoreStatus != "RESTORED" {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error":            "archive_restore_required",
+				"restore_required": true,
+				"storage_tier":     asset.StorageTier,
+				"restore_status":   asset.RestoreStatus,
+				"thumb_md_path":    asset.ThumbMDPath,
+			})
+			return
+		}
+
+		rc, meta, err := svc.GetObject(r.Context(), targetHash, r.URL.Query().Get("region"))
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		defer rc.Close()
+		if meta.ContentType != "" {
+			w.Header().Set("Content-Type", meta.ContentType)
+		}
+		w.Header().Set("Content-Length", strconv.FormatInt(meta.SizeBytes, 10))
+		_, _ = writeStream(w, rc)
+	})
+
+	// External cloud storage management (Aliyun OSS, AWS S3, MinIO, Cloudflare R2)
+	cloudNodeID := func(provider, bucket string) string {
+		switch strings.ToUpper(provider) {
+		case "AWS_S3":
+			return "s3-" + bucket
+		case "MINIO":
+			return "minio-" + bucket
+		case "CLOUDFLARE_R2":
+			return "r2-" + bucket
+		default:
+			return "oss-" + bucket
+		}
+	}
+	buildCloudDriver := func(provider, endpoint, region, bucket, key, secret, prefix string) (driver.StorageDriver, error) {
+		switch strings.ToUpper(provider) {
+		case "ALIYUN_OSS":
+			return aliyunoss.New(aliyunoss.Config{
+				Endpoint:        endpoint,
+				Region:          region,
+				Bucket:          bucket,
+				AccessKeyID:     key,
+				AccessKeySecret: secret,
+				Prefix:          prefix,
+			})
+		case "AWS_S3", "MINIO", "CLOUDFLARE_R2":
+			return awss3.New(awss3.Config{
+				Endpoint:        endpoint,
+				Region:          region,
+				Bucket:          bucket,
+				AccessKeyID:     key,
+				SecretAccessKey: secret,
+				UsePathStyle:    true,
+			}), nil
+		default:
+			return nil, errors.New("unsupported provider (expected ALIYUN_OSS, AWS_S3, MINIO, or CLOUDFLARE_R2)")
+		}
+	}
+	openDriverByStorageID := func(id int64) (*config.Credential, driver.StorageDriver, error) {
+		cred, err := cfgMgr.GetCredentialRaw(id)
+		if err != nil {
+			return nil, nil, err
+		}
+		secret, err := cfgMgr.GetDecryptedSecret(id)
+		if err != nil {
+			return nil, nil, err
+		}
+		drv, err := buildCloudDriver(cred.Provider, cred.Endpoint, cred.Region, cred.Bucket, cred.AccessKeyID, secret, "")
+		return cred, drv, err
+	}
+
+	mux.HandleFunc("GET /api/v1/external-storages", func(w http.ResponseWriter, _ *http.Request) {
+		creds := cfgMgr.ListCredentials()
+		type storageView struct {
+			config.Credential
+			NodeID     string  `json:"node_id"`
+			NodeStatus string  `json:"node_status"`
+			TotalBytes int64   `json:"total_bytes"`
+			UsedBytes  int64   `json:"used_bytes"`
+			FreeBytes  int64   `json:"free_bytes"`
+			UsagePct   float64 `json:"usage_pct"`
+		}
+		out := make([]storageView, 0, len(creds))
+		for _, c := range creds {
+			nid := cloudNodeID(c.Provider, c.Bucket)
+			status := "UNREGISTERED"
+			var totalB, usedB, freeB int64
+			var pct float64
+			if n, err := nodes.Get(nid); err == nil {
+				status = string(n.Status)
+				totalB = n.TotalBytes
+				usedB = n.UsedBytes
+				freeB = n.FreeBytes
+				if totalB > 0 {
+					pct = float64(usedB) * 100 / float64(totalB)
+				}
+			}
+			out = append(out, storageView{
+				Credential: c,
+				NodeID:     nid,
+				NodeStatus: status,
+				TotalBytes: totalB,
+				UsedBytes:  usedB,
+				FreeBytes:  freeB,
+				UsagePct:   pct,
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"storages": out})
+	})
+
+	mux.HandleFunc("PUT /api/v1/external-storages/{id}/quota", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid storage id"})
+			return
+		}
+		cred, err := cfgMgr.GetCredentialRaw(id)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		var req struct {
+			TotalGB    float64 `json:"total_gb"`
+			TotalBytes int64   `json:"total_bytes"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		totalBytes := req.TotalBytes
+		if totalBytes <= 0 && req.TotalGB > 0 {
+			totalBytes = int64(req.TotalGB * 1024 * 1024 * 1024)
+		}
+		if totalBytes <= 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "total_gb or total_bytes must be > 0"})
+			return
+		}
+		nid := cloudNodeID(cred.Provider, cred.Bucket)
+		n, err := nodes.Get(nid)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "cloud node not registered"})
+			return
+		}
+		n.TotalBytes = totalBytes
+		if n.UsedBytes >= totalBytes {
+			n.FreeBytes = 0
+		} else {
+			n.FreeBytes = totalBytes - n.UsedBytes
+		}
+		nodes.Register(n)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"node_id":     nid,
+			"total_bytes": n.TotalBytes,
+			"used_bytes":  n.UsedBytes,
+			"free_bytes":  n.FreeBytes,
+		})
+	})
+
+	mux.HandleFunc("POST /api/v1/external-storages", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Name            string `json:"name"`
+			Provider        string `json:"provider"`
+			Endpoint        string `json:"endpoint"`
+			Region          string `json:"region"`
+			Bucket          string `json:"bucket"`
+			AccessKeyID     string `json:"access_key_id"`
+			SecretAccessKey string `json:"secret_access_key"`
+			Prefix          string `json:"prefix"`
+			TotalGB         int64  `json:"total_gb"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		req.Provider = strings.ToUpper(strings.TrimSpace(req.Provider))
+		if req.Name == "" {
+			req.Name = strings.ToLower(req.Provider) + "-" + req.Bucket
+		}
+		if req.Region == "" {
+			req.Region = "cn-guangzhou"
+		}
+		if req.TotalGB <= 0 {
+			req.TotalGB = 1024
+		}
+
+		drv, err := buildCloudDriver(req.Provider, req.Endpoint, req.Region, req.Bucket, req.AccessKeyID, req.SecretAccessKey, req.Prefix)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		health, probeErr := drv.ProbeHealth(r.Context())
+		if probeErr != nil || !health.Healthy {
+			msg := "unhealthy"
+			if probeErr != nil {
+				msg = probeErr.Error()
+			}
+			writeJSON(w, http.StatusBadGateway, map[string]any{
+				"error":   "connectivity probe failed: " + msg,
+				"healthy": false,
+			})
+			return
+		}
+
+		cred, err := cfgMgr.SaveCredential(req.Name, req.Provider, req.Endpoint, req.Region, req.Bucket, req.AccessKeyID, req.SecretAccessKey)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		nid := cloudNodeID(req.Provider, req.Bucket)
+		totalBytes := req.TotalGB * 1024 * 1024 * 1024
+		nodes.Register(node.Node{
+			ID:         nid,
+			Name:       req.Name,
+			RoleMode:   node.RoleStorageOnly,
+			DriverType: req.Provider,
+			Region:     req.Region,
+			Endpoint:   req.Endpoint,
+			DiskType:   node.DiskCloudObject,
+			TotalBytes: totalBytes,
+			FreeBytes:  totalBytes,
+			MaxBWMbps:  1000,
+		})
+		svc.RegisterDriver(nid, drv)
+
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"id":          cred.ID,
+			"name":        cred.Name,
+			"provider":    cred.Provider,
+			"node_id":     nid,
+			"node_status": node.StatusActive,
+			"health":      health,
+		})
+	})
+
+	mux.HandleFunc("POST /api/v1/external-storages/{id}/probe", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid storage id"})
+			return
+		}
+		cred, err := cfgMgr.GetCredentialRaw(id)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		secret, err := cfgMgr.GetDecryptedSecret(id)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		drv, err := buildCloudDriver(cred.Provider, cred.Endpoint, cred.Region, cred.Bucket, cred.AccessKeyID, secret, "")
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		health, probeErr := drv.ProbeHealth(r.Context())
+		nid := cloudNodeID(cred.Provider, cred.Bucket)
+		if probeErr == nil && health.Healthy {
+			if n, err := nodes.Get(nid); err == nil {
+				_, _ = nodes.Heartbeat(nid, node.HeartbeatPayload{
+					UsedBytes:     n.UsedBytes,
+					FreeBytes:     n.FreeBytes,
+					CurrentBWMbps: n.MaxBWMbps,
+				})
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"node_id": nid,
+			"health":  health,
+			"error":   errString(probeErr),
+		})
+	})
+
+	mux.HandleFunc("DELETE /api/v1/external-storages/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid storage id"})
+			return
+		}
+		if err := cfgMgr.DeleteCredential(id); err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	})
+
+	// External storage file browser (list / upload <=10MB / download / delete)
+	mux.HandleFunc("GET /api/v1/external-storages/{id}/objects", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid storage id"})
+			return
+		}
+		cred, drv, err := openDriverByStorageID(id)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		prefix := r.URL.Query().Get("prefix")
+		if ossDrv, ok := drv.(*aliyunoss.Driver); ok {
+			objs, err := ossDrv.ListObjects(prefix, 200)
+			if err != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"objects": objs})
+			return
+		}
+		// Fallback for S3-compatible drivers: list objects placed on this node via control-plane metadata.
+		nid := cloudNodeID(cred.Provider, cred.Bucket)
+		all := svc.ListObjects()
+		var objs []aliyunoss.BucketObject
+		for _, o := range all {
+			if o.NodeIDs[nid] && (prefix == "" || strings.HasPrefix(o.Hash, prefix)) {
+				objs = append(objs, aliyunoss.BucketObject{
+					Key:          o.Hash,
+					SizeBytes:    o.SizeBytes,
+					StorageClass: "STANDARD",
+				})
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"objects": objs})
+	})
+
+	mux.HandleFunc("POST /api/v1/external-storages/{id}/objects", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid storage id"})
+			return
+		}
+		cred, drv, err := openDriverByStorageID(id)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		key := strings.TrimLeft(r.URL.Query().Get("key"), "/")
+		if key == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "query parameter 'key' is required"})
+			return
+		}
+		const maxUpload = 10 * 1024 * 1024 // 10MB safety cap
+		r.Body = http.MaxBytesReader(w, r.Body, maxUpload+1)
+		data, err := readAllLimited(r.Body, maxUpload)
+		if err != nil {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "file exceeds 10MB safety limit"})
+			return
+		}
+		nid := cloudNodeID(cred.Provider, cred.Bucket)
+		if n, err := nodes.Get(nid); err == nil && n.TotalBytes > 0 {
+			if n.UsedBytes+int64(len(data)) > n.TotalBytes {
+				writeJSON(w, http.StatusInsufficientStorage, map[string]any{
+					"error":       "external storage quota exceeded",
+					"total_bytes": n.TotalBytes,
+					"used_bytes":  n.UsedBytes,
+				})
+				return
+			}
+		}
+		ct := r.Header.Get("Content-Type")
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		if err := drv.Put(r.Context(), key, strings.NewReader(string(data)), int64(len(data)), driver.ObjectMeta{
+			Key:         key,
+			SizeBytes:   int64(len(data)),
+			ContentType: ct,
+		}); err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		if n, err := nodes.Get(nid); err == nil {
+			newUsed := n.UsedBytes + int64(len(data))
+			var newFree int64
+			if n.TotalBytes > newUsed {
+				newFree = n.TotalBytes - newUsed
+			}
+			_, _ = nodes.Heartbeat(nid, node.HeartbeatPayload{
+				UsedBytes:     newUsed,
+				FreeBytes:     newFree,
+				CurrentBWMbps: n.MaxBWMbps,
+			})
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"key": key, "size_bytes": len(data)})
+	})
+
+	mux.HandleFunc("GET /api/v1/external-storages/{id}/objects/download", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid storage id"})
+			return
+		}
+		_, drv, err := openDriverByStorageID(id)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		key := strings.TrimLeft(r.URL.Query().Get("key"), "/")
+		if key == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "key is required"})
+			return
+		}
+		rc, meta, err := drv.Get(r.Context(), key, nil)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		defer rc.Close()
+		if meta.ContentType != "" {
+			w.Header().Set("Content-Type", meta.ContentType)
+		}
+		_, _ = writeStream(w, rc)
+	})
+
+	mux.HandleFunc("DELETE /api/v1/external-storages/{id}/objects", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid storage id"})
+			return
+		}
+		_, drv, err := openDriverByStorageID(id)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		key := strings.TrimLeft(r.URL.Query().Get("key"), "/")
+		if key == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "key is required"})
+			return
+		}
+		if err := drv.Delete(r.Context(), key); err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted", "key": key})
+	})
+
+	// External storage ACL & Data Security policy (Hotlink Referer + CORS + TLS version)
+	mux.HandleFunc("GET /api/v1/external-storages/{id}/policy", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid storage id"})
+			return
+		}
+		if _, err := cfgMgr.GetCredential(id); err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, cfgMgr.GetStoragePolicy(id))
+	})
+
+	mux.HandleFunc("PUT /api/v1/external-storages/{id}/policy", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid storage id"})
+			return
+		}
+		_, drv, err := openDriverByStorageID(id)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		var pol config.StoragePolicy
+		if err := json.NewDecoder(r.Body).Decode(&pol); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if err := cfgMgr.SaveStoragePolicy(id, pol); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		var syncWarnings []string
+		if ossDrv, ok := drv.(*aliyunoss.Driver); ok {
+			if err := ossDrv.ApplyACL(pol.ACL); err != nil {
+				syncWarnings = append(syncWarnings, "acl: "+err.Error())
+			}
+			if err := ossDrv.ApplyReferer(pol.AllowEmptyReferer, pol.RefererWhitelist); err != nil {
+				syncWarnings = append(syncWarnings, "referer: "+err.Error())
+			}
+			origins := splitCSV(pol.CORSAllowedOrigin)
+			methods := splitCSV(pol.CORSAllowedMethod)
+			headers := splitCSV(pol.CORSAllowedHeader)
+			if err := ossDrv.ApplyCORS(origins, methods, headers, pol.CORSMaxAgeSeconds); err != nil {
+				syncWarnings = append(syncWarnings, "cors: "+err.Error())
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"policy":        cfgMgr.GetStoragePolicy(id),
+			"sync_warnings": syncWarnings,
+		})
+	})
+
+	// Client artifact downloads (Android APK, Desktop sync CLI)
+	resolveArtifact := func(filename string) string {
+		candidates := []string{
+			filepath.Join("..", "bin", "downloads", filename),
+			filepath.Join("..", "bin", filename),
+			filepath.Join("bin", "downloads", filename),
+			filepath.Join("bin", filename),
+		}
+		if dir := os.Getenv("MESHIMAGE_DOWNLOAD_DIR"); dir != "" {
+			candidates = append([]string{filepath.Join(dir, filename)}, candidates...)
+		}
+		for _, p := range candidates {
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return p
+			}
+		}
+		return ""
+	}
+
+	mux.HandleFunc("GET /api/v1/downloads", func(w http.ResponseWriter, _ *http.Request) {
+		type artifactItem struct {
+			ID          string `json:"id"`
+			Name        string `json:"name"`
+			Platform    string `json:"platform"`
+			Filename    string `json:"filename"`
+			Version     string `json:"version"`
+			BuildTime   string `json:"build_time"`
+			Available   bool   `json:"available"`
+			SizeBytes   int64  `json:"size_bytes"`
+			UpdatedAt   string `json:"updated_at,omitempty"`
+			DownloadURL string `json:"download_url"`
+			BuildHint   string `json:"build_hint"`
+		}
+		specs := []artifactItem{
+			{
+				ID:          "android-apk",
+				Name:        "MeshImage Android 客户端 (Flutter)",
+				Platform:    "Android (.apk)",
+				Filename:    "meshimage-android.apk",
+				Version:     "1.0.0",
+				DownloadURL: "/downloads/meshimage-android.apk",
+				BuildHint:   "在安装 Flutter & Android SDK 的环境执行 make build-mobile 生成",
+			},
+			{
+				ID:          "desktop-win",
+				Name:        "MeshImage 桌面同步客户端",
+				Platform:    "Windows (.exe)",
+				Filename:    "meshimage-desktop.exe",
+				Version:     "1.0.0",
+				DownloadURL: "/downloads/meshimage-desktop.exe",
+				BuildHint:   "执行 make build-desktop 生成",
+			},
+		}
+		for i := range specs {
+			if p := resolveArtifact(specs[i].Filename); p != "" {
+				if st, err := os.Stat(p); err == nil {
+					specs[i].Available = true
+					specs[i].SizeBytes = st.Size()
+					specs[i].UpdatedAt = st.ModTime().UTC().Format(time.RFC3339)
+					specs[i].BuildTime = st.ModTime().Format("2006-01-02 15:04:05")
+				}
+				if raw, err := os.ReadFile(p + ".meta.json"); err == nil {
+					var meta struct {
+						Version   string `json:"version"`
+						BuildTime string `json:"build_time"`
+					}
+					if json.Unmarshal(raw, &meta) == nil {
+						if meta.Version != "" {
+							specs[i].Version = meta.Version
+						}
+						if meta.BuildTime != "" {
+							specs[i].BuildTime = meta.BuildTime
+						}
+					}
+				}
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"artifacts": specs})
+	})
+
+	mux.HandleFunc("GET /downloads/{filename}", func(w http.ResponseWriter, r *http.Request) {
+		name := filepath.Base(r.PathValue("filename"))
+		if name == "" || name == "." || name == ".." {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid filename"})
+			return
+		}
+		p := resolveArtifact(name)
+		if p == "" {
+			writeJSON(w, http.StatusNotFound, map[string]string{
+				"error": "artifact not built yet: " + name,
+			})
+			return
+		}
+		if strings.HasSuffix(strings.ToLower(name), ".apk") {
+			w.Header().Set("Content-Type", "application/vnd.android.package-archive")
+		} else {
+			w.Header().Set("Content-Type", "application/octet-stream")
+		}
+		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+		http.ServeFile(w, r, p)
+	})
+
+	// S3 & OSS compatible northbound adapters
+	mux.Handle("/s3/", http.StripPrefix("/s3", s3adapter.NewHandler(svc, 2)))
+	mux.Handle("/oss/", http.StripPrefix("/oss", ossadapter.NewHandler(svc, 2)))
+
 	return mux
 }
 
@@ -428,4 +1118,32 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func readAllLimited(r io.Reader, max int64) ([]byte, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > max {
+		return nil, errors.New("payload exceeds limit")
+	}
+	return data, nil
+}
+
+func splitCSV(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if t := strings.TrimSpace(part); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }

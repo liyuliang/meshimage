@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MeshImage 分布式存储与云对象控制台</title>
+  <link rel="stylesheet" href="./src/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <button id="menuToggleBtn" class="menu-toggle" aria-label="菜单">&#9776;</button>
+      <span class="logo">MeshImage Console</span>
+      <span class="subtitle">分布式存储节点 &amp; 多云对象存储管理平台</span>
+    </div>
+    <div class="auth-bar">
+      <input id="baseUrlInput" type="text" value="http://127.0.0.1:8080" placeholder="Control Plane URL" />
+      <input id="userIdInput" type="number" value="1" min="1" style="width:68px" />
+      <input id="usernameInput" type="text" value="admin" style="width:110px" />
+      <button id="loginBtn" class="btn accent">登录 JWT</button>
+      <span id="authStatus" class="badge">未登录</span>
+    </div>
+  </header>
+
+  <div class="layout">
+    <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-section">控制台</div>
+      <button class="nav-item active" data-nav="overview">总览 (Overview)</button>
+
+      <div class="nav-section">存储基础设施</div>
+      <button class="nav-item" data-nav="nodes">节点管理 (Nodes)</button>
+      <button class="nav-item" data-nav="provider:ALIYUN_OSS">阿里云 OSS</button>
+      <button class="nav-item" data-nav="provider:AWS_S3">AWS S3</button>
+      <button class="nav-item" data-nav="provider:MINIO">MinIO</button>
+      <button class="nav-item" data-nav="provider:CLOUDFLARE_R2">Cloudflare R2</button>
+
+      <div class="nav-section">数据与应用</div>
+      <button class="nav-item" data-nav="objects">全网存储对象</button>
+      <button class="nav-item" data-nav="gallery">相册画廊</button>
+      <button class="nav-item" data-nav="groups">家庭共享群组</button>
+      <button class="nav-item" data-nav="downloads">客户端下载 (APK)</button>
+    </aside>
+
+    <main class="main-content">
+      <!-- 1. 总览 -->
+      <section id="panel-overview" class="panel active">
+        <div class="page-header">
+          <h1 class="page-title">集群与多云存储总览</h1>
+          <button id="refreshOverviewBtn" class="btn primary">刷新总览</button>
+        </div>
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">在线 / 总节点数</div>
+            <div class="kpi-value" id="kpiNodes">-</div>
+            <div class="kpi-sub">含本地 Storage Agent 与云存储节点</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">集群容量使用</div>
+            <div class="kpi-value" id="kpiCapacity">-</div>
+            <div class="kpi-sub" id="kpiCapacitySub">85% 水位熔断保护</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">外部云存储实例</div>
+            <div class="kpi-value" id="kpiExternal">-</div>
+            <div class="kpi-sub">OSS / AWS S3 / MinIO / R2</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">全网对象数</div>
+            <div class="kpi-value" id="kpiObjects">-</div>
+            <div class="kpi-sub">CAS 内容寻址去重</div>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <h3>快速导航</h3>
+            <div class="form-row">
+              <button class="btn primary quick-nav" data-target="nodes">管理本地存储节点</button>
+              <button class="btn accent quick-nav" data-target="provider:ALIYUN_OSS">阿里云 OSS 控制台</button>
+              <button class="btn quick-nav" data-target="provider:AWS_S3">AWS S3</button>
+              <button class="btn quick-nav" data-target="provider:MINIO">MinIO</button>
+              <button class="btn quick-nav" data-target="provider:CLOUDFLARE_R2">Cloudflare R2</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>外部存储容量与健康摘要</h3>
+            <table class="data-table">
+              <thead><tr><th>实例</th><th>类型</th><th>Bucket</th><th>已用 / 存储上限</th><th>状态</th></tr></thead>
+              <tbody id="overviewExternalBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. 节点管理 -->
+      <section id="panel-nodes" class="panel">
+        <div class="page-header">
+          <h1 class="page-title">存储节点拓扑与运维</h1>
+          <div class="form-row" style="margin:0">
+            <button id="refreshNodesBtn" class="btn primary">刷新节点</button>
+            <button id="reconcileBtn" class="btn accent">副本自愈 / 裁剪</button>
+            <input id="inviteUsesInput" type="number" value="3" min="1" style="width:64px" />
+            <button id="createInviteBtn" class="btn">生成邀请链接</button>
+          </div>
+        </div>
+        <div id="inviteBox" class="card hidden"></div>
+        <div id="nodesGrid" class="nodes-grid"></div>
+        <div id="evalBox" class="card hidden"></div>
+      </section>
+
+      <!-- 3. 外部云存储管理 (OSS / AWS S3 / MinIO / R2 共用阿里云 OSS 风格控制台) -->
+      <section id="panel-cloud" class="panel">
+        <div class="page-header">
+          <h1 class="page-title" id="cloudTitle">外部云存储控制台</h1>
+          <div class="form-row" style="margin:0">
+            <select id="cloudInstanceSelect"></select>
+            <button id="refreshCloudBtn" class="btn primary">刷新</button>
+            <button id="toggleAddCloudBtn" class="btn accent">+ 接入新存储</button>
+          </div>
+        </div>
+
+        <div id="addCloudCard" class="card hidden">
+          <h3 id="addCloudHeading">接入外部云存储（自动探测连通性 + AES-256-GCM 加密）</h3>
+          <div class="form-row">
+            <input id="extNameInput" type="text" placeholder="实例名称" />
+            <input id="extEndpointInput" type="text" placeholder="Endpoint (如 oss-cn-guangzhou.aliyuncs.com)" style="flex:1" />
+            <input id="extRegionInput" type="text" placeholder="Region (如 cn-guangzhou)" />
+          </div>
+          <div class="form-row">
+            <input id="extBucketInput" type="text" placeholder="Bucket 名称" />
+            <input id="extPrefixInput" type="text" placeholder="Prefix (可选)" />
+            <input id="extTotalGbInput" type="number" value="1024" min="1" style="width:90px" />
+            <input id="extAkInput" type="text" placeholder="AccessKey ID" />
+            <input id="extSkInput" type="password" placeholder="AccessKey Secret" />
+            <button id="addStorageBtn" class="btn accent">探测并保存接入</button>
+          </div>
+          <div id="extStorageStatus" class="status-line"></div>
+        </div>
+
+        <div id="cloudEmptyNotice" class="card hidden">当前类型尚未接入任何存储实例，请点击右上角“+ 接入新存储”。</div>
+
+        <div id="cloudConsoleBody">
+          <div class="subtabs">
+            <button class="subtab active" data-subtab="cloud-overview">概览 (存储总览)</button>
+            <button class="subtab" data-subtab="cloud-files">文件管理</button>
+            <button class="subtab" data-subtab="cloud-acl">权限控制</button>
+            <button class="subtab" data-subtab="cloud-security">数据安全 (防盗链 / 跨域 / TLS)</button>
+          </div>
+
+          <!-- 子页 1: 存储总览 -->
+          <div id="subpanel-cloud-overview" class="subpanel active">
+            <div class="kpi-grid">
+              <div class="kpi-card"><div class="kpi-label">Bucket / 实例</div><div class="kpi-value" id="coBucket">-</div><div class="kpi-sub" id="coProvider">-</div></div>
+              <div class="kpi-card"><div class="kpi-label">节点运行状态</div><div class="kpi-value" id="coStatus">-</div><div class="kpi-sub" id="coLatency">延迟: -</div></div>
+              <div class="kpi-card"><div class="kpi-label">Endpoint / Region</div><div class="kpi-value" style="font-size:15px" id="coEndpoint">-</div><div class="kpi-sub" id="coRegion">-</div></div>
+              <div class="kpi-card"><div class="kpi-label">安全基线</div><div class="kpi-value" style="font-size:16px" id="coAclBadge">-</div><div class="kpi-sub" id="coTlsBadge">TLS: -</div></div>
+            </div>
+            <div class="card">
+              <h3>存储配额上限与连接操作</h3>
+              <div class="progress-bar"><div id="coQuotaFill" class="progress-fill" style="width:0%"></div></div>
+              <div id="coQuotaText" class="status-line">已用 0 B / 上限 0 B</div>
+              <div class="form-row">
+                <input id="coQuotaGbInput" type="number" step="0.1" min="0.01" placeholder="上限 (GB)" style="width:120px" />
+                <button id="saveQuotaBtn" class="btn accent">保存存储上限 (GB)</button>
+                <button id="probeCloudBtn" class="btn primary">立即探测连通性</button>
+                <button id="deleteCloudBtn" class="btn danger">移除该存储配置</button>
+              </div>
+              <div id="coProbeResult" class="status-line"></div>
+            </div>
+          </div>
+
+          <!-- 子页 2: 文件管理 -->
+          <div id="subpanel-cloud-files" class="subpanel">
+            <div class="card">
+              <div class="form-row">
+                <input id="filePrefixInput" type="text" placeholder="按前缀 Prefix 过滤..." />
+                <button id="listFilesBtn" class="btn primary">查询文件</button>
+                <input id="cloudUploadInput" type="file" />
+                <button id="cloudUploadBtn" class="btn accent">上传文件 (&le;10MB)</button>
+              </div>
+              <div id="cloudFilesStatus" class="status-line"></div>
+              <table class="data-table">
+                <thead><tr><th>文件名 (Key)</th><th>大小</th><th>存储类型</th><th>最后修改</th><th>操作</th></tr></thead>
+                <tbody id="cloudFilesBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 子页 3: 权限控制 -->
+          <div id="subpanel-cloud-acl" class="subpanel">
+            <div class="card">
+              <h3>读写权限 (Bucket ACL) &amp; 公共访问控制</h3>
+              <div class="form-col">
+                <label>读写权限 (ACL)</label>
+                <select id="aclSelect" style="max-width:300px">
+                  <option value="private">私有 (private) — 仅授权请求可读写</option>
+                  <option value="public-read">公共读 (public-read) — 匿名可读，写入需授权</option>
+                  <option value="public-read-write">公共读写 (public-read-write) — 慎用</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <label><input type="checkbox" id="blockPublicCheckbox" checked /> 阻止公共访问（Block Public Access）</label>
+              </div>
+              <div class="form-col">
+                <label>Bucket 授权策略 (Bucket Policy JSON)</label>
+                <textarea id="bucketPolicyInput" rows="6">{}</textarea>
+              </div>
+              <button id="saveAclBtn" class="btn accent">保存权限设置</button>
+              <div id="aclStatus" class="status-line"></div>
+            </div>
+          </div>
+
+          <!-- 子页 4: 数据安全（防盗链 + 跨域 + TLS 版本） -->
+          <div id="subpanel-cloud-security" class="subpanel">
+            <div class="grid-2">
+              <div class="card">
+                <h3>防盗链 (Referer 白名单)</h3>
+                <div class="form-row">
+                  <label><input type="checkbox" id="allowEmptyReferer" checked /> 允许空 Referer（浏览器直接访问）</label>
+                </div>
+                <div class="form-col">
+                  <label>Referer 白名单（每行一个域名，如 https://*.example.com）</label>
+                  <textarea id="refererWhitelistInput" rows="4" placeholder="https://photos.example.com"></textarea>
+                </div>
+                <div class="form-col">
+                  <label>Referer 黑名单（每行一个域名）</label>
+                  <textarea id="refererBlacklistInput" rows="2"></textarea>
+                </div>
+              </div>
+              <div class="card">
+                <h3>跨域设置 (CORS) &amp; 传输安全 (TLS)</h3>
+                <div class="form-col">
+                  <label>允许来源 (Allowed Origins，逗号分隔)</label>
+                  <input id="corsOriginsInput" type="text" value="*" />
+                </div>
+                <div class="form-col">
+                  <label>允许方法 (Allowed Methods，逗号分隔)</label>
+                  <input id="corsMethodsInput" type="text" value="GET,HEAD" />
+                </div>
+                <div class="form-col">
+                  <label>允许请求头 (Allowed Headers) &amp; 缓存时间 (秒)</label>
+                  <div class="form-row">
+                    <input id="corsHeadersInput" type="text" value="*" style="flex:1" />
+                    <input id="corsMaxAgeInput" type="number" value="600" style="width:90px" />
+                  </div>
+                </div>
+                <div class="form-col">
+                  <label>最低 TLS 版本 &amp; 强制 HTTPS</label>
+                  <div class="form-row">
+                    <select id="tlsVersionSelect">
+                      <option value="TLSv1.3">TLSv1.3（最高安全）</option>
+                      <option value="TLSv1.2" selected>TLSv1.2（推荐默认）</option>
+                      <option value="TLSv1.1">TLSv1.1（兼容旧客户端）</option>
+                    </select>
+                    <label><input type="checkbox" id="forceHttpsCheckbox" checked /> 强制仅 HTTPS 访问</label>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <button id="saveSecurityBtn" class="btn accent">保存数据安全策略（防盗链 / CORS / TLS）</button>
+            <div id="securityStatus" class="status-line"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. 全网对象 -->
+      <section id="panel-objects" class="panel">
+        <div class="page-header">
+          <h1 class="page-title">全网存储对象分布</h1>
+          <button id="refreshObjectsBtn" class="btn primary">刷新对象</button>
+        </div>
+        <div class="card">
+          <table class="data-table">
+            <thead><tr><th>SHA-256</th><th>大小</th><th>副本数</th><th>所在节点</th><th>存储层级</th></tr></thead>
+            <tbody id="objectsTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 5. 相册画廊 -->
+      <section id="panel-gallery" class="panel">
+        <div class="page-header">
+          <h1 class="page-title">相册画廊</h1>
+          <div class="form-row" style="margin:0">
+            <button id="syncAlbumBtn" class="btn primary">增量同步</button>
+            <button id="similarBtn" class="btn">相似废片聚类</button>
+            <label><input type="checkbox" id="excludeScreenshots" /> 过滤截图</label>
+            <input type="file" id="uploadFileInput" multiple accept="image/*,video/*" />
+            <button id="uploadBtn" class="btn accent">秒传上传</button>
+            <button id="batchDeleteBtn" class="btn danger">批量删除</button>
+          </div>
+        </div>
+        <div id="galleryStatus" class="status-line"></div>
+        <div id="similarPanel" class="card hidden"></div>
+        <div id="galleryGrid" class="gallery-grid"></div>
+      </section>
+
+      <!-- 6. 家庭群组 -->
+      <section id="panel-groups" class="panel">
+        <div class="page-header"><h1 class="page-title">家庭共享群组</h1></div>
+        <div class="grid-2">
+          <div class="card">
+            <h3>创建群组 &amp; 添加成员</h3>
+            <div class="form-row">
+              <input id="groupNameInput" type="text" placeholder="群组名称" />
+              <button id="createGroupBtn" class="btn primary">创建群组</button>
+            </div>
+            <div class="form-row">
+              <input id="memberGroupIdInput" type="number" placeholder="Group ID" style="width:90px" />
+              <input id="memberUserIdInput" type="number" placeholder="User ID" style="width:90px" />
+              <select id="memberRoleSelect"><option value="ADMIN">ADMIN</option><option value="MEMBER" selected>MEMBER</option><option value="VIEWER">VIEWER</option></select>
+              <label><input type="checkbox" id="canRestoreCheckbox" checked /> 允许解冻</label>
+              <button id="addMemberBtn" class="btn">添加成员</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>零拷贝分享 &amp; 同步</h3>
+            <div class="form-row">
+              <input id="shareGroupIdInput" type="number" placeholder="Group ID" style="width:90px" />
+              <input id="shareAssetIdsInput" type="text" placeholder="Asset IDs (如 1,2)" />
+              <button id="shareAssetsBtn" class="btn primary">分享资产</button>
+            </div>
+            <div class="form-row">
+              <input id="viewGroupIdInput" type="number" placeholder="Group ID" style="width:90px" />
+              <button id="loadGroupAlbumBtn" class="btn">查看群组相册</button>
+            </div>
+            <pre id="groupResult" class="code-box"></pre>
+          </div>
+        </div>
+      </section>
+      <!-- 7. 客户端下载 -->
+      <section id="panel-downloads" class="panel">
+        <div class="page-header">
+          <h1 class="page-title">客户端安装包下载 (Android APK / Desktop)</h1>
+          <button id="refreshDownloadsBtn" class="btn primary">刷新构建状态</button>
+        </div>
+        <div class="card">
+          <table class="data-table">
+            <thead><tr><th>客户端</th><th>平台</th><th>版本号</th><th>构建时间</th><th>文件名</th><th>大小</th><th>状态</th><th>下载</th></tr></thead>
+            <tbody id="downloadsTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

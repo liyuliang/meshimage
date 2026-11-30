@@ -7,6 +7,9 @@ mock/*/data/
 server/data/
 .env
 *.env.local
+config.yaml
+*.local.yaml
+bin/
 
 # OS / Editor
 .DS_Store

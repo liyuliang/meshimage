@@ -1,0 +1,215 @@
+# MeshImage 变更日志（`changelog.md`）
+
+本文件用于记录项目的每次代码与架构变更，确保所有改动在 `docs/` 下可追溯。
+
+---
+
+## 2026-11-30（外部云存储配额上限配置、超限阻断与总览容量展示）
+
+### 变更内容
+- `server/internal/gateway/native/router.go`：
+  - `GET /api/v1/external-storages` 新增返回 `total_bytes`、`used_bytes`、`free_bytes`、`usage_pct`。
+  - 新增 `PUT /api/v1/external-storages/{id}/quota` 支持动态调整外部云存储容量上限（GB / Bytes）。
+  - `POST /api/v1/external-storages/{id}/objects` 上传前校验 `used_bytes + size <= total_bytes`，超限返回 `507 Insufficient Storage` 拒绝写入，上传成功后实时累加已用容量。
+- `server/internal/gateway/native/ui/index.html` 与 `clients/web/`：
+  - 首页「总览」外部存储摘要新增 **已用 / 存储上限** 与使用率展示。
+  - 外部存储「概览」子页新增容量进度条与 **保存存储上限 (GB)** 设置。
+
+### 验证结果
+- `make all` 全量测试与编译通过，重启部署控制面与 4 个本地节点并实测 `PUT /api/v1/external-storages/1/quota` 与超限拦截。
+
+---
+
+## 2026-11-30（修复 backup/commit 400 错误 + APK 新增手动选图上传功能）
+
+### 变更内容
+1. **修复 `/app/v1/backup/commit` 400 错误**
+   - 原因：客户端提交字段为 `user_id` 而服务端 `CommitRequest` 绑定 `owner_id`，且内存模式默认未创建 ID=1 用户导致 `ErrNotFound`。
+   - 修复：统一 Flutter（`api_client.dart`）、Web（`main.js`）、Desktop（`syncer.go`）发送 `owner_id`；`router.go` 同时兼容 `user_id` 回退；`cmd/control-plane/main.go` 内存模式启动时自动初始化默认用户 `admin`（50GB 配额）。
+2. **APK 新增手动选图上传（`clients/mobile/lib/screens/local_picker_screen.dart`）**
+   - 支持浏览本机相册缩略图、多选照片/视频并显示上传进度；在「图库」右上角 `+` 按钮与「备份」页均已提供入口。
+
+### 验证结果
+- `make all && make build-mobile` 全部通过，控制面、存储节点与最新 APK 重新构建部署上线。
+
+---
+
+## 2026-11-30（客户端构建注入版本号与构建时间并在下载页展示）
+
+### 变更内容
+- `Makefile` & `clients/desktop/cmd/meshimage-desktop/main.go`：构建时自动生成 `VERSION`（`1.0.0+<git_sha>`）与 `BUILD_TIME`，注入桌面端 `-ldflags`（支持 `-version`）与 Flutter `--build-name`/`--build-number`，并写入 `.meta.json`。
+- `server/internal/gateway/native/router.go`：`GET /api/v1/downloads` 读取 `.meta.json` 返回 `version` 与 `build_time`。
+- `server/internal/gateway/native/ui/index.html` 与 `clients/web/`：客户端下载列表新增 **版本号** 与 **构建时间** 列。
+
+### 验证结果
+- `make all && make build-mobile` 全部通过，实测 `GET /api/v1/downloads` 返回两端的版本号与构建时间。
+
+---
+
+## 2026-11-30（APK 首次启动服务器 IP 配置页 + Android 权限与明文 HTTP 支持）
+
+### 变更内容
+- `clients/mobile/lib/screens/server_setup_screen.dart`：新增首次启动「连接 MeshImage 服务器」引导页，支持输入局域网 IP（自动补全 `http://` 与 `:8080`）、用户 ID/用户名并先探测 `/healthz` 连通性。
+- `clients/mobile/lib/main.dart`、`lib/screens/backup_screen.dart`、`pubspec.yaml`：接入 `shared_preferences` 持久化控制面地址，并在「备份」页支持随时切换服务器地址。
+- `clients/mobile/android/app/src/main/AndroidManifest.xml`：补充 `INTERNET`、`READ_MEDIA_IMAGES`、`READ_MEDIA_VIDEO`、`READ_EXTERNAL_STORAGE` 权限与 `android:usesCleartextTraffic="true"`，允许手机直连局域网 `http://<IP>:8080`。
+
+### 验证结果
+- `flutter test`（含 `normalizeServerUrl` 与 `MeshImageApiClient` 用例）与 `flutter build apk --release` 通过，已更新 `bin/downloads/meshimage-android.apk`。
+
+---
+
+## 2026-11-30（安装 Flutter & Android SDK 并完成 Android Release APK 编译与下载验证）
+
+### 变更内容
+- 安装并配置 `Flutter 3.50.1`（`D:\tools\flutter`）与 `Android SDK`（`D:\tools\android-sdk`，含 `android-34/35/36` 与 `build-tools`）。
+- `clients/mobile/`：生成 `android/` Gradle 工程，修复 `lib/main.dart` 图标名（`CupertinoIcons.cloud_upload`），在 `android/gradle.properties` 添加 `kotlin.incremental=false` 规避 Windows 增量缓存锁。
+- 执行 `flutter test`（PASS）与 `flutter build apk --release`，成功导出 `bin/downloads/meshimage-android.apk`（46,851,156 字节）。
+
+### 验证结果
+- `flutter test`：All tests passed!
+- `GET /api/v1/downloads`：`meshimage-android.apk` 与 `meshimage-desktop.exe` 均已就绪，`HEAD /downloads/meshimage-android.apk` 返回 `200 OK`。
+
+---
+
+## 2026-11-30（Web 控制台移动端响应式适配）
+
+### 变更内容
+- `clients/web/`（`index.html`、`src/styles.css`、`src/main.js`）与 `server/internal/gateway/native/ui/index.html`：
+  - 新增 `@media (max-width: 768px)` 响应式布局与左上角汉堡菜单抽屉导航（点击遮罩或菜单项自动收起）。
+  - 优化移动端 KPI 双列卡片、单列管理面板、可横向滚动的 4 维子标签页（概览 / 文件管理 / 权限控制 / 数据安全）、横向可滚动数据表及触控友好按钮高度（`min-height: 38px`）。
+
+### 验证结果
+- `make all` 全量测试与编译通过，控制面与存储节点重新部署上线。
+
+---
+
+## 2026-11-30（Web 控制台新增客户端安装包 / Android APK 下载中心）
+
+### 变更内容
+- `server/internal/gateway/native/router.go`：新增 `GET /api/v1/downloads`（查询 `bin/` 与 `bin/downloads/` 下 `meshimage-android.apk` 与 `meshimage-desktop.exe` 的构建状态与文件大小）和 `GET /downloads/{filename}` 下载接口。
+- `Makefile`：`build-mobile` 在执行 `flutter build apk --release` 后自动归档至 `bin/downloads/meshimage-android.apk`。
+- `server/internal/gateway/native/ui/index.html` 与 `clients/web/`：左侧导航新增 **「客户端下载 (APK)」** 页面，展示 Android APK 与桌面端安装包的构建状态与一键下载链接。
+
+### 验证结果
+- `make all` 全量测试与构建通过，`GET /api/v1/downloads` 返回 `meshimage-desktop.exe`（已就绪可下载）与 `meshimage-android.apk`（等待在安装 Flutter/Android SDK 的环境执行 `make build-mobile`）。
+
+---
+
+## 2026-11-30（控制台改版：总览首页 + 左侧多云导航 + 外部存储四维管理）
+
+### 变更内容
+1. **后端多云驱动与外部存储策略/文件接口**
+   - `server/internal/driver/aliyunoss/driver.go`：新增 `ListObjects`、`ApplyACL`、`ApplyReferer`、`ApplyCORS` 对接阿里云 OSS SDK。
+   - `server/internal/control/config/store.go`：新增 `StoragePolicy`（ACL、阻止公共访问、Bucket Policy、防盗链 Referer 白/黑名单、CORS、最低 TLS 版本与强制 HTTPS）及 `GetStoragePolicy` / `SaveStoragePolicy`。
+   - `server/internal/gateway/native/router.go`：支持 `ALIYUN_OSS`、`AWS_S3`、`MINIO`、`CLOUDFLARE_R2` 四类外部存储，并新增 `/api/v1/external-storages/{id}/objects`（列表/上传<=10MB/下载/删除）与 `/api/v1/external-storages/{id}/policy`（权限与安全策略读写及同步）。
+2. **Web 控制台改版（参考阿里云 OSS 控制台，双端同步上线）**
+   - `clients/web/`（`index.html`、`src/styles.css`、`src/api.js`、`src/main.js`）与控制面内嵌页面 `server/internal/gateway/native/ui/index.html`：
+     - 首页默认展示 **总览 (Overview)**（在线节点、集群容量、外部云存储数、全网对象数及外部存储健康摘要）。
+     - 左侧导航栏分为：**节点管理** / **阿里云 OSS** / **AWS S3** / **MinIO** / **Cloudflare R2** / **全网存储对象**。
+     - 每个外部云存储页面提供 4 个子页：**概览 (存储总览)**、**文件管理**、**权限控制 (ACL & Policy)**、**数据安全 (防盗链 + CORS + TLS 版本)**。
+
+### 验证结果
+- `make all` 全量测试与编译通过，控制面及 4 个本地节点重新部署并实测 `policy` / `objects` / `nodes` 接口正常。
+
+---
+
+## 2026-11-30（修复 OSS 云节点离线状态 + 外部云存储 OSS/S3 管理后台）
+
+### 变更内容
+1. **修复 `oss-meshimage` 云存储节点误标 `OFFLINE` 问题**
+   - `server/internal/control/node/manager.go`：`MarkStaleOffline` 跳过 `DiskCloudObject` 云对象存储节点（不依赖 Storage Agent 主动心跳）。
+   - `server/cmd/control-plane/main.go`：在 10 秒后台巡检循环中主动调用已注册云驱动的 `ProbeHealth` 并刷新节点心跳，确保实时连通时保持 `ACTIVE`。
+2. **新增外部云存储（OSS / S3 / MinIO / R2）后端管理接口与加密存储**
+   - `server/internal/control/config/store.go`：新增 `ListCredentials`（AccessKey 脱敏，绝不返回明文 Secret）、`GetCredential`、`DeleteCredential`。
+   - `server/internal/gateway/native/router.go`：新增 `NewRouterWithConfig` 与 `/api/v1/external-storages` 系列接口（`GET` 列表、`POST` 连通性探测+AES-256-GCM 加密接入并注册节点/驱动、`POST /{id}/probe` 实时探测、`DELETE /{id}` 删除）。
+3. **新增外部云存储管理界面（双端控制台同步上线）**
+   - `server/internal/gateway/native/ui/index.html`（控制面内嵌管理台 `http://127.0.0.1:8080/`）与 `clients/web/`（独立控制台 `外部存储 (OSS/S3)` 标签页）均已支持查看已接入的 OSS/S3 实例、在线探测连通性、新增与删除外部存储。
+
+### 验证结果
+- `make all` 全量测试与编译通过。
+- 实测 `GET /api/v1/nodes` 中 `oss-meshimage` 与 4 个本地节点均为 `ACTIVE`，`GET /api/v1/external-storages` 与 `POST /api/v1/external-storages/1/probe` 返回健康。
+
+---
+
+## 2026-11-30（Flutter 重构 + Makefile + 全量重建部署）
+
+### 变更内容
+1. **移动端重构为 Cupertino iOS 风格 Flutter 工程（`clients/mobile/`）**
+   - 替换原 JS 原型为标准 Flutter 工程：`pubspec.yaml`、`analysis_options.yaml`、`lib/main.dart`（`CupertinoTabScaffold` 三栏架构）、`lib/theme/ios_theme.dart`（毛玻璃胶囊与 iOS 排版）、`lib/services/api_client.dart`、`lib/screens/gallery_screen.dart`（大标题折叠 + Hero 动画图库）、`lib/screens/asset_viewer_screen.dart`（实况标记与 `ARCHIVE` 一键解冻）、`lib/screens/groups_screen.dart`、`lib/screens/backup_screen.dart`（`photo_manager` 增量备份）及 `test/api_client_test.dart`。
+2. **新增根目录 `Makefile` 与构建忽略配置**
+   - `Makefile`：提供 `all`、`build`、`build-server`、`build-desktop`、`build-web`、`build-mobile`、`test`、`test-server`、`test-desktop`、`test-web`、`test-mobile`、`clean` 目标，统一产出物至 `bin/`（已将 `bin/` 加入 `.gitignore`）。
+3. **全量重编与服务重部署**
+   - 执行 `make all` 与 `make build` 生成 `bin/control-plane.exe`、`bin/storage-agent.exe`、`bin/meshimage-desktop.exe`、`bin/web/`。
+   - 重启部署 `control-plane.exe`（`:8080`，自动加载 `config.yaml` 注册 `oss-meshimage` 云节点）及 4 个本地 `storage-agent.exe` 节点（`:9091`、`:9092`、`:9094`、`:9095`）。
+
+### 验证结果
+- `make all`（含 `server` 16 个测试包、`clients/desktop` 2 个测试包、`clients/web` 2 个用例）全部 PASS（`clients/mobile` 因本机未安装 Flutter SDK 自动跳过二进制构建）。
+- 线上验证 `GET http://127.0.0.1:8080/healthz` 与 `/api/v1/nodes` 返回 `oss-meshimage` 及 4 个节点均在线。
+
+---
+
+## 2026-11-30（续）：三端客户端全面补全（Web 控制台、Desktop 双向同步守护进程、Mobile 模块化核心）
+
+### 变更内容
+1. **Web 管理后台与轻相册（`clients/web/`）**
+   - 新增完整界面样式 `src/styles.css`、完整 API 客户端 `src/api.js` 与单测 `src/api.test.js`，重构 `index.html` 与 `src/main.js`：
+     - 相册画廊：JWT 登录/建户、增量同步、截图过滤、浏览器端 SHA-256 秒传上传、批量删除、相似废片聚类、`ARCHIVE` 归档一键解冻。
+     - 家庭群组：创建群组、成员权限配置（`can_restore`）、零拷贝分享与群组相册同步。
+     - 集群拓扑与运维：节点列表与 85% 水位高亮、邀请链接生成、下线评估报告、启动迁移下线、节点移除与副本自愈/裁剪。
+     - 存储对象与端点：全网对象分布表与 `/s3/`、`/oss/` 北向协议说明。
+2. **Desktop 双向同步端（`clients/desktop/`）**
+   - 新增 `internal/syncer/syncer.go` 与 `syncer_test.go`：实现 JWT 登录、`batch-check` 秒传预检、`upload-init`、`PUT /api/v1/objects` 上传、`commit` 元数据提交、`albums/sync` 下行增量拉取（自动跳过未解冻 `ARCHIVE` 对象）与本地 `.meshimage-sync-state.json` 断点状态持久化。
+   - 升级 `cmd/meshimage-desktop/main.go`：支持单次同步或 `-interval` 持续守护轮询及 `-pull` 双向同步。
+3. **Mobile 模块化核心（`clients/mobile/`）**
+   - 新增 `src/processor.js`（9x8 灰度采样 `computeDHashFromSamples` 感知哈希与缩略图规格生成）、`src/album.js`（增量游标 `AlbumStore` 与按日期分组）、`src/group.js`（群组与共享服务）、`src/app.js`（`MeshImageMobileApp` 编排器）及 `src/mobile.test.js`。
+4. **文档同步**
+   - 同步更新 `docs/changelog.md`、`docs/structure.md` 与 `docs/phase3-4-test-report.md`。
+
+### 验证结果
+- `clients/web`：`npm test`（`node --test src/*.test.js`）2/2 PASS。
+- `clients/mobile`：`npm test`（`node --test src/*.test.js`）5/5 PASS。
+- `clients/desktop`：`go test -v -count=1 ./...`（`watcher` + `syncer`）与 `go build ./...` 全部 PASS。
+
+---
+
+## 2026-11-30：Roadmap 全量补齐、阿里云 OSS 真实连通性与多端客户端落地
+
+### 变更内容
+1. **阿里云 OSS 真实 SDK 驱动与连通性验证**
+   - `server/internal/driver/aliyunoss/driver.go`、`driver_test.go`：接入 `github.com/aliyun/aliyun-oss-go-sdk` v3.0.2（`Put`、`Get`、`Stat`、`Delete`、`PresignPut`、`PresignGet`、`ProbeHealth`、`ChangeStorageClass`、`RestoreObject`、`GetRestoreStatus`），使用 `oss.ObjectStorageClass` 实现冷热存储类型转换与解冻。
+   - `server/internal/control/config/yaml.go`：新增 `LoadYAMLConfig` 读取根目录 `config.yaml` 的 OSS 配置；`.gitignore` 新增 `config.yaml` 与 `*.local.yaml` 防止密钥泄漏。
+   - `TestDriver_LiveOSSConnectivity` 实测通过（`OSS ProbeHealth OK: latency=48ms`，上传 36 字节 `< 10MB` 对象并自动清理）。
+2. **AWS S3 SigV4 驱动与北向 OSS 适配器**
+   - `server/internal/driver/awss3/driver.go`、`driver_test.go`：纯 Go 实现 AWS Signature V4 签名与 S3 兼容读写/预签名。
+   - `server/internal/gateway/ossadapter/adapter.go`、`adapter_test.go`：实现阿里云 OSS 北向 HTTP 协议适配，并在 `server/internal/gateway/native/router.go` 挂载至 `/oss/`。
+   - `server/internal/control/migrator/service.go`：新增 `RegisterDriver(nodeID, drv)` 支持动态注册云存储驱动。
+3. **控制面相册 PostgreSQL 持久化与自动归档/清理任务**
+   - `server/internal/app/album/service.go`：新增 `NewServiceWithDB(db *sql.DB)`（持久化 `users`、`user_groups`、`group_members`、`media_assets`、`group_shared_assets`）及 `PurgeExpiredAssets(now)`。
+   - `server/cmd/control-plane/main.go`：启动时自动加载 `../config.yaml` 注册阿里云 OSS 云节点与加密凭据，使用 `album.NewServiceWithDB(db)`，并启动每小时执行 `RunArchiveSweep` 与 `PurgeExpiredAssets` 的 Cron 协程。
+4. **多端客户端工程落地**
+   - `clients/web/`（`package.json`、`index.html`、`src/api.js`、`src/main.js`）：独立 Web 画廊与节点管理控制台。
+   - `clients/mobile/`（`package.json`、`src/scanner.js`、`src/uploader.js`、`src/scanner.test.js`、`native-bridge/ios/PhotoKitBridge.swift`、`native-bridge/android/MediaStoreBridge.kt`）：移动端增量扫描、SHA-256 秒传上传队列及 iOS/Android 原生相册桥接。
+   - `clients/desktop/`（`go.mod`、`cmd/meshimage-desktop/main.go`、`internal/watcher/watcher.go`、`watcher_test.go`）：桌面端目录增量扫描与并发备份工具。
+5. **项目规范与文档更新**
+   - 新增根目录 `AGENTS.md`，规定每次代码变更必须在 `docs/` 下留痕。
+   - 同步更新 `docs/roadmap.md`、`docs/phase3-4-test-report.md`、`docs/structure.md` 并新增本 `docs/changelog.md`。
+
+### 验证结果
+- `server`：`go test -v -cover -count=1 ./...` 全部 16 个测试包 PASS，`go build ./...` 通过。
+- `clients/desktop`：`go test -v -count=1 ./...` 与 `go build ./...` 通过。
+- `clients/mobile`：`node --test src/scanner.test.js` 2/2 通过。
+
+---
+
+## 2026-11-28：Phase 3–4 核心能力、故障自愈与回归测试
+
+### 变更内容
+- `server/internal/control/config/`：实现 `system_configs` 配置管理与 AES-256-GCM 云存储凭据加密（`storage_credentials`）。
+- `server/internal/control/cache/`：实现本地缩略图 LRU 缓存淘汰。
+- `server/internal/app/auth/`、`server/internal/gateway/native/router.go`：实现 HS256 JWT 鉴权、登录接口及媒体直传/分规格读取路由。
+- `server/internal/gateway/s3adapter/`：实现北向 S3 兼容协议适配器（挂载于 `/s3/`）。
+- `server/agent/scrubber.go`：实现 Storage Agent 静默坏块 SHA-256 巡检。
+- `server/internal/control/migrator/service.go`：实现节点崩溃补齐副本与恢复后多余副本自动裁剪（`ReconcileReplicas`）。
+
+### 验证结果
+- 详见 [`docs/phase3-4-test-report.md`](./phase3-4-test-report.md)：15 个测试包、28 个测试用例 100% PASS，`-race` 0 data race。

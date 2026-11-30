@@ -219,6 +219,9 @@ func (m *Manager) MarkStaleOffline(timeout time.Duration) []string {
 	cutoff := time.Now().UTC().Add(-timeout)
 	var marked []string
 	for id, n := range m.nodes {
+		if n.DiskType == DiskCloudObject {
+			continue
+		}
 		if n.Status == StatusActive && n.LastHeartbeat.Before(cutoff) {
 			n.Status = StatusOffline
 			m.nodes[id] = n

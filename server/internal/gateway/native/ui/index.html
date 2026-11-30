@@ -1,227 +1,484 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8" />
+  <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MeshImage 控制面控制台</title>
+  <title>MeshImage 分布式存储与云对象控制台</title>
   <style>
-    :root {
-      --bg: #0f172a;
-      --card: #1e293b;
-      --border: #334155;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --primary: #38bdf8;
-      --success: #22c55e;
-      --warn: #f59e0b;
-      --danger: #ef4444;
+    :root { --bg:#f4f6f9; --sidebar:#161e2e; --sidebar-hover:#252f45; --sidebar-active:#ff6a00; --surface:#fff; --border:#e2e8f0; --text:#1e293b; --muted:#64748b; --primary:#0064c8; --accent:#ff6a00; --ok:#16a34a; --danger:#dc2626; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); height:100vh; display:flex; flex-direction:column; }
+    .topbar { height:52px; background:#0f172a; color:#f8fafc; display:flex; justify-content:space-between; align-items:center; padding:0 20px; border-bottom:1px solid #1e293b; flex-shrink:0; }
+    .brand .logo { font-size:18px; font-weight:700; color:#ff6a00; }
+    .brand .subtitle { margin-left:10px; font-size:12px; color:#94a3b8; }
+    .layout { display:flex; flex:1; min-height:0; }
+    .sidebar { width:220px; background:var(--sidebar); color:#cbd5e1; padding:12px 0; overflow-y:auto; flex-shrink:0; }
+    .nav-section { padding:12px 18px 6px; font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:#64748b; }
+    .nav-item { width:100%; text-align:left; background:transparent; border:none; border-left:3px solid transparent; color:#cbd5e1; padding:10px 18px; font-size:13px; cursor:pointer; }
+    .nav-item:hover { background:var(--sidebar-hover); color:#fff; }
+    .nav-item.active { background:rgba(255,106,0,.14); border-left-color:var(--sidebar-active); color:#fff; font-weight:600; }
+    .main-content { flex:1; padding:20px 24px; overflow-y:auto; }
+    .panel { display:none; } .panel.active { display:block; }
+    .page-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; }
+    .page-title { font-size:20px; font-weight:600; margin:0; }
+    .kpi-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:14px; margin-bottom:18px; }
+    .kpi-card { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:16px; }
+    .kpi-label { font-size:12px; color:var(--muted); }
+    .kpi-value { font-size:22px; font-weight:700; margin-top:6px; }
+    .kpi-sub { font-size:12px; color:var(--muted); margin-top:4px; }
+    .card { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:16px; margin-bottom:16px; }
+    .card h3 { margin-top:0; font-size:15px; border-bottom:1px solid var(--border); padding-bottom:10px; }
+    .grid-2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:16px; }
+    .form-row { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; align-items:center; }
+    .form-col { display:flex; flex-direction:column; gap:6px; margin-bottom:12px; }
+    .form-col label { font-size:12px; font-weight:600; color:var(--muted); }
+    input,select,textarea { background:#fff; color:var(--text); border:1px solid #cbd5e1; border-radius:5px; padding:7px 10px; font-size:13px; }
+    textarea { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+    .btn { border:1px solid #cbd5e1; background:#fff; color:var(--text); padding:7px 14px; border-radius:5px; cursor:pointer; font-size:13px; text-decoration:none; }
+    .btn.primary { background:var(--primary); border-color:var(--primary); color:#fff; }
+    .btn.accent { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+    .btn.danger { background:var(--danger); border-color:var(--danger); color:#fff; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; background:#e2e8f0; color:#475569; }
+    .badge.ok { background:#dcfce7; color:#166534; } .badge.danger { background:#fee2e2; color:#991b1b; }
+    .subtabs { display:flex; border-bottom:1px solid var(--border); margin-bottom:16px; }
+    .subtab { background:transparent; border:none; border-bottom:2px solid transparent; padding:10px 18px; cursor:pointer; font-size:13px; color:var(--muted); }
+    .subtab.active { color:var(--accent); border-bottom-color:var(--accent); font-weight:600; }
+    .subpanel { display:none; } .subpanel.active { display:block; }
+    .nodes-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:14px; }
+    .node-card { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:14px; }
+    .progress-bar { width:100%; height:8px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin:8px 0; }
+    .progress-fill { height:100%; background:var(--primary); } .progress-fill.high { background:var(--danger); }
+    .data-table { width:100%; border-collapse:collapse; font-size:13px; }
+    .data-table th,.data-table td { text-align:left; padding:10px 8px; border-bottom:1px solid var(--border); }
+    .data-table th { background:#f8fafc; color:var(--muted); font-weight:600; }
+    .status-line { font-size:13px; color:var(--muted); margin:8px 0; min-height:18px; }
+    .code-box { background:#0f172a; color:#e2e8f0; border-radius:6px; padding:12px; font-size:12px; overflow-x:auto; }
+    .hidden { display:none; }
+    .menu-toggle { display:none; background:transparent; border:1px solid #334155; color:#f8fafc; border-radius:6px; padding:4px 10px; font-size:18px; cursor:pointer; margin-right:10px; }
+    .sidebar-backdrop { display:none; }
+    @media (max-width:768px) {
+      body { height:auto; min-height:100vh; }
+      .topbar { padding:10px 14px; }
+      .brand { display:flex; align-items:center; }
+      .brand .subtitle { display:none; }
+      .menu-toggle { display:inline-flex; align-items:center; justify-content:center; }
+      .sidebar { position:fixed; top:52px; left:0; bottom:0; z-index:60; transform:translateX(-100%); transition:transform .2s ease; box-shadow:4px 0 18px rgba(0,0,0,.25); }
+      .sidebar.open { transform:translateX(0); }
+      .sidebar-backdrop.open { display:block; position:fixed; inset:0; background:rgba(15,23,42,.45); z-index:50; }
+      .main-content { padding:14px; }
+      .page-header { flex-direction:column; align-items:flex-start; gap:10px; }
+      .page-title { font-size:18px; }
+      .kpi-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+      .grid-2,.nodes-grid { grid-template-columns:1fr; }
+      .subtabs { overflow-x:auto; white-space:nowrap; -webkit-overflow-scrolling:touch; }
+      .subtab { flex-shrink:0; padding:10px 12px; }
+      .data-table { display:block; overflow-x:auto; white-space:nowrap; }
+      .btn,input,select { min-height:38px; }
     }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg); color: var(--text); padding: 24px; line-height: 1.5;
-    }
-    .container { max-width: 1180px; margin: 0 auto; }
-    header {
-      display: flex; justify-content: space-between; align-items: center;
-      margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
-    }
-    .nav-left { display: flex; align-items: center; gap: 24px; }
-    h1 { margin: 0; font-size: 22px; display: flex; align-items: center; gap: 10px; }
-    nav { display: flex; gap: 8px; }
-    nav a {
-      padding: 6px 14px; border-radius: 8px; font-size: 14px; font-weight: 600;
-      color: var(--muted); text-decoration: none; border: 1px solid transparent;
-    }
-    nav a:hover { color: var(--text); background: rgba(255,255,255,0.05); }
-    nav a.active { color: var(--primary); background: rgba(56,189,248,0.12); border-color: rgba(56,189,248,0.3); }
-    .badge {
-      font-size: 12px; padding: 3px 8px; border-radius: 999px; font-weight: 600;
-      background: rgba(56,189,248,0.15); color: var(--primary);
-    }
-    .badge.active { background: rgba(34,197,94,0.15); color: var(--success); }
-    .badge.warn { background: rgba(245,158,11,0.15); color: var(--warn); }
-    .badge.danger { background: rgba(239,68,68,0.15); color: var(--danger); }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 24px; }
-    .card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px;
-    }
-    .stat-label { color: var(--muted); font-size: 13px; margin-bottom: 6px; }
-    .stat-value { font-size: 26px; font-weight: 700; }
-    .section-title { font-size: 16px; font-weight: 600; margin: 0 0 14px; display: flex; justify-content: space-between; align-items: center; }
-    table { width: 100%; border-collapse: collapse; font-size: 14px; }
-    th, td { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; }
-    .bar-wrap { width: 140px; height: 8px; background: #0f172a; border-radius: 999px; overflow: hidden; margin-top: 4px; }
-    .bar-fill { height: 100%; background: var(--primary); transition: width 0.3s; }
-    button {
-      background: var(--primary); color: #0f172a; border: none; border-radius: 8px;
-      padding: 7px 12px; font-size: 13px; font-weight: 600; cursor: pointer;
-    }
-    button:hover { opacity: 0.9; }
-    button.secondary { background: #334155; color: var(--text); }
-    button.warn { background: var(--warn); color: #0f172a; }
-    button.danger { background: var(--danger); color: #fff; }
-    .row { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
-    .col { flex: 1; min-width: 320px; }
-    input, select {
-      background: #0f172a; color: var(--text); border: 1px solid var(--border);
-      border-radius: 8px; padding: 8px 10px; font-size: 13px;
-    }
-    .form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
-    pre {
-      background: #0f172a; border: 1px solid var(--border); border-radius: 8px;
-      padding: 12px; font-size: 12px; overflow-x: auto; color: #cbd5e1; margin: 10px 0 0;
-    }
-    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
-    a { color: var(--primary); text-decoration: none; }
   </style>
 </head>
 <body>
-  <div class="container">
-    <header>
-      <div class="nav-left">
-        <h1>MeshImage 控制面 <span class="badge active">ONLINE</span></h1>
-        <nav>
-          <a href="/" class="active">节点管理</a>
-          <a href="/objects">对象列表</a>
-        </nav>
-      </div>
-      <button class="secondary" onclick="refreshAll()">刷新状态</button>
-    </header>
-
-    <div class="grid">
-      <div class="card"><div class="stat-label">在线节点 / 总节点</div><div class="stat-value" id="stat-nodes">-</div></div>
-      <div class="card"><div class="stat-label">集群总容量</div><div class="stat-value" id="stat-cap">-</div></div>
-      <div class="card"><div class="stat-label">已用容量</div><div class="stat-value" id="stat-used">-</div></div>
-      <div class="card"><div class="stat-label">已存对象数</div><div class="stat-value" id="stat-objs">-</div></div>
+  <header class="topbar">
+    <div class="brand">
+      <button id="menuToggleBtn" class="menu-toggle" aria-label="菜单">&#9776;</button>
+      <span class="logo">MeshImage Console</span>
+      <span class="subtitle">分布式存储节点 &amp; 多云对象存储控制面</span>
     </div>
+    <div><span class="badge ok">Control Plane Online</span></div>
+  </header>
 
-    <div class="card" style="margin-bottom: 24px;">
-      <div class="section-title">
-        <span>存储与缓存节点（单节点安全水位上限：85%）</span>
-      </div>
-      <table>
-        <thead>
-          <tr>
-            <th>节点 ID</th>
-            <th>角色</th>
-            <th>地区 / 介质</th>
-            <th>地址</th>
-            <th>容量使用</th>
-            <th>带宽</th>
-            <th>状态</th>
-            <th>下线与迁移操作</th>
-          </tr>
-        </thead>
-        <tbody id="nodes-tbody"></tbody>
-      </table>
-      <pre id="op-output" style="display:none;"></pre>
-    </div>
+  <div class="layout">
+    <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
+    <aside id="sidebar" class="sidebar">
+      <div class="nav-section">控制台</div>
+      <button class="nav-item active" data-nav="overview">总览 (Overview)</button>
+      <div class="nav-section">存储基础设施</div>
+      <button class="nav-item" data-nav="nodes">节点管理 (Nodes)</button>
+      <button class="nav-item" data-nav="provider:ALIYUN_OSS">阿里云 OSS</button>
+      <button class="nav-item" data-nav="provider:AWS_S3">AWS S3</button>
+      <button class="nav-item" data-nav="provider:MINIO">MinIO</button>
+      <button class="nav-item" data-nav="provider:CLOUDFLARE_R2">Cloudflare R2</button>
+      <div class="nav-section">数据视图</div>
+      <button class="nav-item" data-nav="objects">全网存储对象</button>
+      <button class="nav-item" data-nav="downloads">客户端下载 (APK)</button>
+    </aside>
 
-    <div class="card">
-      <div class="section-title"><span>生成节点邀请链接</span></div>
-      <div class="form-row">
-        <input id="inv-region" placeholder="默认地区 (可选, 如 cn-east)" />
-        <input id="inv-uses" type="number" value="1" min="1" style="width:110px" title="单条链接最大可使用次数 (max_uses)" placeholder="可用次数" />
-        <button onclick="createInvite()">生成邀请链接</button>
-      </div>
-      <pre id="inv-output">点击“生成邀请链接”，将输出的 URL 传入 storage-agent -invite 即可注册。</pre>
-    </div>
+    <main class="main-content">
+      <section id="panel-overview" class="panel active">
+        <div class="page-header">
+          <h1 class="page-title">集群与多云存储总览</h1>
+          <button class="btn primary" onclick="loadOverview()">刷新总览</button>
+        </div>
+        <div class="kpi-grid">
+          <div class="kpi-card"><div class="kpi-label">在线 / 总节点数</div><div class="kpi-value" id="kpiNodes">-</div><div class="kpi-sub">含本地节点与外部云存储</div></div>
+          <div class="kpi-card"><div class="kpi-label">集群容量使用</div><div class="kpi-value" id="kpiCapacity">-</div><div class="kpi-sub">85% 水位熔断保护</div></div>
+          <div class="kpi-card"><div class="kpi-label">外部云存储实例</div><div class="kpi-value" id="kpiExternal">-</div><div class="kpi-sub">OSS / S3 / MinIO / R2</div></div>
+          <div class="kpi-card"><div class="kpi-label">全网对象数</div><div class="kpi-value" id="kpiObjects">-</div><div class="kpi-sub">CAS 内容寻址去重</div></div>
+        </div>
+        <div class="grid-2">
+          <div class="card">
+            <h3>快速入口</h3>
+            <div class="form-row">
+              <button class="btn primary" onclick="switchNav('nodes')">节点管理</button>
+              <button class="btn accent" onclick="switchNav('provider:ALIYUN_OSS')">阿里云 OSS</button>
+              <button class="btn" onclick="switchNav('provider:AWS_S3')">AWS S3</button>
+              <button class="btn" onclick="switchNav('provider:MINIO')">MinIO</button>
+              <button class="btn" onclick="switchNav('provider:CLOUDFLARE_R2')">Cloudflare R2</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>外部云存储容量与健康摘要</h3>
+            <table class="data-table">
+              <thead><tr><th>实例</th><th>类型</th><th>Bucket</th><th>已用 / 存储上限</th><th>状态</th></tr></thead>
+              <tbody id="overviewExternalBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-nodes" class="panel">
+        <div class="page-header">
+          <h1 class="page-title">存储节点拓扑与运维</h1>
+          <div class="form-row" style="margin:0">
+            <button class="btn primary" onclick="loadNodes()">刷新节点</button>
+            <button class="btn accent" onclick="reconcileCluster()">副本自愈 / 裁剪</button>
+            <input id="inviteUsesInput" type="number" value="3" min="1" style="width:64px" />
+            <button class="btn" onclick="createInvite()">生成邀请链接</button>
+          </div>
+        </div>
+        <div id="inviteBox" class="card hidden"></div>
+        <div id="nodesGrid" class="nodes-grid"></div>
+        <div id="evalBox" class="card hidden"></div>
+      </section>
+
+      <section id="panel-cloud" class="panel">
+        <div class="page-header">
+          <h1 class="page-title" id="cloudTitle">外部云存储控制台</h1>
+          <div class="form-row" style="margin:0">
+            <select id="cloudInstanceSelect" onchange="onSelectCloudInstance()"></select>
+            <button class="btn primary" onclick="loadCloudProviderView()">刷新</button>
+            <button class="btn accent" onclick="document.getElementById('addCloudCard').classList.toggle('hidden')">+ 接入新存储</button>
+          </div>
+        </div>
+
+        <div id="addCloudCard" class="card hidden">
+          <h3 id="addCloudHeading">接入外部云存储</h3>
+          <div class="form-row">
+            <input id="extNameInput" type="text" placeholder="实例名称" />
+            <input id="extEndpointInput" type="text" placeholder="Endpoint" style="flex:1" />
+            <input id="extRegionInput" type="text" placeholder="Region" />
+          </div>
+          <div class="form-row">
+            <input id="extBucketInput" type="text" placeholder="Bucket" />
+            <input id="extPrefixInput" type="text" placeholder="Prefix (可选)" />
+            <input id="extTotalGbInput" type="number" value="1024" min="1" style="width:90px" />
+            <input id="extAkInput" type="text" placeholder="AccessKey ID" />
+            <input id="extSkInput" type="password" placeholder="AccessKey Secret" />
+            <button class="btn accent" onclick="addExternalStorage()">探测并保存接入</button>
+          </div>
+          <div id="extStorageStatus" class="status-line"></div>
+        </div>
+
+        <div id="cloudEmptyNotice" class="card hidden">当前类型尚未接入任何存储实例，请点击右上角“+ 接入新存储”。</div>
+
+        <div id="cloudConsoleBody">
+          <div class="subtabs">
+            <button class="subtab active" data-subtab="cloud-overview" onclick="switchSubtab(this)">概览 (存储总览)</button>
+            <button class="subtab" data-subtab="cloud-files" onclick="switchSubtab(this)">文件管理</button>
+            <button class="subtab" data-subtab="cloud-acl" onclick="switchSubtab(this)">权限控制</button>
+            <button class="subtab" data-subtab="cloud-security" onclick="switchSubtab(this)">数据安全 (防盗链 / 跨域 / TLS)</button>
+          </div>
+
+          <div id="subpanel-cloud-overview" class="subpanel active">
+            <div class="kpi-grid">
+              <div class="kpi-card"><div class="kpi-label">Bucket / 实例</div><div class="kpi-value" id="coBucket">-</div><div class="kpi-sub" id="coProvider">-</div></div>
+              <div class="kpi-card"><div class="kpi-label">节点运行状态</div><div class="kpi-value" id="coStatus">-</div><div class="kpi-sub" id="coLatency">延迟: -</div></div>
+              <div class="kpi-card"><div class="kpi-label">Endpoint / Region</div><div class="kpi-value" style="font-size:15px" id="coEndpoint">-</div><div class="kpi-sub" id="coRegion">-</div></div>
+              <div class="kpi-card"><div class="kpi-label">安全基线</div><div class="kpi-value" style="font-size:16px" id="coAclBadge">-</div><div class="kpi-sub" id="coTlsBadge">TLS: -</div></div>
+            </div>
+            <div class="card">
+              <h3>存储配额上限与连接操作</h3>
+              <div class="progress-bar"><div id="coQuotaFill" class="progress-fill" style="width:0%"></div></div>
+              <div id="coQuotaText" class="status-line">已用 0 B / 上限 0 B</div>
+              <div class="form-row">
+                <input id="coQuotaGbInput" type="number" step="0.1" min="0.01" placeholder="上限 (GB)" style="width:120px" />
+                <button class="btn accent" onclick="saveCloudQuota()">保存存储上限 (GB)</button>
+                <button class="btn primary" onclick="probeActiveCloud()">立即探测连通性</button>
+                <button class="btn danger" onclick="deleteActiveCloud()">移除该存储配置</button>
+              </div>
+              <div id="coProbeResult" class="status-line"></div>
+            </div>
+          </div>
+
+          <div id="subpanel-cloud-files" class="subpanel">
+            <div class="card">
+              <div class="form-row">
+                <input id="filePrefixInput" type="text" placeholder="按前缀 Prefix 过滤..." />
+                <button class="btn primary" onclick="loadCloudFiles()">查询文件</button>
+                <input id="cloudUploadInput" type="file" />
+                <button class="btn accent" onclick="uploadCloudFile()">上传文件 (&le;10MB)</button>
+              </div>
+              <div id="cloudFilesStatus" class="status-line"></div>
+              <table class="data-table">
+                <thead><tr><th>文件名 (Key)</th><th>大小</th><th>存储类型</th><th>最后修改</th><th>操作</th></tr></thead>
+                <tbody id="cloudFilesBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="subpanel-cloud-acl" class="subpanel">
+            <div class="card">
+              <h3>读写权限 (Bucket ACL) &amp; 公共访问控制</h3>
+              <div class="form-col">
+                <label>读写权限 (ACL)</label>
+                <select id="aclSelect" style="max-width:300px">
+                  <option value="private">私有 (private)</option>
+                  <option value="public-read">公共读 (public-read)</option>
+                  <option value="public-read-write">公共读写 (public-read-write)</option>
+                </select>
+              </div>
+              <div class="form-row"><label><input type="checkbox" id="blockPublicCheckbox" checked /> 阻止公共访问（Block Public Access）</label></div>
+              <div class="form-col"><label>Bucket Policy JSON</label><textarea id="bucketPolicyInput" rows="5">{}</textarea></div>
+              <button class="btn accent" onclick="savePolicy('aclStatus')">保存权限设置</button>
+              <div id="aclStatus" class="status-line"></div>
+            </div>
+          </div>
+
+          <div id="subpanel-cloud-security" class="subpanel">
+            <div class="grid-2">
+              <div class="card">
+                <h3>防盗链 (Referer 白名单)</h3>
+                <div class="form-row"><label><input type="checkbox" id="allowEmptyReferer" checked /> 允许空 Referer</label></div>
+                <div class="form-col"><label>Referer 白名单（每行一个）</label><textarea id="refererWhitelistInput" rows="4"></textarea></div>
+                <div class="form-col"><label>Referer 黑名单（每行一个）</label><textarea id="refererBlacklistInput" rows="2"></textarea></div>
+              </div>
+              <div class="card">
+                <h3>跨域设置 (CORS) &amp; 传输安全 (TLS)</h3>
+                <div class="form-col"><label>Allowed Origins（逗号分隔）</label><input id="corsOriginsInput" type="text" value="*" /></div>
+                <div class="form-col"><label>Allowed Methods（逗号分隔）</label><input id="corsMethodsInput" type="text" value="GET,HEAD" /></div>
+                <div class="form-col"><label>Allowed Headers &amp; Max-Age</label><div class="form-row"><input id="corsHeadersInput" type="text" value="*" style="flex:1" /><input id="corsMaxAgeInput" type="number" value="600" style="width:90px" /></div></div>
+                <div class="form-col"><label>最低 TLS 版本 &amp; 强制 HTTPS</label><div class="form-row"><select id="tlsVersionSelect"><option value="TLSv1.3">TLSv1.3</option><option value="TLSv1.2" selected>TLSv1.2</option><option value="TLSv1.1">TLSv1.1</option></select><label><input type="checkbox" id="forceHttpsCheckbox" checked /> 强制仅 HTTPS 访问</label></div></div>
+              </div>
+            </div>
+            <button class="btn accent" onclick="savePolicy('securityStatus')">保存数据安全策略（防盗链 / CORS / TLS）</button>
+            <div id="securityStatus" class="status-line"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-objects" class="panel">
+        <div class="page-header">
+          <h1 class="page-title">全网存储对象分布</h1>
+          <button class="btn primary" onclick="loadObjects()">刷新对象</button>
+        </div>
+        <div class="card">
+          <table class="data-table">
+            <thead><tr><th>SHA-256</th><th>大小</th><th>副本数</th><th>所在节点</th><th>存储层级</th></tr></thead>
+            <tbody id="objectsTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="panel-downloads" class="panel">
+        <div class="page-header">
+          <h1 class="page-title">客户端安装包下载 (Android APK / Desktop)</h1>
+          <button class="btn primary" onclick="loadDownloads()">刷新构建状态</button>
+        </div>
+        <div class="card">
+          <table class="data-table">
+            <thead><tr><th>客户端</th><th>平台</th><th>版本号</th><th>构建时间</th><th>文件名</th><th>大小</th><th>状态</th><th>下载</th></tr></thead>
+            <tbody id="downloadsTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
   </div>
 
   <script>
-    function fmtBytes(b) {
-      if (!b) return '0 B';
-      const u = ['B','KB','MB','GB','TB'];
-      const i = Math.floor(Math.log(b) / Math.log(1024));
-      return (b / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 2) + ' ' + u[i];
-    }
+    const PROVIDER_LABELS = { ALIYUN_OSS:'阿里云 OSS', AWS_S3:'AWS S3', MINIO:'MinIO 对象存储', CLOUDFLARE_R2:'Cloudflare R2' };
+    let activeProvider = 'ALIYUN_OSS', activeStorageId = null, allStorages = [];
+    function fmtBytes(b) { if (!b) return '0 B'; const u=['B','KB','MB','GB','TB']; const i=Math.floor(Math.log(b)/Math.log(1024)); return (b/Math.pow(1024,i)).toFixed(i===0?0:2)+' '+u[i]; }
+    async function api(url, opts={}) { const r = await fetch(url, opts); const t = await r.text(); let d = t?JSON.parse(t):{}; if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); return d; }
 
-    async function refreshAll() {
-      const [nRes, oRes] = await Promise.all([
-        fetch('/api/v1/nodes').then(r => r.json()),
-        fetch('/api/v1/objects').then(r => r.json())
-      ]);
-      const nodes = nRes.nodes || [];
-      const objs = oRes.objects || [];
+    function closeMobileMenu() { document.getElementById('sidebar')?.classList.remove('open'); document.getElementById('sidebarBackdrop')?.classList.remove('open'); }
+    document.getElementById('menuToggleBtn')?.addEventListener('click', () => { document.getElementById('sidebar')?.classList.toggle('open'); document.getElementById('sidebarBackdrop')?.classList.toggle('open'); });
+    document.getElementById('sidebarBackdrop')?.addEventListener('click', closeMobileMenu);
 
-      let active = 0, totalCap = 0, totalUsed = 0;
-      nodes.forEach(n => {
-        if (n.Status === 'ACTIVE') active++;
-        totalCap += n.TotalBytes || 0;
-        totalUsed += n.UsedBytes || 0;
-      });
-      document.getElementById('stat-nodes').textContent = `${active} / ${nodes.length}`;
-      document.getElementById('stat-cap').textContent = fmtBytes(totalCap);
-      document.getElementById('stat-used').textContent = fmtBytes(totalUsed);
-      document.getElementById('stat-objs').textContent = objs.length;
-
-      const nBody = document.getElementById('nodes-tbody');
-      nBody.innerHTML = nodes.map(n => {
-        const pct = n.TotalBytes > 0 ? Math.min(100, (n.UsedBytes * 100 / n.TotalBytes)).toFixed(1) : 0;
-        const cls = n.Status === 'ACTIVE' ? 'active' : (n.Status === 'DECOMMISSIONED' ? 'warn' : 'danger');
-        return `<tr>
-          <td><strong>${n.ID}</strong></td>
-          <td><span class="badge">${n.RoleMode}</span></td>
-          <td>${n.Region || '-'} / ${n.DiskType}</td>
-          <td><code>${n.Endpoint}</code></td>
-          <td>
-            <div>${fmtBytes(n.UsedBytes)} / ${fmtBytes(n.TotalBytes)} (${pct}%)</div>
-            <div class="bar-wrap"><div class="bar-fill" style="width:${pct}%"></div></div>
-          </td>
-          <td>${n.MaxBWMbps} Mbps</td>
-          <td><span class="badge ${cls}">${n.Status}</span></td>
-          <td class="actions">
-            <button class="secondary" onclick="evalNode('${n.ID}')">下线评估</button>
-            <button class="warn" onclick="decommNode('${n.ID}')">评估并迁移</button>
-            <button class="danger" onclick="removeNode('${n.ID}')">移除</button>
-          </td>
-        </tr>`;
-      }).join('') || '<tr><td colspan="8" style="color:var(--muted)">暂无节点</td></tr>';
-    }
-
-    function showOp(data) {
-      const el = document.getElementById('op-output');
-      el.style.display = 'block';
-      el.textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
-    }
-
-    async function evalNode(id) {
-      const r = await fetch(`/api/v1/nodes/${id}/decommission/evaluate`, { method: 'POST' });
-      showOp(await r.json());
-    }
-
-    async function decommNode(id) {
-      const r = await fetch(`/api/v1/nodes/${id}/decommission/start`, { method: 'POST' });
-      showOp(await r.json());
-      refreshAll();
-    }
-
-    async function removeNode(id) {
-      const r = await fetch(`/api/v1/nodes/${id}`, { method: 'DELETE' });
-      if (r.status === 204) {
-        showOp(`节点 ${id} 已安全移除`);
-      } else {
-        showOp(await r.json());
+    function switchNav(target) {
+      closeMobileMenu();
+      document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.nav === target));
+      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+      if (target.startsWith('provider:')) {
+        activeProvider = target.split(':')[1];
+        document.getElementById('panel-cloud').classList.add('active');
+        document.getElementById('cloudTitle').textContent = (PROVIDER_LABELS[activeProvider]||activeProvider) + ' 管理控制台';
+        document.getElementById('addCloudHeading').textContent = '接入 ' + (PROVIDER_LABELS[activeProvider]||activeProvider);
+        loadCloudProviderView();
+        return;
       }
-      refreshAll();
+      document.getElementById('panel-' + target).classList.add('active');
+      if (target === 'overview') loadOverview();
+      if (target === 'nodes') loadNodes();
+      if (target === 'objects') loadObjects();
+      if (target === 'downloads') loadDownloads();
+    }
+    document.querySelectorAll('.nav-item').forEach(b => b.addEventListener('click', () => switchNav(b.dataset.nav)));
+
+    function switchSubtab(btn) {
+      document.querySelectorAll('.subtab').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.subpanel').forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('subpanel-' + btn.dataset.subtab).classList.add('active');
+      if (btn.dataset.subtab === 'cloud-files' && activeStorageId) loadCloudFiles();
     }
 
-    async function createInvite() {
-      const region = document.getElementById('inv-region').value.trim();
-      const max_uses = parseInt(document.getElementById('inv-uses').value || '1', 10);
-      const r = await fetch('/api/v1/nodes/invites', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ region, max_uses, expires_in_minutes: 60 })
-      });
-      const data = await r.json();
-      document.getElementById('inv-output').textContent = data.invite_url || JSON.stringify(data, null, 2);
+    async function loadOverview() {
+      const [nRes, oRes, eRes] = await Promise.all([api('/api/v1/nodes'), api('/api/v1/objects'), api('/api/v1/external-storages')]);
+      const nodes = nRes.nodes || [], objs = oRes.objects || [], exts = eRes.storages || [];
+      const active = nodes.filter(n => n.Status === 'ACTIVE').length;
+      const total = nodes.reduce((s,n)=>s+(n.TotalBytes||0),0), used = nodes.reduce((s,n)=>s+(n.UsedBytes||0),0);
+      document.getElementById('kpiNodes').textContent = active + ' / ' + nodes.length;
+      document.getElementById('kpiCapacity').textContent = fmtBytes(used) + ' / ' + fmtBytes(total);
+      document.getElementById('kpiExternal').textContent = String(exts.length);
+      document.getElementById('kpiObjects').textContent = String(objs.length);
+      document.getElementById('overviewExternalBody').innerHTML = exts.length ? exts.map(s => {
+        const pct = s.total_bytes>0 ? Math.min(100,(s.used_bytes/s.total_bytes)*100) : 0;
+        return `<tr><td>${s.name}</td><td>${s.provider}</td><td><code>${s.bucket}</code></td><td>${fmtBytes(s.used_bytes)} / ${fmtBytes(s.total_bytes)} (${pct.toFixed(1)}%)</td><td><span class="badge ${s.node_status==='ACTIVE'?'ok':'danger'}">${s.node_status}</span></td></tr>`;
+      }).join('') : '<tr><td colspan="5">暂无外部云存储</td></tr>';
     }
 
-    refreshAll();
-    setInterval(refreshAll, 5000);
+    async function loadNodes() {
+      const res = await api('/api/v1/nodes');
+      document.getElementById('nodesGrid').innerHTML = (res.nodes||[]).map(n => {
+        const pct = n.TotalBytes > 0 ? Math.min(100, (n.UsedBytes/n.TotalBytes)*100) : 0;
+        return `<div class="node-card"><div style="display:flex;justify-content:space-between"><strong>${n.ID}</strong><span class="badge ${n.Status==='ACTIVE'?'ok':'danger'}">${n.Status}</span></div><div class="status-line">${n.RoleMode} | ${n.Region}</div><div class="progress-bar"><div class="progress-fill ${pct>=85?'high':''}" style="width:${pct.toFixed(1)}%"></div></div><div class="status-line">${fmtBytes(n.UsedBytes)} / ${fmtBytes(n.TotalBytes)}</div><div class="form-row" style="margin:0"><button class="btn" onclick="evalNode('${n.ID}')">下线评估</button><button class="btn danger" onclick="decommNode('${n.ID}')">迁移下线</button></div></div>`;
+      }).join('');
+    }
+    async function evalNode(id) { const out = await api('/api/v1/nodes/'+encodeURIComponent(id)+'/decommission/evaluate',{method:'POST'}); const b=document.getElementById('evalBox'); b.classList.remove('hidden'); b.innerHTML='<pre class="code-box">'+JSON.stringify(out,null,2)+'</pre>'; }
+    async function decommNode(id) { await api('/api/v1/nodes/'+encodeURIComponent(id)+'/decommission/start',{method:'POST'}); await loadNodes(); }
+    async function reconcileCluster() { const out = await api('/api/v1/cluster/reconcile?replicas=2',{method:'POST'}); const b=document.getElementById('evalBox'); b.classList.remove('hidden'); b.innerHTML='<pre class="code-box">'+JSON.stringify(out,null,2)+'</pre>'; }
+    async function createInvite() { const out = await api('/api/v1/nodes/invites',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({max_uses:Number(document.getElementById('inviteUsesInput').value||3),ttl_minutes:60})}); const b=document.getElementById('inviteBox'); b.classList.remove('hidden'); b.innerHTML='<pre class="code-box">'+JSON.stringify(out,null,2)+'</pre>'; }
+
+    async function loadCloudProviderView() {
+      const res = await api('/api/v1/external-storages');
+      allStorages = (res.storages||[]).filter(s => s.provider === activeProvider);
+      const sel = document.getElementById('cloudInstanceSelect');
+      sel.innerHTML = allStorages.map(s => `<option value="${s.id}">${s.name} (${s.bucket})</option>`).join('');
+      if (!allStorages.length) { activeStorageId=null; document.getElementById('cloudEmptyNotice').classList.remove('hidden'); document.getElementById('cloudConsoleBody').classList.add('hidden'); return; }
+      document.getElementById('cloudEmptyNotice').classList.add('hidden');
+      document.getElementById('cloudConsoleBody').classList.remove('hidden');
+      activeStorageId = Number(sel.value || allStorages[0].id);
+      await renderSelectedCloudStorage();
+    }
+    async function onSelectCloudInstance() { activeStorageId = Number(document.getElementById('cloudInstanceSelect').value); await renderSelectedCloudStorage(); }
+    async function renderSelectedCloudStorage() {
+      const s = allStorages.find(x => x.id === activeStorageId); if (!s) return;
+      document.getElementById('coBucket').textContent = s.bucket;
+      document.getElementById('coProvider').textContent = s.provider + ' | 节点: ' + s.node_id;
+      document.getElementById('coStatus').innerHTML = `<span class="badge ${s.node_status==='ACTIVE'?'ok':'danger'}">${s.node_status}</span>`;
+      document.getElementById('coEndpoint').textContent = s.endpoint;
+      document.getElementById('coRegion').textContent = 'Region: ' + s.region + ' | Key: ' + s.access_key_id;
+      const pct = s.total_bytes > 0 ? Math.min(100, (s.used_bytes / s.total_bytes) * 100) : 0;
+      const fill = document.getElementById('coQuotaFill');
+      fill.style.width = pct.toFixed(1) + '%';
+      fill.className = 'progress-fill ' + (pct >= 85 ? 'high' : '');
+      document.getElementById('coQuotaText').textContent = '已用 ' + fmtBytes(s.used_bytes) + ' / 上限 ' + fmtBytes(s.total_bytes) + ' (' + pct.toFixed(1) + '%，超限将拒绝写入)';
+      document.getElementById('coQuotaGbInput').value = s.total_bytes > 0 ? (s.total_bytes / (1024 * 1024 * 1024)).toFixed(2) : '1024';
+      const pol = await api('/api/v1/external-storages/' + s.id + '/policy');
+      document.getElementById('coAclBadge').textContent = 'ACL: ' + pol.acl;
+      document.getElementById('coTlsBadge').textContent = 'TLS: ' + pol.min_tls_version + ' | HTTPS: ' + (pol.force_https?'强制':'可选');
+      document.getElementById('aclSelect').value = pol.acl || 'private';
+      document.getElementById('blockPublicCheckbox').checked = !!pol.block_public_access;
+      document.getElementById('bucketPolicyInput').value = pol.bucket_policy_json || '{}';
+      document.getElementById('allowEmptyReferer').checked = !!pol.allow_empty_referer;
+      document.getElementById('refererWhitelistInput').value = (pol.referer_whitelist||[]).join('\n');
+      document.getElementById('refererBlacklistInput').value = (pol.referer_blacklist||[]).join('\n');
+      document.getElementById('corsOriginsInput').value = pol.cors_allowed_origins || '*';
+      document.getElementById('corsMethodsInput').value = pol.cors_allowed_methods || 'GET,HEAD';
+      document.getElementById('corsHeadersInput').value = pol.cors_allowed_headers || '*';
+      document.getElementById('corsMaxAgeInput').value = pol.cors_max_age_seconds ?? 600;
+      document.getElementById('tlsVersionSelect').value = pol.min_tls_version || 'TLSv1.2';
+      document.getElementById('forceHttpsCheckbox').checked = !!pol.force_https;
+    }
+
+    async function addExternalStorage() {
+      const el = document.getElementById('extStorageStatus');
+      try {
+        const out = await api('/api/v1/external-storages', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({
+          name:document.getElementById('extNameInput').value.trim(), provider:activeProvider,
+          endpoint:document.getElementById('extEndpointInput').value.trim(), region:document.getElementById('extRegionInput').value.trim(),
+          bucket:document.getElementById('extBucketInput').value.trim(), prefix:document.getElementById('extPrefixInput').value.trim(),
+          total_gb:Number(document.getElementById('extTotalGbInput').value||1024),
+          access_key_id:document.getElementById('extAkInput').value.trim(), secret_access_key:document.getElementById('extSkInput').value
+        })});
+        el.textContent = '接入成功：' + out.node_id;
+        document.getElementById('addCloudCard').classList.add('hidden');
+        await loadCloudProviderView();
+      } catch (e) { el.textContent = '接入失败: ' + e.message; }
+    }
+    async function saveCloudQuota() {
+      if (!activeStorageId) return;
+      const gb = Number(document.getElementById('coQuotaGbInput').value || 0);
+      if (gb <= 0) return;
+      await api('/api/v1/external-storages/' + activeStorageId + '/quota', { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({total_gb:gb}) });
+      document.getElementById('coProbeResult').textContent = '已更新存储上限为 ' + gb + ' GB';
+      await loadCloudProviderView();
+    }
+    async function probeActiveCloud() {
+      if (!activeStorageId) return;
+      const out = await api('/api/v1/external-storages/' + activeStorageId + '/probe', {method:'POST'});
+      document.getElementById('coLatency').textContent = '延迟: ' + (out.health?.LatencyMs??0) + 'ms';
+      document.getElementById('coProbeResult').textContent = out.error ? '探测失败: '+out.error : '探测正常: Healthy='+out.health?.Healthy+', Latency='+out.health?.LatencyMs+'ms';
+      await loadCloudProviderView();
+    }
+    async function deleteActiveCloud() { if (!activeStorageId) return; await api('/api/v1/external-storages/'+activeStorageId,{method:'DELETE'}); await loadCloudProviderView(); }
+    async function loadCloudFiles() {
+      if (!activeStorageId) return;
+      const res = await api('/api/v1/external-storages/'+activeStorageId+'/objects?prefix='+encodeURIComponent(document.getElementById('filePrefixInput').value.trim()));
+      const list = res.objects || [];
+      document.getElementById('cloudFilesStatus').textContent = '共 ' + list.length + ' 个文件';
+      document.getElementById('cloudFilesBody').innerHTML = list.length ? list.map(o =>
+        `<tr><td><code>${o.key}</code></td><td>${fmtBytes(o.size_bytes)}</td><td>${o.storage_class||'STANDARD'}</td><td>${o.last_modified?String(o.last_modified).slice(0,19).replace('T',' '):'-'}</td><td><a class="btn" href="/api/v1/external-storages/${activeStorageId}/objects/download?key=${encodeURIComponent(o.key)}" target="_blank">下载</a> <button class="btn danger" onclick="delCloudFile('${o.key}')">删除</button></td></tr>`
+      ).join('') : '<tr><td colspan="5">暂无文件</td></tr>';
+    }
+    async function uploadCloudFile() {
+      const f = document.getElementById('cloudUploadInput').files?.[0]; if (!f || !activeStorageId) return;
+      if (f.size > 10*1024*1024) { document.getElementById('cloudFilesStatus').textContent='单次上传限制 <= 10MB'; return; }
+      await api('/api/v1/external-storages/'+activeStorageId+'/objects?key='+encodeURIComponent(f.name), { method:'POST', body:await f.arrayBuffer() });
+      await loadCloudFiles();
+    }
+    async function delCloudFile(k) { await api('/api/v1/external-storages/'+activeStorageId+'/objects?key='+encodeURIComponent(k), {method:'DELETE'}); await loadCloudFiles(); }
+    async function savePolicy(statusId) {
+      if (!activeStorageId) return;
+      const lines = id => document.getElementById(id).value.split('\n').map(s=>s.trim()).filter(Boolean);
+      const res = await api('/api/v1/external-storages/'+activeStorageId+'/policy', { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({
+        acl:document.getElementById('aclSelect').value, block_public_access:document.getElementById('blockPublicCheckbox').checked,
+        bucket_policy_json:document.getElementById('bucketPolicyInput').value.trim()||'{}',
+        allow_empty_referer:document.getElementById('allowEmptyReferer').checked,
+        referer_whitelist:lines('refererWhitelistInput'), referer_blacklist:lines('refererBlacklistInput'),
+        cors_allowed_origins:document.getElementById('corsOriginsInput').value.trim(),
+        cors_allowed_methods:document.getElementById('corsMethodsInput').value.trim(),
+        cors_allowed_headers:document.getElementById('corsHeadersInput').value.trim(),
+        cors_max_age_seconds:Number(document.getElementById('corsMaxAgeInput').value||600),
+        min_tls_version:document.getElementById('tlsVersionSelect').value, force_https:document.getElementById('forceHttpsCheckbox').checked
+      })});
+      const warn = (res.sync_warnings||[]).join('; ');
+      document.getElementById(statusId).textContent = warn ? '已保存本地策略（云端同步提示: '+warn+'）' : '策略已保存并同步生效';
+      await renderSelectedCloudStorage();
+    }
+    async function loadObjects() {
+      const res = await api('/api/v1/objects');
+      document.getElementById('objectsTableBody').innerHTML = (res.objects||[]).map(o =>
+        `<tr><td><code>${(o.Hash||'').slice(0,16)}...</code></td><td>${fmtBytes(o.SizeBytes)}</td><td>${o.Replicas}</td><td>${(o.Nodes||[]).join(', ')}</td><td>${o.StorageTier}</td></tr>`
+      ).join('');
+    }
+    async function loadDownloads() {
+      const res = await api('/api/v1/downloads');
+      document.getElementById('downloadsTableBody').innerHTML = (res.artifacts||[]).map(a =>
+        `<tr><td><strong>${a.name}</strong></td><td>${a.platform}</td><td><code>${a.version||'-'}</code></td><td>${a.build_time||'-'}</td><td><code>${a.filename}</code></td><td>${a.available?fmtBytes(a.size_bytes):'-'}</td><td><span class="badge ${a.available?'ok':'warn'}">${a.available?'已构建就绪':'未构建'}</span></td><td>${a.available?`<a class="btn accent" href="${a.download_url}" download>下载安装包</a>`:`<span class="status-line">${a.build_hint}</span>`}</td></tr>`
+      ).join('');
+    }
+    loadOverview();
   </script>
 </body>
 </html>

@@ -26,7 +26,7 @@ meshimage/
 │   │   │   ├── evaluator/              # 下线预评估引擎（容量/故障域/可达性/耗时 4 项检查）
 │   │   │   ├── migrator/               # 限速迁移编排器（断点续传、Hash 校验、原子切换）
 │   │   │   ├── cache/                  # ECS 本地缩略图 LRU 缓存管理
-│   │   │   └── config/                 # 系统配置(system_configs)与加密凭据(storage_credentials)管理
+│   │   │   └── config/                 # 系统配置(system_configs)、YAML 配置加载与加密凭据(storage_credentials)管理
 │   │   │
 │   │   ├── driver/                     # [模块] 南向统一存储抽象层 (StorageDriver)
 │   │   │   ├── driver.go               # 接口定义 (Put/Get/ChangeStorageClass/RestoreObject/ProbeHealth)
@@ -54,35 +54,35 @@ meshimage/
 │       └── scrubber/                   # 定时本地静默坏块校验 (SHA-256 Scrubbing)
 │
 ├── clients/                            # 【客户端】（多端按平台拆分，共享端侧核心逻辑）
-│   ├── mobile/                         # 移动端相册备份 App（Flutter / RN + 原生桥接）
-│   │   ├── modules/
-│   │   │   ├── scanner/                # 相册增量扫描（iOS PHAsset LivePhoto/截图识别、Android MediaStore）
-│   │   │   ├── processor/              # 端侧缩略图压缩(WebP)、视频首帧提取、SHA-256 & pHash 计算
-│   │   │   ├── uploader/               # 批量秒传预检、OSS Presigned 直传队列、弱网断点续传
-│   │   │   ├── album/                  # 瀑布流浏览、Live Photo 播放、相似废片批量清理
-│   │   │   └── group/                  # 家庭/群组共享相册与归档 1 分钟解冻进度交互
-│   │   └── native-bridge/              # iOS (Swift) / Android (Kotlin) 原生相册能力封装
+│   ├── mobile/                         # 移动端相册备份 App（Flutter Cupertino iOS 风格 + 原生桥接）
+│   │   ├── pubspec.yaml                # Flutter 工程配置（cupertino_icons / photo_manager / http / crypto）
+│   │   ├── lib/                        # main.dart、theme/ios_theme.dart、services/api_client.dart、screens/(gallery/asset_viewer/groups/backup)
+│   │   ├── test/                       # Flutter 单元测试 (api_client_test.dart)
+│   │   └── native-bridge/              # iOS (PhotoKitBridge.swift) / Android (MediaStoreBridge.kt) 原生相册参考实现
 │   │
-│   ├── desktop/                        # 桌面端同步客户端（Windows / macOS，如 Tauri / Electron）
-│   │   ├── watcher/                    # 本地指定相册文件夹增量监控
-│   │   ├── sync/                       # 双向增量游标同步与原画批量下载恢复
-│   │   └── ui/                         # 桌面端相册预览与托盘任务状态
+│   ├── desktop/                        # 桌面端双向同步客户端（Go CLI / 守护进程）
+│   │   ├── cmd/meshimage-desktop/      # 桌面端单次/轮询守护入口
+│   │   ├── internal/watcher/           # 本地相册文件夹增量扫描与 SHA-256 过滤
+│   │   └── internal/syncer/            # 双向增量游标同步、秒传上传与状态持久化
 │   │
-│   └── web/                            # Web 管理后台 & 轻相册端（Vue / React）
-│       ├── admin/                      # 节点拓扑图、角色/85%阈值配置、下线评估报告与迁移监控
-│       ├── gallery/                    # Web 端个人与群组相册浏览、归档解冻触发
-│       └── settings/                   # S3/OSS 凭据管理、6个月归档策略配置
+│   └── web/                            # Web 管理后台 & 轻相册端
+│       ├── index.html                  # 单页画廊、家庭群组与集群管理控制台入口
+│       └── src/                        # API 客户端(api.js)、界面交互(main.js)、样式(styles.css)与单测(api.test.js)
 │
 ├── deploy/                             # 【部署与运维】
 │   ├── ecs-oss-minimal/                # 轻量控制面节点 + 云对象存储一键 Docker Compose 部署模板
 │   └── systemd/                        # 异构节点 Storage Agent 安装与守护进程脚本
 │
-├── docs/                               # 【设计文档】
+├── docs/                               # 【设计文档与变更记录】
 │   ├── architecture.md
 │   ├── app.md
+│   ├── changelog.md
 │   ├── cost.md
 │   ├── node-test-report.md
+│   ├── phase3-4-test-report.md
 │   ├── roadmap.md
 │   └── structure.md
 │
+├── AGENTS.md                           # 项目级开发规范（每次对话自动加载）
+├── Makefile                            # 统一测试、构建与产出物打包入口（输出至 bin/）
 └── .gitignore

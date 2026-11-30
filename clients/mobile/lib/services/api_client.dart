@@ -1,0 +1,182 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
+
+class MediaAsset {
+  final int id;
+  final String originalFilename;
+  final String mediaType;
+  final String storageTier;
+  final String restoreStatus;
+  final int sizeBytes;
+  final bool isScreenshot;
+  final String pairedVideoHash;
+  final String createdAt;
+
+  MediaAsset({
+    required this.id,
+    required this.originalFilename,
+    required this.mediaType,
+    required this.storageTier,
+    required this.restoreStatus,
+    required this.sizeBytes,
+    required this.isScreenshot,
+    required this.pairedVideoHash,
+    required this.createdAt,
+  });
+
+  factory MediaAsset.fromJson(Map<String, dynamic> json) {
+    return MediaAsset(
+      id: (json['id'] ?? json['ID'] ?? 0) as int,
+      originalFilename: (json['original_filename'] ?? json['OriginalFilename'] ?? '') as String,
+      mediaType: (json['media_type'] ?? json['MediaType'] ?? 'IMAGE') as String,
+      storageTier: (json['storage_tier'] ?? json['StorageTier'] ?? 'STANDARD') as String,
+      restoreStatus: (json['restore_status'] ?? json['RestoreStatus'] ?? 'NONE') as String,
+      sizeBytes: (json['size_bytes'] ?? json['SizeBytes'] ?? 0) as int,
+      isScreenshot: (json['is_screenshot'] ?? json['IsScreenshot'] ?? false) as bool,
+      pairedVideoHash: (json['paired_video_hash'] ?? json['PairedVideoHash'] ?? '') as String,
+      createdAt: (json['created_at'] ?? json['CreatedAt'] ?? '') as String,
+    );
+  }
+
+  bool get isArchivePendingRestore => storageTier == 'ARCHIVE' && restoreStatus != 'RESTORED';
+  bool get isLivePhoto => pairedVideoHash.isNotEmpty;
+}
+
+class MeshImageApiClient {
+  final String baseUrl;
+  final http.Client _http;
+  String token;
+
+  MeshImageApiClient({
+    required this.baseUrl,
+    this.token = '',
+    http.Client? client,
+  }) : _http = client ?? http.Client();
+
+  String get _cleanBase => baseUrl.replaceAll(RegExp(r'/$'), '');
+
+  Map<String, String> _headers({bool json = true}) {
+    final h = <String, String>{};
+    if (json) h['Content-Type'] = 'application/json';
+    if (token.isNotEmpty) h['Authorization'] = 'Bearer $token';
+    return h;
+  }
+
+  Future<String> login({required int userId, required String username, String deviceId = 'flutter-ios'}) async {
+    final res = await _http.post(
+      Uri.parse('$_cleanBase/app/v1/auth/login'),
+      headers: _headers(),
+      body: jsonEncode({'user_id': userId, 'username': username, 'device_id': deviceId}),
+    );
+    if (res.statusCode >= 300) throw Exception('Login failed: ${res.statusCode}');
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    token = (data['token'] ?? '') as String;
+    return token;
+  }
+
+  Future<List<MediaAsset>> syncAlbums({
+    required int userId,
+    int groupId = 0,
+    int cursor = 0,
+    bool excludeScreenshots = false,
+  }) async {
+    final uri = Uri.parse('$_cleanBase/app/v1/albums/sync').replace(queryParameters: {
+      'user_id': '$userId',
+      'group_id': '$groupId',
+      'cursor': '$cursor',
+      'exclude_screenshots': '$excludeScreenshots',
+    });
+    final res = await _http.get(uri, headers: _headers(json: false));
+    if (res.statusCode >= 300) throw Exception('Sync failed: ${res.statusCode}');
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final list = (data['assets'] as List<dynamic>? ?? []);
+    return list.map((e) => MediaAsset.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<Set<String>> batchCheck(List<String> hashes) async {
+    final res = await _http.post(
+      Uri.parse('$_cleanBase/app/v1/backup/batch-check'),
+      headers: _headers(),
+      body: jsonEncode({'hashes': hashes}),
+    );
+    if (res.statusCode >= 300) throw Exception('batchCheck failed: ${res.statusCode}');
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    return (data['existing'] as List<dynamic>? ?? []).map((e) => e.toString()).toSet();
+  }
+
+  Future<void> uploadBytesAndCommit({
+    required int userId,
+    required String filename,
+    required Uint8List bytes,
+    String mediaType = 'IMAGE',
+    bool isScreenshot = false,
+  }) async {
+    final hash = sha256.convert(bytes).toString();
+    final existing = await batchCheck([hash]);
+    if (!existing.contains(hash)) {
+      final initRes = await _http.post(
+        Uri.parse('$_cleanBase/app/v1/backup/upload-init'),
+        headers: _headers(),
+        body: jsonEncode({'region': '', 'replicas': 2}),
+      );
+      if (initRes.statusCode >= 300) throw Exception('uploadInit failed');
+      final path = (jsonDecode(initRes.body) as Map<String, dynamic>)['upload_path'] as String;
+      final putRes = await _http.put(
+        Uri.parse('$_cleanBase$path'),
+        headers: _headers(json: false)..['Content-Type'] = 'application/octet-stream',
+        body: bytes,
+      );
+      if (putRes.statusCode >= 300) throw Exception('PUT object failed: ${putRes.statusCode}');
+    }
+    final commitRes = await _http.post(
+      Uri.parse('$_cleanBase/app/v1/backup/commit'),
+      headers: _headers(),
+      body: jsonEncode({
+        'owner_id': userId,
+        'original_filename': filename,
+        'media_type': mediaType.toUpperCase() == 'VIDEO' ? 'video' : 'photo',
+        'primary_object_hash': hash,
+        'size_bytes': bytes.length,
+        'is_screenshot': isScreenshot,
+      }),
+    );
+    if (commitRes.statusCode >= 300) {
+      throw Exception('commit failed: ${commitRes.statusCode} ${commitRes.body}');
+    }
+  }
+
+  Future<MediaAsset> requestRestore({required int assetId, required int actorId}) async {
+    final res = await _http.post(
+      Uri.parse('$_cleanBase/app/v1/assets/$assetId/restore'),
+      headers: _headers(),
+      body: jsonEncode({'actor_id': actorId}),
+    );
+    if (res.statusCode >= 300) throw Exception('restore failed: ${res.statusCode}');
+    return MediaAsset.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  Future<Map<String, dynamic>> createGroup({required int creatorId, required String name}) async {
+    final res = await _http.post(
+      Uri.parse('$_cleanBase/app/v1/groups'),
+      headers: _headers(),
+      body: jsonEncode({'creator_id': creatorId, 'name': name}),
+    );
+    if (res.statusCode >= 300) throw Exception('createGroup failed: ${res.statusCode}');
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  }
+
+  Future<void> shareAssets({required int groupId, required int actorId, required List<int> assetIds}) async {
+    final res = await _http.post(
+      Uri.parse('$_cleanBase/app/v1/groups/$groupId/shares'),
+      headers: _headers(),
+      body: jsonEncode({'actor_id': actorId, 'asset_ids': assetIds}),
+    );
+    if (res.statusCode >= 300) throw Exception('shareAssets failed: ${res.statusCode}');
+  }
+
+  String mediaUrl(int assetId, {String variant = 'thumb_sm'}) {
+    return '$_cleanBase/media/v1/assets/$assetId/$variant';
+  }
+}

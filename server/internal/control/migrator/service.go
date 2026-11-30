@@ -107,6 +107,13 @@ func NewServiceWithDB(nodes *node.Manager, cfg scheduler.Config, db *sql.DB) (*S
 	return s, locRows.Err()
 }
 
+// RegisterDriver binds a pre-configured StorageDriver (e.g. AliyunOSS or AWSS3) to a nodeID.
+func (s *Service) RegisterDriver(nodeID string, drv driver.StorageDriver) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.drivers[nodeID] = drv
+}
+
 func (s *Service) driverFor(n node.Node) driver.StorageDriver {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -2,15 +2,20 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"log"
 	"net/http"
 	"os"
 	"strconv"
 	"time"
 
+	"github.com/liyuliang/meshimage/server/internal/app/album"
+	"github.com/liyuliang/meshimage/server/internal/control/config"
 	"github.com/liyuliang/meshimage/server/internal/control/migrator"
 	"github.com/liyuliang/meshimage/server/internal/control/node"
 	"github.com/liyuliang/meshimage/server/internal/control/scheduler"
+	"github.com/liyuliang/meshimage/server/internal/driver"
+	"github.com/liyuliang/meshimage/server/internal/driver/aliyunoss"
 	"github.com/liyuliang/meshimage/server/internal/gateway/native"
 	"github.com/liyuliang/meshimage/server/internal/store/pg"
 )
@@ -21,48 +26,58 @@ func main() {
 		addr = ":8080"
 	}
 
-	minFreeBytes := int64(64 * 1024 * 1024) // 64MB hard floor; 85% max usage cap already reserves 15% per node
+	minFreeBytes := int64(64 * 1024 * 1024)
 	if raw := os.Getenv("MESHIMAGE_MIN_FREE_BYTES"); raw != "" {
 		if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed >= 0 {
 			minFreeBytes = parsed
 		}
 	}
 
+	yamlCfg, _ := config.LoadYAMLConfig(envOr("MESHIMAGE_CONFIG", "../config.yaml"))
+
+	dsn := os.Getenv("MESHIMAGE_DSN")
+	if dsn == "" {
+		dsn = yamlCfg.Postgres.DSN
+	}
+
 	var (
+		db      *sql.DB
 		nodes   *node.Manager
 		invites *node.InviteManager
 		svc     *migrator.Service
+		appSvc  *album.Service
 		err     error
 	)
 
-	if dsn := os.Getenv("MESHIMAGE_DSN"); dsn != "" {
-		schema := os.Getenv("MESHIMAGE_DB_SCHEMA")
-		if schema == "" {
-			schema = "meshimage"
-		}
+	if dsn != "" {
+		schema := envOr("MESHIMAGE_DB_SCHEMA", envOrVal(yamlCfg.Postgres.Schema, "meshimage"))
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		db, dbErr := pg.Open(ctx, dsn, schema)
+		db, err = pg.Open(ctx, dsn, schema)
 		cancel()
-		if dbErr != nil {
-			log.Fatalf("connect postgresql (schema=%s): %v", schema, dbErr)
+		if err != nil {
+			log.Fatalf("connect postgresql (schema=%s): %v", schema, err)
 		}
 		defer db.Close()
 		log.Printf("connected to postgresql using schema=%s", schema)
 
 		nodes, err = node.NewManagerWithDB(db)
 		if err != nil {
-			log.Fatalf("load nodes from db: %v", err)
+			log.Fatalf("load nodes: %v", err)
 		}
 		invites, err = node.NewInviteManagerWithDB(db)
 		if err != nil {
-			log.Fatalf("load invites from db: %v", err)
+			log.Fatalf("load invites: %v", err)
 		}
 		svc, err = migrator.NewServiceWithDB(nodes, scheduler.Config{
 			DefaultMaxUsagePct: 85,
 			MinFreeBytes:       minFreeBytes,
 		}, db)
 		if err != nil {
-			log.Fatalf("load objects from db: %v", err)
+			log.Fatalf("load objects: %v", err)
+		}
+		appSvc, err = album.NewServiceWithDB(db)
+		if err != nil {
+			log.Fatalf("load album data: %v", err)
 		}
 	} else {
 		log.Println("MESHIMAGE_DSN not set, running in memory-only mode")
@@ -72,19 +87,71 @@ func main() {
 			DefaultMaxUsagePct: 85,
 			MinFreeBytes:       minFreeBytes,
 		})
+		appSvc = album.NewService()
+		_, _ = appSvc.CreateUser("admin", 50*1024*1024*1024)
+	}
+
+	cfgMgr := config.NewManager(os.Getenv("MESHIMAGE_MASTER_KEY"), db)
+	cloudDrivers := make(map[string]driver.StorageDriver)
+
+	// Optional auto-registration of Aliyun OSS cloud storage node from config.yaml.
+	if yamlCfg.OSS.Key != "" && yamlCfg.OSS.Secret != "" && yamlCfg.OSS.Endpoint != "" && yamlCfg.OSS.Bucket != "" {
+		region := envOrVal(yamlCfg.OSS.Region, "cn-guangzhou")
+		if _, err := cfgMgr.SaveCredential("default-aliyun-oss", "ALIYUN_OSS", yamlCfg.OSS.Endpoint, region, yamlCfg.OSS.Bucket, yamlCfg.OSS.Key, yamlCfg.OSS.Secret); err != nil {
+			log.Printf("warn: save oss credential failed: %v", err)
+		}
+		if ossDrv, err := aliyunoss.New(aliyunoss.Config{
+			Endpoint:        yamlCfg.OSS.Endpoint,
+			Region:          region,
+			Bucket:          yamlCfg.OSS.Bucket,
+			AccessKeyID:     yamlCfg.OSS.Key,
+			AccessKeySecret: yamlCfg.OSS.Secret,
+			Prefix:          yamlCfg.OSS.Prefix,
+		}); err == nil {
+			ossNodeID := "oss-" + yamlCfg.OSS.Bucket
+			nodes.Register(node.Node{
+				ID:         ossNodeID,
+				Name:       "Aliyun OSS (" + yamlCfg.OSS.Bucket + ")",
+				RoleMode:   node.RoleStorageOnly,
+				DriverType: "ALIYUN_OSS",
+				Region:     region,
+				Endpoint:   "https://" + yamlCfg.OSS.Bucket + "." + yamlCfg.OSS.Endpoint,
+				DiskType:   node.DiskCloudObject,
+				TotalBytes: 1024 * 1024 * 1024 * 1024, // 1TB logical quota
+				FreeBytes:  1024 * 1024 * 1024 * 1024,
+				MaxBWMbps:  1000,
+			})
+			svc.RegisterDriver(ossNodeID, ossDrv)
+			cloudDrivers[ossNodeID] = ossDrv
+			log.Printf("registered cloud storage node %s (%s)", ossNodeID, yamlCfg.OSS.Endpoint)
+		}
 	}
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           native.NewRouter(nodes, svc, invites),
+		Handler:           native.NewRouterWithConfig(nodes, svc, invites, appSvc, cfgMgr),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	// Background health-check & replica auto-heal loop.
+	// Background health-check & replica auto-heal / trim loop.
 	go func() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
+			for cid, drv := range cloudDrivers {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				h, hErr := drv.ProbeHealth(ctx)
+				cancel()
+				if hErr == nil && h.Healthy {
+					if n, err := nodes.Get(cid); err == nil {
+						_, _ = nodes.Heartbeat(cid, node.HeartbeatPayload{
+							UsedBytes:     n.UsedBytes,
+							FreeBytes:     n.FreeBytes,
+							CurrentBWMbps: n.MaxBWMbps,
+						})
+					}
+				}
+			}
 			if stale := nodes.MarkStaleOffline(45 * time.Second); len(stale) > 0 {
 				log.Printf("marked stale nodes offline: %v", stale)
 			}
@@ -94,8 +161,37 @@ func main() {
 		}
 	}()
 
+	// Background lifecycle archive sweep & expired trash purge loop.
+	go func() {
+		ticker := time.NewTicker(1 * time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			now := time.Now().UTC()
+			if archived := appSvc.RunArchiveSweep(now); len(archived) > 0 {
+				log.Printf("lifecycle sweep archived %d assets", len(archived))
+			}
+			if purged := appSvc.PurgeExpiredAssets(now); len(purged) > 0 {
+				log.Printf("trash purge removed %d expired assets", len(purged))
+			}
+		}
+	}()
+
 	log.Printf("meshimage control-plane listening on %s", addr)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("server error: %v", err)
 	}
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func envOrVal(v, fallback string) string {
+	if v != "" {
+		return v
+	}
+	return fallback
 }
