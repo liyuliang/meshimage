@@ -575,7 +575,7 @@
     async function loadDownloads() {
       const res = await api('/api/v1/downloads');
       document.getElementById('downloadsTableBody').innerHTML = (res.artifacts||[]).map(a =>
-        `<tr><td><strong>${a.name}</strong></td><td>${a.platform}</td><td><code>${a.version||'-'}</code></td><td>${a.build_time||'-'}</td><td><code>${a.filename}</code></td><td>${a.available?fmtBytes(a.size_bytes):'-'}</td><td><span class="badge ${a.available?'ok':'warn'}">${a.available?'已构建就绪':'未构建'}</span></td><td>${a.available?`<a class="btn accent" href="${a.download_url}" download>下载安装包</a>`:`<span class="status-line">${a.build_hint}</span>`}</td></tr>`
+        `<tr><td><strong>${a.name}</strong></td><td>${a.platform}</td><td><code>${a.version||'-'}</code></td><td>${a.build_time||'-'}</td><td><code>${a.filename}</code></td><td>${a.available&&a.size_bytes?fmtBytes(a.size_bytes):'-'}</td><td><span class="badge ${a.available?'ok':'warn'}">${a.available?'已发布':'未构建'}</span></td><td>${a.available?`<a class="btn accent" href="${a.download_url}" target="_blank" rel="noopener">${a.id==='android-apk'?'GitHub Release 下载':'下载安装包'}</a>${a.release_url?` <a class="btn" href="${a.release_url}" target="_blank" rel="noopener">Release 页面</a>`:''}`:`<span class="status-line">${a.build_hint}</span>`}</td></tr>`
       ).join('');
     }
     async function loadLogtoConfig() {

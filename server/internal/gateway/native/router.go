@@ -1,6 +1,7 @@
 package native
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -1172,8 +1173,11 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 			SizeBytes   int64  `json:"size_bytes"`
 			UpdatedAt   string `json:"updated_at,omitempty"`
 			DownloadURL string `json:"download_url"`
+			ReleaseURL  string `json:"release_url,omitempty"`
 			BuildHint   string `json:"build_hint"`
 		}
+		const githubAPKURL = "https://github.com/liyuliang/meshimage/releases/latest/download/meshimage-android.apk"
+		const githubReleasePage = "https://github.com/liyuliang/meshimage/releases/latest"
 		specs := []artifactItem{
 			{
 				ID:          "android-apk",
@@ -1181,8 +1185,10 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 				Platform:    "Android (.apk)",
 				Filename:    "meshimage-android.apk",
 				Version:     "1.0.0",
-				DownloadURL: "/downloads/meshimage-android.apk",
-				BuildHint:   "在安装 Flutter & Android SDK 的环境执行 make build-mobile 生成",
+				Available:   true,
+				DownloadURL: githubAPKURL,
+				ReleaseURL:  githubReleasePage,
+				BuildHint:   "从 GitHub Releases 下载最新版本",
 			},
 			{
 				ID:          "desktop-win",
@@ -1191,6 +1197,7 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 				Filename:    "meshimage-desktop.exe",
 				Version:     "1.0.0",
 				DownloadURL: "/downloads/meshimage-desktop.exe",
+				ReleaseURL:  githubReleasePage,
 				BuildHint:   "执行 make build-desktop 生成",
 			},
 		}
@@ -1243,6 +1250,92 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 		http.ServeFile(w, r, p)
 	})
 
+	// App version check & hot-update manifest
+	type hotUpdateManifest struct {
+		ConfigVersion      int    `json:"config_version"`
+		Announcement       string `json:"announcement"`
+		GalleryPageSize    int    `json:"gallery_page_size"`
+		UploadConcurrency  int    `json:"upload_concurrency"`
+		AutoSyncWifiOnly   bool   `json:"auto_sync_wifi_only"`
+		UpdatedAt          string `json:"updated_at"`
+	}
+	loadHotManifest := func() hotUpdateManifest {
+		m := hotUpdateManifest{
+			ConfigVersion:     1,
+			Announcement:      "MeshImage 已接入多云存储与 Logto OIDC",
+			GalleryPageSize:   60,
+			UploadConcurrency: 3,
+			AutoSyncWifiOnly:  true,
+			UpdatedAt:         time.Now().UTC().Format(time.RFC3339),
+		}
+		if raw := cfgMgr.GetString("app.hot_manifest"); raw != "" {
+			_ = json.Unmarshal([]byte(raw), &m)
+		}
+		return m
+	}
+
+	mux.HandleFunc("GET /api/v1/app/update", func(w http.ResponseWriter, r *http.Request) {
+		platform := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("platform")))
+		if platform == "" {
+			platform = "android"
+		}
+		curVer := strings.TrimSpace(r.URL.Query().Get("current_version"))
+		filename := "meshimage-android.apk"
+		dlURL := "https://github.com/liyuliang/meshimage/releases/latest/download/meshimage-android.apk"
+		if platform == "desktop" || platform == "windows" {
+			platform = "desktop"
+			filename = "meshimage-desktop.exe"
+			dlURL = "https://github.com/liyuliang/meshimage/releases/latest/download/meshimage-desktop.exe"
+		}
+		latestVer := "1.0.0"
+		buildTime := ""
+		if p := resolveArtifact(filename); p != "" {
+			if st, err := os.Stat(p); err == nil {
+				buildTime = st.ModTime().Format("2006-01-02 15:04:05")
+			}
+			if raw, err := os.ReadFile(p + ".meta.json"); err == nil {
+				raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
+				var meta struct {
+					Version   string `json:"version"`
+					BuildTime string `json:"build_time"`
+				}
+				if json.Unmarshal(raw, &meta) == nil {
+					if meta.Version != "" {
+						latestVer = meta.Version
+					}
+					if meta.BuildTime != "" {
+						buildTime = meta.BuildTime
+					}
+				}
+			}
+		}
+		hasUpdate := curVer != "" && curVer != latestVer
+		writeJSON(w, http.StatusOK, map[string]any{
+			"platform":            platform,
+			"latest_version":      latestVer,
+			"build_time":          buildTime,
+			"has_update":          hasUpdate,
+			"download_url":        dlURL,
+			"release_page_url":    "https://github.com/liyuliang/meshimage/releases/latest",
+			"hot_update_manifest": loadHotManifest(),
+		})
+	})
+
+	mux.HandleFunc("PUT /api/v1/app/hot-config", func(w http.ResponseWriter, r *http.Request) {
+		var m hotUpdateManifest
+		if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if m.ConfigVersion <= 0 {
+			m.ConfigVersion = loadHotManifest().ConfigVersion + 1
+		}
+		m.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		b, _ := json.Marshal(m)
+		cfgMgr.SetConfig("app.hot_manifest", string(b), "json", "Mobile hot-update configuration")
+		writeJSON(w, http.StatusOK, m)
+	})
+
 	// S3 & OSS compatible northbound adapters
 	mux.Handle("/s3/", http.StripPrefix("/s3", s3adapter.NewHandler(svc, 2)))
 	mux.Handle("/oss/", http.StripPrefix("/oss", ossadapter.NewHandler(svc, 2)))
@@ -1256,6 +1349,7 @@ func NewRouterWithOptions(opts RouterOptions) http.Handler {
 		isPublic := p == "/" ||
 			p == "/objects" ||
 			p == "/healthz" ||
+			p == "/api/v1/app/update" ||
 			strings.HasPrefix(p, "/downloads/") ||
 			p == "/app/v1/auth/login" ||
 			p == "/app/v1/auth/oidc/config" ||

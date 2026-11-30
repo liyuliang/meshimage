@@ -360,6 +360,39 @@ func (c *Client) loadState() (State, error) {
 	return s, nil
 }
 
+// HotUpdateResult holds the server hot-config manifest and latest desktop release info.
+type HotUpdateResult struct {
+	Platform          string `json:"platform"`
+	LatestVersion     string `json:"latest_version"`
+	BuildTime         string `json:"build_time"`
+	HasUpdate         bool   `json:"has_update"`
+	DownloadURL       string `json:"download_url"`
+	ReleasePageURL    string `json:"release_page_url"`
+	HotUpdateManifest struct {
+		ConfigVersion     int    `json:"config_version"`
+		Announcement      string `json:"announcement"`
+		GalleryPageSize   int    `json:"gallery_page_size"`
+		UploadConcurrency int    `json:"upload_concurrency"`
+		AutoSyncWifiOnly  bool   `json:"auto_sync_wifi_only"`
+	} `json:"hot_update_manifest"`
+}
+
+// CheckHotUpdate pulls hot-update configuration and checks for newer GitHub Release binaries.
+func (c *Client) CheckHotUpdate(ctx context.Context, currentVersion string) (*HotUpdateResult, error) {
+	path := fmt.Sprintf("/api/v1/app/update?platform=desktop&current_version=%s", currentVersion)
+	var out HotUpdateResult
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	if c.cfg.StateFile != "" {
+		hotPath := c.cfg.StateFile + ".hot.json"
+		if raw, err := json.MarshalIndent(out.HotUpdateManifest, "", "  "); err == nil {
+			_ = os.WriteFile(hotPath, raw, 0o644)
+		}
+	}
+	return &out, nil
+}
+
 func (c *Client) saveState(s State) error {
 	if c.cfg.StateFile == "" {
 		return nil

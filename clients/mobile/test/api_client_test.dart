@@ -5,6 +5,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:meshimage_mobile/screens/server_setup_screen.dart';
 import 'package:meshimage_mobile/services/api_client.dart';
+import 'package:meshimage_mobile/services/hot_update.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   test('normalizeServerUrl adds http scheme and :8080 when omitted', () {
@@ -50,5 +52,32 @@ void main() {
       filename: 'test.jpg',
       bytes: Uint8List.fromList([1, 2, 3]),
     );
+  });
+
+  test('HotUpdateService caches hot_update_manifest and detects APK update', () async {
+    SharedPreferences.setMockInitialValues({});
+    final mock = MockClient((req) async {
+      return http.Response(
+        jsonEncode({
+          'latest_version': '1.0.2+abc',
+          'build_time': '2026-11-30 16:00:00',
+          'has_update': true,
+          'download_url': 'https://github.com/liyuliang/meshimage/releases/latest/download/meshimage-android.apk',
+          'release_page_url': 'https://github.com/liyuliang/meshimage/releases/latest',
+          'hot_update_manifest': {
+            'config_version': 5,
+            'announcement': 'Hotfix active',
+            'gallery_page_size': 90,
+          },
+        }),
+        200,
+      );
+    });
+    final svc = HotUpdateService(baseUrl: 'http://127.0.0.1:8080', client: mock);
+    final res = await svc.checkAndApply(currentVersion: '1.0.0');
+    expect(res.hasApkUpdate, true);
+    expect(res.hotConfig.configVersion, 5);
+    final cached = await svc.loadCachedHotConfig();
+    expect(cached.galleryPageSize, 90);
   });
 }

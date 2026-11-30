@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../services/api_client.dart';
+import '../services/hot_update.dart';
 import 'local_picker_screen.dart';
 
 class BackupScreen extends StatefulWidget {
@@ -22,6 +23,59 @@ class BackupScreen extends StatefulWidget {
 class _BackupScreenState extends State<BackupScreen> {
   String _status = '就绪';
   bool _running = false;
+  String _updateInfo = '当前版本: $kAppVersion';
+  UpdateCheckResult? _latestUpdate;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkUpdate(silent: true);
+  }
+
+  Future<void> _checkUpdate({bool silent = false}) async {
+    try {
+      final svc = HotUpdateService(baseUrl: widget.api.baseUrl);
+      final res = await svc.checkAndApply();
+      if (!mounted) return;
+      setState(() {
+        _latestUpdate = res;
+        _updateInfo = res.hasApkUpdate
+            ? '发现新版本 ${res.latestVersion}（热配置 v${res.hotConfig.configVersion} 已同步）'
+            : '已是最新版 ${res.currentVersion}（热配置 v${res.hotConfig.configVersion} 已同步）';
+      });
+      if (!silent && res.hasApkUpdate) {
+        _showUpdateDialog(res);
+      }
+    } catch (e) {
+      if (!silent && mounted) {
+        setState(() => _updateInfo = '检查更新失败: $e');
+      }
+    }
+  }
+
+  void _showUpdateDialog(UpdateCheckResult res) {
+    showCupertinoDialog(
+      context: context,
+      builder: (_) => CupertinoAlertDialog(
+        title: Text('发现新版本 ${res.latestVersion}'),
+        content: Text('${res.hotConfig.announcement}\n\n构建时间: ${res.buildTime}\n将跳转 GitHub Release 下载最新 APK。'),
+        actions: [
+          CupertinoDialogAction(
+            child: const Text('暂不更新'),
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            child: const Text('点击更新 APK'),
+            onPressed: () {
+              Navigator.of(context).pop();
+              HotUpdateService.openDownloadUrl(res.downloadUrl);
+            },
+          ),
+        ],
+      ),
+    );
+  }
 
   Future<void> _runIncrementalBackup() async {
     setState(() {
@@ -101,6 +155,25 @@ class _BackupScreenState extends State<BackupScreen> {
                   subtitle: Text(widget.api.baseUrl),
                   trailing: const CupertinoListTileChevron(),
                   onTap: widget.onChangeServer,
+                ),
+              ],
+            ),
+            CupertinoListSection.insetGrouped(
+              header: const Text('热更新与版本升级 (GitHub Release)'),
+              children: [
+                CupertinoListTile(
+                  title: const Text('检查热更新与 APK 新版本'),
+                  subtitle: Text(_updateInfo),
+                  trailing: const Icon(CupertinoIcons.arrow_down_circle, color: CupertinoColors.activeBlue),
+                  onTap: () => _checkUpdate(silent: false),
+                ),
+                CupertinoListTile(
+                  title: const Text('点击下载最新 APK (GitHub Release)'),
+                  subtitle: Text(_latestUpdate?.downloadUrl ?? 'https://github.com/liyuliang/meshimage/releases/latest'),
+                  trailing: const CupertinoListTileChevron(),
+                  onTap: () => HotUpdateService.openDownloadUrl(
+                    _latestUpdate?.downloadUrl ?? 'https://github.com/liyuliang/meshimage/releases/latest/download/meshimage-android.apk',
+                  ),
                 ),
               ],
             ),

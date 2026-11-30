@@ -48,6 +48,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	if upd, err := client.CheckHotUpdate(ctx, Version); err == nil {
+		log.Printf("[hot-update] config_v=%d announcement=%q", upd.HotUpdateManifest.ConfigVersion, upd.HotUpdateManifest.Announcement)
+		if upd.HasUpdate {
+			log.Printf("[update] new desktop release available: %s -> %s", upd.LatestVersion, upd.DownloadURL)
+		}
+	}
+
 	runPass := func() {
 		res, err := client.RunOnce(ctx, *pull)
 		if err != nil {

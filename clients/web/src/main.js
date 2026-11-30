@@ -532,10 +532,10 @@ async function loadDownloads() {
         <td><code>${a.version || '-'}</code></td>
         <td>${a.build_time || '-'}</td>
         <td><code>${a.filename}</code></td>
-        <td>${a.available ? formatBytes(a.size_bytes) : '-'}</td>
-        <td><span class="badge ${a.available ? 'ok' : 'warn'}">${a.available ? '已构建就绪' : '未构建'}</span></td>
+        <td>${a.available && a.size_bytes ? formatBytes(a.size_bytes) : '-'}</td>
+        <td><span class="badge ${a.available ? 'ok' : 'warn'}">${a.available ? '已发布' : '未构建'}</span></td>
         <td>${a.available
-          ? `<a class="btn accent" href="${client.downloadUrl(a.download_url)}" download>下载安装包</a>`
+          ? `<a class="btn accent" href="${a.download_url.startsWith('http') ? a.download_url : client.downloadUrl(a.download_url)}" target="_blank" rel="noopener">${a.id === 'android-apk' ? 'GitHub Release 下载' : '下载安装包'}</a>${a.release_url ? ` <a class="btn" href="${a.release_url}" target="_blank" rel="noopener">Release 页面</a>` : ''}`
           : `<span class="status-line">${a.build_hint}</span>`}</td>
       </tr>
     `).join('');

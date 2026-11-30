@@ -1,5 +1,10 @@
 # MeshImage 项目开发规范（全局自动加载）
 
+## 0. 关联全局规范（每次对话必须加载并遵守）
+
+- Git 与 GitHub Release 发布规范：[`D:\code\git.md`](file:///D:/code/git.md)
+- 统一 UI 设计规范（CloudShelf Design System）：[`D:\code\ui.md`](file:///D:/code/ui.md)
+
 ## 1. 代码变更必须在 `docs/` 下留痕（强制规则）
 
 每次对本项目进行代码改动（包括新增功能、修复缺陷、重构、修改接口/配置/数据库结构、增删模块或客户端工程），在交付或提交前**必须**同步更新 `docs/` 目录留下完整记录：

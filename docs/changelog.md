@@ -4,6 +4,21 @@
 
 ---
 
+## 2026-11-30（AGENTS.md 关联 git.md/ui.md、APK 跳转 GitHub Release 下载、双端热更新与点击更新）
+
+### 变更内容
+- `AGENTS.md`：顶部新增关联全局规范 `D:\code\git.md` 与 `D:\code\ui.md`。
+- `server/internal/gateway/native/router.go`、`ui/index.html`、`clients/web/`：
+  - `GET /api/v1/downloads` 中 Android APK 下载链接切换为 GitHub Releases（`/releases/latest/download/meshimage-android.apk`）并附带 `release_url`。
+  - 新增 `GET /api/v1/app/update`（支持 `platform=android|desktop`）与 `PUT /api/v1/app/hot-config` 热更新配置接口。
+- `clients/mobile/`：新增 `lib/services/hot_update.dart`、`MainActivity.kt` `meshimage/updater` 通道与 `BackupScreen` 热更新检查 + 点击更新 APK 弹窗。
+- `clients/desktop/`：`syncer.go` 与 `main.go` 新增 `CheckHotUpdate` 启动拉取热更新配置与 GitHub Release 新版提示。
+
+### 验证结果
+- `make all && make build-mobile` 全部 PASS，重启部署服务并发布新版本至 GitHub Release `v1.0.1`。
+
+---
+
 ## 2026-11-30（8080 控制台强制登录守卫、退出登录与首次初始化自动生成管理员账号）
 
 ### 变更内容
