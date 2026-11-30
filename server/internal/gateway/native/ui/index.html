@@ -101,6 +101,7 @@
       <div class="nav-section">数据视图</div>
       <button class="nav-item" data-nav="objects">全网存储对象</button>
       <button class="nav-item" data-nav="downloads">客户端下载 (APK)</button>
+      <button class="nav-item" data-nav="auth">账号与 Logto OIDC</button>
     </aside>
 
     <main class="main-content">
@@ -291,6 +292,23 @@
           </table>
         </div>
       </section>
+
+      <section id="panel-auth" class="panel">
+        <div class="page-header"><h1 class="page-title">账号系统与 Logto OIDC 统一认证</h1></div>
+        <div class="card">
+          <h3>Logto OIDC 服务配置</h3>
+          <div class="form-row">
+            <input id="logtoEndpointInput" type="text" placeholder="Logto Endpoint (如 https://auth.example.com)" style="flex:1" />
+            <input id="logtoAppIdInput" type="text" placeholder="App ID" />
+          </div>
+          <div class="form-row">
+            <input id="logtoSecretInput" type="password" placeholder="App Secret (可选，PKCE 可留空)" style="flex:1" />
+            <input id="logtoResourceInput" type="text" placeholder="API Resource (可选)" />
+            <button class="btn accent" onclick="saveLogtoConfig()">保存 Logto 配置</button>
+          </div>
+          <div id="logtoStatus" class="status-line"></div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -321,6 +339,7 @@
       if (target === 'nodes') loadNodes();
       if (target === 'objects') loadObjects();
       if (target === 'downloads') loadDownloads();
+      if (target === 'auth') loadLogtoConfig();
     }
     document.querySelectorAll('.nav-item').forEach(b => b.addEventListener('click', () => switchNav(b.dataset.nav)));
 
@@ -477,6 +496,22 @@
       document.getElementById('downloadsTableBody').innerHTML = (res.artifacts||[]).map(a =>
         `<tr><td><strong>${a.name}</strong></td><td>${a.platform}</td><td><code>${a.version||'-'}</code></td><td>${a.build_time||'-'}</td><td><code>${a.filename}</code></td><td>${a.available?fmtBytes(a.size_bytes):'-'}</td><td><span class="badge ${a.available?'ok':'warn'}">${a.available?'已构建就绪':'未构建'}</span></td><td>${a.available?`<a class="btn accent" href="${a.download_url}" download>下载安装包</a>`:`<span class="status-line">${a.build_hint}</span>`}</td></tr>`
       ).join('');
+    }
+    async function loadLogtoConfig() {
+      const cfg = await api('/app/v1/auth/oidc/config');
+      document.getElementById('logtoEndpointInput').value = cfg.endpoint || '';
+      document.getElementById('logtoAppIdInput').value = cfg.app_id || '';
+      document.getElementById('logtoResourceInput').value = cfg.resource || '';
+      document.getElementById('logtoStatus').textContent = cfg.enabled ? 'Logto OIDC 已启用: ' + cfg.endpoint : 'Logto OIDC 未配置';
+    }
+    async function saveLogtoConfig() {
+      const out = await api('/app/v1/auth/oidc/config', { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({
+        endpoint:document.getElementById('logtoEndpointInput').value.trim(),
+        app_id:document.getElementById('logtoAppIdInput').value.trim(),
+        app_secret:document.getElementById('logtoSecretInput').value,
+        resource:document.getElementById('logtoResourceInput').value.trim()
+      })});
+      document.getElementById('logtoStatus').textContent = out.enabled ? '已保存并启用 Logto OIDC' : '已保存';
     }
     loadOverview();
   </script>

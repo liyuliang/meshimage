@@ -20,6 +20,7 @@ type Config struct {
 	ServerURL   string
 	UserID      int64
 	Username    string
+	OIDCToken   string
 	DeviceID    string
 	WatchDir    string
 	DownloadDir string
@@ -64,8 +65,26 @@ func NewClient(cfg Config) *Client {
 	}
 }
 
-// Login acquires a JWT token from the control plane.
+// Login acquires a JWT token from the control plane (using Logto OIDC ID token if provided).
 func (c *Client) Login(ctx context.Context) error {
+	if c.cfg.OIDCToken != "" {
+		var resp struct {
+			Token string `json:"token"`
+			User  struct {
+				ID int64 `json:"id"`
+			} `json:"user"`
+		}
+		if err := c.doJSON(ctx, http.MethodPost, "/app/v1/auth/oidc/callback", map[string]any{
+			"id_token": c.cfg.OIDCToken,
+		}, &resp); err != nil {
+			return err
+		}
+		c.token = resp.Token
+		if resp.User.ID > 0 {
+			c.cfg.UserID = resp.User.ID
+		}
+		return nil
+	}
 	body := map[string]any{
 		"user_id":   c.cfg.UserID,
 		"username":  c.cfg.Username,

@@ -91,6 +91,13 @@ func (m *Manager) GetInt(key string, fallback int) int {
 	return v
 }
 
+// GetString returns a string config value or empty string if missing.
+func (m *Manager) GetString(key string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.configs[key]
+}
+
 // SaveCredential encrypts secretPlain with AES-256-GCM and stores the credential.
 func (m *Manager) SaveCredential(name, provider, endpoint, region, bucket, accessKeyID, secretPlain string) (*Credential, error) {
 	enc, err := EncryptSecret(m.masterKey, secretPlain)

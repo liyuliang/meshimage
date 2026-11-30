@@ -24,6 +24,7 @@ func main() {
 	dlDir := flag.String("download-dir", "", "Optional directory to pull remote originals")
 	userID := flag.Int64("user-id", 1, "MeshImage user ID")
 	username := flag.String("username", "desktop", "MeshImage username")
+	oidcToken := flag.String("oidc-token", "", "Optional Logto OIDC ID token")
 	stateFile := flag.String("state", ".meshimage-sync-state.json", "Incremental sync state file")
 	interval := flag.Duration("interval", 0, "Polling sync interval (0 runs once and exits)")
 	pull := flag.Bool("pull", false, "Also pull remote standard-tier originals")
@@ -38,6 +39,7 @@ func main() {
 		ServerURL:   *serverURL,
 		UserID:      *userID,
 		Username:    *username,
+		OIDCToken:   *oidcToken,
 		WatchDir:    *dir,
 		DownloadDir: *dlDir,
 		StateFile:   *stateFile,

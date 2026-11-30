@@ -82,13 +82,13 @@ func NewServiceWithDB(db *sql.DB) (*Service, error) {
 		return s, nil
 	}
 
-	uRows, err := db.Query(`SELECT id, username, quota_bytes, used_bytes, created_at FROM users`)
+	uRows, err := db.Query(`SELECT id, username, COALESCE(oidc_sub,''), COALESCE(email,''), COALESCE(avatar_url,''), COALESCE(role,'member'), quota_bytes, used_bytes, created_at FROM users`)
 	if err != nil {
 		return nil, err
 	}
 	for uRows.Next() {
 		var u User
-		if err := uRows.Scan(&u.ID, &u.Username, &u.QuotaBytes, &u.UsedBytes, &u.CreatedAt); err != nil {
+		if err := uRows.Scan(&u.ID, &u.Username, &u.OIDCSub, &u.Email, &u.AvatarURL, &u.Role, &u.QuotaBytes, &u.UsedBytes, &u.CreatedAt); err != nil {
 			_ = uRows.Close()
 			return nil, err
 		}
@@ -222,6 +222,97 @@ func (s *Service) CreateUser(username string, quotaBytes int64) (*User, error) {
 		).Scan(&u.ID)
 	}
 	return u, nil
+}
+
+// GetUser returns a user by ID.
+func (s *Service) GetUser(id int64) (*User, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	u, ok := s.users[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := *u
+	return &cp, nil
+}
+
+// FindOrCreateByOIDC maps a Logto OIDC `sub` claim to a local User (JIT provisioning).
+func (s *Service) FindOrCreateByOIDC(sub, username, email, avatarURL string, defaultQuota int64) (*User, error) {
+	if sub == "" {
+		return nil, ErrInvalidInput
+	}
+	if defaultQuota <= 0 {
+		defaultQuota = 100 * 1024 * 1024 * 1024
+	}
+	if username == "" {
+		if email != "" {
+			username = email
+		} else {
+			username = "oidc_" + sub
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, u := range s.users {
+		if u.OIDCSub == sub {
+			if email != "" {
+				u.Email = email
+			}
+			if avatarURL != "" {
+				u.AvatarURL = avatarURL
+			}
+			if s.db != nil {
+				_, _ = s.db.Exec(`UPDATE users SET email=$1, avatar_url=$2 WHERE id=$3`, u.Email, u.AvatarURL, u.ID)
+			}
+			cp := *u
+			return &cp, nil
+		}
+	}
+
+	for _, u := range s.users {
+		if u.Username == username {
+			n := len(sub)
+			if n > 6 {
+				n = 6
+			}
+			username = fmt.Sprintf("%s_%s", username, sub[:n])
+			break
+		}
+	}
+
+	id := s.nextUserID
+	s.nextUserID++
+	role := "member"
+	if len(s.users) == 0 {
+		role = "admin"
+	}
+	u := &User{
+		ID:         id,
+		Username:   username,
+		OIDCSub:    sub,
+		Email:      email,
+		AvatarURL:  avatarURL,
+		Role:       role,
+		QuotaBytes: defaultQuota,
+		CreatedAt:  time.Now().UTC(),
+	}
+	if s.db != nil {
+		err := s.db.QueryRow(
+			`INSERT INTO users (username, password_hash, oidc_sub, email, avatar_url, role, quota_bytes, used_bytes) VALUES ($1,'',$2,$3,$4,$5,$6,0) RETURNING id`,
+			u.Username, u.OIDCSub, u.Email, u.AvatarURL, u.Role, u.QuotaBytes,
+		).Scan(&u.ID)
+		if err != nil {
+			return nil, err
+		}
+		if u.ID >= s.nextUserID {
+			s.nextUserID = u.ID + 1
+		}
+	}
+	s.users[u.ID] = u
+	cp := *u
+	return &cp, nil
 }
 
 // CreateGroup creates a shared album group and adds creator as OWNER with restore permission.

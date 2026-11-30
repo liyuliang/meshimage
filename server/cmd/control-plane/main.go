@@ -92,6 +92,13 @@ func main() {
 	}
 
 	cfgMgr := config.NewManager(os.Getenv("MESHIMAGE_MASTER_KEY"), db)
+	if ep := envOr("MESHIMAGE_LOGTO_ENDPOINT", yamlCfg.Logto.Endpoint); ep != "" {
+		cfgMgr.SetConfig("logto.endpoint", ep, "string", "Logto OIDC endpoint")
+		cfgMgr.SetConfig("logto.app_id", envOr("MESHIMAGE_LOGTO_APP_ID", yamlCfg.Logto.AppID), "string", "Logto App ID")
+		cfgMgr.SetConfig("logto.app_secret", envOr("MESHIMAGE_LOGTO_APP_SECRET", yamlCfg.Logto.AppSecret), "string", "Logto App Secret")
+		cfgMgr.SetConfig("logto.resource", envOr("MESHIMAGE_LOGTO_RESOURCE", yamlCfg.Logto.Resource), "string", "Logto API Resource")
+		log.Printf("configured Logto OIDC endpoint: %s", ep)
+	}
 	cloudDrivers := make(map[string]driver.StorageDriver)
 
 	// Optional auto-registration of Aliyun OSS cloud storage node from config.yaml.

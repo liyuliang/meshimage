@@ -20,6 +20,12 @@ type AppYAMLConfig struct {
 		DSN    string `yaml:"dsn"`
 		Schema string `yaml:"schema"`
 	} `yaml:"postgres"`
+	Logto struct {
+		Endpoint  string `yaml:"endpoint"`
+		AppID     string `yaml:"app_id"`
+		AppSecret string `yaml:"app_secret"`
+		Resource  string `yaml:"resource"`
+	} `yaml:"logto"`
 }
 
 // LoadYAMLConfig loads YAML configuration from path if present.

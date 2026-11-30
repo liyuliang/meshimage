@@ -98,6 +98,61 @@ document.getElementById('loginBtn').addEventListener('click', async () => {
   }
 });
 
+// Logto OIDC PKCE Login & Callback
+async function startLogtoLogin() {
+  syncBaseUrl();
+  try {
+    const cfg = await client.getOIDCConfig();
+    if (!cfg.enabled) {
+      authStatus.textContent = '服务端未配置 Logto OIDC';
+      authStatus.className = 'badge warn';
+      return;
+    }
+    const array = new Uint8Array(32);
+    crypto.getRandomValues(array);
+    const verifier = btoa(String.fromCharCode(...array)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+    const challenge = btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    sessionStorage.setItem('logto_pkce_verifier', verifier);
+    const redirectUri = window.location.origin + window.location.pathname;
+    const params = new URLSearchParams({
+      client_id: cfg.app_id,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'openid profile email',
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+    });
+    window.location.href = `${cfg.endpoint}/oidc/auth?${params.toString()}`;
+  } catch (err) {
+    authStatus.textContent = `OIDC 失败: ${err.message}`;
+    authStatus.className = 'badge danger';
+  }
+}
+
+document.getElementById('logtoLoginBtn')?.addEventListener('click', startLogtoLogin);
+
+(async function handleOIDCCallback() {
+  const q = new URLSearchParams(window.location.search);
+  const code = q.get('code');
+  if (!code) return;
+  try {
+    const verifier = sessionStorage.getItem('logto_pkce_verifier') || '';
+    const redirectUri = window.location.origin + window.location.pathname;
+    const res = await client.exchangeOIDCCode(code, redirectUri, verifier);
+    client.setToken(res.token);
+    localStorage.setItem('meshimage_jwt', res.token);
+    if (res.user?.id) userIdInput.value = res.user.id;
+    if (res.user?.username) usernameInput.value = res.user.username;
+    authStatus.textContent = `Logto: ${res.user?.username || 'OIDC'} (#${res.user?.id || ''})`;
+    authStatus.className = 'badge ok';
+    window.history.replaceState({}, document.title, window.location.pathname);
+  } catch (err) {
+    authStatus.textContent = `OIDC 回调失败: ${err.message}`;
+    authStatus.className = 'badge danger';
+  }
+})();
+
 // 1. Overview
 async function loadOverview() {
   syncBaseUrl();

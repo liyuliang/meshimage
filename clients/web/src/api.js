@@ -47,6 +47,28 @@ export class MeshImageClient {
     });
   }
 
+  getOIDCConfig() {
+    return this.request('/app/v1/auth/oidc/config');
+  }
+
+  saveOIDCConfig(payload) {
+    return this.request('/app/v1/auth/oidc/config', {
+      method: 'PUT',
+      json: payload,
+    });
+  }
+
+  exchangeOIDCCode(code, redirectUri, codeVerifier = '') {
+    return this.request('/app/v1/auth/oidc/callback', {
+      method: 'POST',
+      json: { code, redirect_uri: redirectUri, code_verifier: codeVerifier },
+    });
+  }
+
+  getMe() {
+    return this.request('/app/v1/auth/me');
+  }
+
   createUser(username, quotaBytes = 10737418240) {
     return this.request('/app/v1/auth/users', {
       method: 'POST',

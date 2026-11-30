@@ -424,6 +424,124 @@ func NewRouterWithConfig(nodes *node.Manager, svc *migrator.Service, invites *no
 	})
 
 	jwtMgr := auth.NewJWTManager(os.Getenv("MESHIMAGE_JWT_SECRET"), 24*time.Hour)
+	loadLogtoVerifier := func() *auth.OIDCVerifier {
+		ep := cfgMgr.GetString("logto.endpoint")
+		appID := cfgMgr.GetString("logto.app_id")
+		if ep == "" {
+			ep = os.Getenv("MESHIMAGE_LOGTO_ENDPOINT")
+		}
+		if appID == "" {
+			appID = os.Getenv("MESHIMAGE_LOGTO_APP_ID")
+		}
+		return auth.NewOIDCVerifier(auth.LogtoConfig{
+			Endpoint:  ep,
+			AppID:     appID,
+			AppSecret: cfgMgr.GetString("logto.app_secret"),
+			Resource:  cfgMgr.GetString("logto.resource"),
+		})
+	}
+
+	mux.HandleFunc("GET /app/v1/auth/oidc/config", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, loadLogtoVerifier().PublicConfig())
+	})
+
+	mux.HandleFunc("PUT /app/v1/auth/oidc/config", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Endpoint  string `json:"endpoint"`
+			AppID     string `json:"app_id"`
+			AppSecret string `json:"app_secret"`
+			Resource  string `json:"resource"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		cfgMgr.SetConfig("logto.endpoint", strings.TrimRight(req.Endpoint, "/"), "string", "Logto OIDC endpoint")
+		cfgMgr.SetConfig("logto.app_id", req.AppID, "string", "Logto App ID")
+		if req.AppSecret != "" {
+			cfgMgr.SetConfig("logto.app_secret", req.AppSecret, "string", "Logto App Secret")
+		}
+		cfgMgr.SetConfig("logto.resource", req.Resource, "string", "Logto API Resource")
+		writeJSON(w, http.StatusOK, loadLogtoVerifier().PublicConfig())
+	})
+
+	mux.HandleFunc("POST /app/v1/auth/oidc/callback", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Code         string `json:"code"`
+			RedirectURI  string `json:"redirect_uri"`
+			CodeVerifier string `json:"code_verifier"`
+			IDToken      string `json:"id_token"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		v := loadLogtoVerifier()
+		if !v.Enabled() {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "logto oidc is not configured"})
+			return
+		}
+		idTok := req.IDToken
+		if idTok == "" && req.Code != "" {
+			var err error
+			idTok, _, err = v.ExchangeCode(r.Context(), req.Code, req.RedirectURI, req.CodeVerifier)
+			if err != nil {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+		if idTok == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "code or id_token is required"})
+			return
+		}
+		claims, err := v.VerifyToken(r.Context(), idTok)
+		if err != nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+			return
+		}
+		user, err := appSvc.FindOrCreateByOIDC(claims.Sub, claims.Name, claims.Email, claims.Picture, 100*1024*1024*1024)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		sessionTok, err := jwtMgr.Issue(user.ID, user.Username, "logto-oidc")
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"token": sessionTok,
+			"user":  user,
+		})
+	})
+
+	mux.HandleFunc("GET /app/v1/auth/me", func(w http.ResponseWriter, r *http.Request) {
+		authHdr := r.Header.Get("Authorization")
+		if !strings.HasPrefix(authHdr, "Bearer ") {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing bearer token"})
+			return
+		}
+		tok := strings.TrimSpace(strings.TrimPrefix(authHdr, "Bearer "))
+		if claims, err := jwtMgr.Verify(tok); err == nil {
+			if u, err := appSvc.GetUser(claims.UserID); err == nil {
+				writeJSON(w, http.StatusOK, u)
+				return
+			}
+			writeJSON(w, http.StatusOK, claims)
+			return
+		}
+		v := loadLogtoVerifier()
+		if v.Enabled() {
+			if oidcClaims, err := v.VerifyToken(r.Context(), tok); err == nil {
+				u, err := appSvc.FindOrCreateByOIDC(oidcClaims.Sub, oidcClaims.Name, oidcClaims.Email, oidcClaims.Picture, 100*1024*1024*1024)
+				if err == nil {
+					writeJSON(w, http.StatusOK, u)
+					return
+				}
+			}
+		}
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
+	})
 	mux.HandleFunc("POST /app/v1/auth/login", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			UserID   int64  `json:"user_id"`

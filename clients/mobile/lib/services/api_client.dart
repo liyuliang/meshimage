@@ -76,6 +76,29 @@ class MeshImageApiClient {
     return token;
   }
 
+  Future<Map<String, dynamic>> getOIDCConfig() async {
+    final res = await _http.get(Uri.parse('$_cleanBase/app/v1/auth/oidc/config'));
+    if (res.statusCode >= 300) throw Exception('OIDC config failed: ${res.statusCode}');
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> loginWithOIDC({String idToken = '', String code = '', String redirectUri = '', String codeVerifier = ''}) async {
+    final res = await _http.post(
+      Uri.parse('$_cleanBase/app/v1/auth/oidc/callback'),
+      headers: _headers(),
+      body: jsonEncode({
+        'id_token': idToken,
+        'code': code,
+        'redirect_uri': redirectUri,
+        'code_verifier': codeVerifier,
+      }),
+    );
+    if (res.statusCode >= 300) throw Exception('OIDC login failed: ${res.statusCode}');
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    token = (data['token'] ?? '') as String;
+    return data;
+  }
+
   Future<List<MediaAsset>> syncAlbums({
     required int userId,
     int groupId = 0,

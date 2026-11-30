@@ -13,6 +13,7 @@
 | **Phase 2：应用层相册业务核心** | 用户/群组共享、Live Photo/截图、秒传、pHash 相似聚类、180 天归档、防违约金删除 | **已完成（含 PG 持久化）** | `100%` |
 | **Phase 3：持久化与云存储驱动落地** | PG `meshimage` schema、AES-256-GCM 凭据加密、LRU 缓存、直传签发、真实 OSS/S3 SDK | **已完成** | `100%` |
 | **Phase 4：安全、协议兼容与多端客户端** | JWT 鉴权、S3/OSS 北向适配、Scrubber 静默坏块校验、Web/Mobile/Desktop 客户端 | **已完成** | `100%` |
+| **Phase 5：账号系统与 Logto OIDC 统一认证** | 接入 Logto OIDC 认证、JWKS 验签、用户自动建档与多端授权登录 | **已完成** | `100%` |
 
 ---
 
@@ -64,3 +65,18 @@
 - [x] `clients/web`：独立 Web 前端工程（云相册、群组共享、相似清理、节点与存储监控）。
 - [x] `clients/mobile`：移动端核心模块（`scanner` / `uploader`）+ iOS `PhotoKitBridge.swift` & Android `MediaStoreBridge.kt` 原生桥接，并通过 `node --test` 验证。
 - [x] `clients/desktop`：桌面端增量文件夹扫描客户端，并通过 `go test` 验证。
+
+---
+
+## 4. Phase 5 账号系统与 Logto OIDC 统一认证（✅ 100% Done）
+
+### Task 5：基于 Logto 的 OIDC 账号体系
+- [x] **Logto 配置与服务接入**：在 `config.yaml`（`yaml.go`）与 `system_configs` 新增 `logto.endpoint`、`logto.app_id`、`logto.app_secret`、`logto.resource` 配置项，并提供 `/app/v1/auth/oidc/config` 读写接口。
+- [x] **服务端 OIDC / JWKS 验签与用户映射**（`internal/app/auth/oidc.go` & `internal/app/album`）：
+  - 拉取并缓存 Logto `/.well-known/openid-configuration` 与 JWKS 公钥，校验 `RS256` / `ES256` OIDC Token（通过 `TestOIDCVerifier_VerifyRS256TokenAndExchangeCode`）。
+  - 在 `003_oidc_users.sql` 与 `album.User` 新增 `oidc_sub`、`email`、`avatar_url`、`role` 字段，实现 `FindOrCreateByOIDC` 首次登录自动建档（JIT Provisioning）并映射为 `owner_id`。
+  - 新增 `POST /app/v1/auth/oidc/callback` 与 `GET /app/v1/auth/me` 接口。
+- [x] **多端 Logto OIDC 登录接入**：
+  - `clients/web` & 控制面控制台：接入 Logto OIDC Authorization Code + PKCE 登录/回调与控制台配置页。
+  - `clients/mobile`（Flutter）：接入 `getOIDCConfig` 与 `loginWithOIDC`。
+  - `clients/desktop`：支持 `-oidc-token` 参数自动通过 OIDC 交换会话 JWT 并绑定 `owner_id`。

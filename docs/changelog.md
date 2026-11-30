@@ -4,6 +4,26 @@
 
 ---
 
+## 2026-11-30（Phase 5 完成：Logto OIDC 账号系统全端落地，Roadmap 100% 完成）
+
+### 变更内容
+- **配置与数据库迁移**：`server/internal/control/config/yaml.go`、`store.go`（`GetString`）与 `server/internal/store/migrations/003_oidc_users.sql` 新增 Logto 配置与 `users.oidc_sub` / `email` / `avatar_url` / `role` 字段。
+- **服务端 OIDC 验签与接口**：`server/internal/app/auth/oidc.go`、`oidc_test.go` 实现 Logto Discovery + JWKS `RS256`/`ES256` 验签与 Authorization Code + PKCE 换取；`server/internal/app/album/service.go` 实现 `FindOrCreateByOIDC` 自动建档；`router.go` 新增 `/app/v1/auth/oidc/config`、`/app/v1/auth/oidc/callback`、`/app/v1/auth/me`。
+- **多端 OIDC 登录接入**：`clients/web` & `ui/index.html` 新增 PKCE 登录与 Logto 配置页；`clients/mobile` 新增 `getOIDCConfig`/`loginWithOIDC`；`clients/desktop` 新增 `-oidc-token` 登录支持。
+- **文档与构建物**：`docs/roadmap.md` 更新 Phase 5 至 `100%`，并同步重新打包上传 GitHub Release `v1.0.0`。
+
+### 验证结果
+- `make all && make build-mobile` 全部 PASS（含 `TestOIDCVerifier_VerifyRS256TokenAndExchangeCode`、Desktop/Web/Flutter 全量单测）。
+
+---
+
+## 2026-11-30（Roadmap 新增 Phase 5：Logto OIDC 账号系统规划）
+
+### 变更内容
+- `docs/roadmap.md`：新增 **Phase 5：账号系统与 Logto OIDC 统一认证**（Task 5），规划 Logto 配置接入、服务端 OIDC/JWKS 验签与 `oidc_sub` 自动建档，以及 Web / Flutter / Desktop 三端 PKCE/Device Flow 登录。
+
+---
+
 ## 2026-11-30（发布 GitHub Release v1.0.0 并在 AGENTS.md 新增构建物发布规范）
 
 ### 变更内容
