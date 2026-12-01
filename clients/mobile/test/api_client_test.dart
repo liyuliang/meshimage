@@ -192,4 +192,66 @@ void main() {
     expect(directPutAuthHeader, '');
     expect(committedStorageNodeId, 'oss-meshimage');
   });
+
+  test('MeshImageApiClient supports getMe, updateAsset and deleteAssets CRUD', () async {
+    String? patchFilename;
+    List<dynamic>? deletedIds;
+    final mock = MockClient((req) async {
+      if (req.url.path == '/app/v1/auth/me' && req.method == 'GET') {
+        return http.Response(
+          jsonEncode({
+            'id': 7,
+            'username': 'alice',
+            'email': 'alice@example.com',
+            'role': 'user',
+            'tier': 'pro',
+            'last_login_region': 'cn-east',
+            'quota_bytes': 5368709120,
+            'used_bytes': 1073741824,
+          }),
+          200,
+        );
+      }
+      if (req.url.path == '/app/v1/assets/12' && req.method == 'PATCH') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        patchFilename = body['original_filename'] as String?;
+        return http.Response(
+          jsonEncode({
+            'id': 12,
+            'original_filename': patchFilename,
+            'media_type': 'photo',
+            'storage_tier': 'STANDARD',
+            'restore_status': 'NONE',
+            'size_bytes': 2048,
+            'is_screenshot': false,
+            'paired_video_hash': '',
+            'captured_at': '2026-12-01T10:00:00Z',
+          }),
+          200,
+        );
+      }
+      if (req.url.path == '/app/v1/assets/batch-delete' && req.method == 'POST') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        deletedIds = body['asset_ids'] as List<dynamic>?;
+        return http.Response(jsonEncode({'deleted': 1}), 200);
+      }
+      return http.Response('not found', 404);
+    });
+
+    final api = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', token: 'jwt-abc', client: mock);
+    final me = await api.getMe();
+    expect(me.username, 'alice');
+    expect(me.tier, 'pro');
+    expect(me.quotaBytes, 5368709120);
+    expect(me.usedBytes, 1073741824);
+    expect(me.freeBytes, 4294967296);
+
+    final updated = await api.updateAsset(assetId: 12, actorId: 7, originalFilename: 'renamed.jpg');
+    expect(patchFilename, 'renamed.jpg');
+    expect(updated.originalFilename, 'renamed.jpg');
+    expect(updated.displayTime.year, 2026);
+
+    await api.deleteAssets(actorId: 7, assetIds: [12]);
+    expect(deletedIds, [12]);
+  });
 }

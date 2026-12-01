@@ -3,6 +3,53 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
+class UserProfile {
+  final int id;
+  final String username;
+  final String email;
+  final String avatarUrl;
+  final String role;
+  final String tier;
+  final String pinnedStorageId;
+  final String lastLoginRegion;
+  final String lastLoginIp;
+  final int quotaBytes;
+  final int usedBytes;
+
+  const UserProfile({
+    required this.id,
+    required this.username,
+    this.email = '',
+    this.avatarUrl = '',
+    this.role = 'user',
+    this.tier = 'free',
+    this.pinnedStorageId = '',
+    this.lastLoginRegion = '',
+    this.lastLoginIp = '',
+    this.quotaBytes = 5 * 1024 * 1024 * 1024,
+    this.usedBytes = 0,
+  });
+
+  int get freeBytes => (quotaBytes - usedBytes) > 0 ? (quotaBytes - usedBytes) : 0;
+  double get usageRatio => quotaBytes > 0 ? (usedBytes / quotaBytes).clamp(0.0, 1.0) : 0.0;
+
+  factory UserProfile.fromJson(Map<String, dynamic> json) {
+    return UserProfile(
+      id: (json['id'] ?? json['ID'] ?? 0) as int,
+      username: (json['username'] ?? '') as String,
+      email: (json['email'] ?? '') as String,
+      avatarUrl: (json['avatar_url'] ?? '') as String,
+      role: (json['role'] ?? 'user') as String,
+      tier: (json['tier'] ?? 'free') as String,
+      pinnedStorageId: (json['pinned_storage_id'] ?? '') as String,
+      lastLoginRegion: (json['last_login_region'] ?? '') as String,
+      lastLoginIp: (json['last_login_ip'] ?? '') as String,
+      quotaBytes: (json['quota_bytes'] ?? (5 * 1024 * 1024 * 1024)) as int,
+      usedBytes: (json['used_bytes'] ?? 0) as int,
+    );
+  }
+}
+
 class MediaAsset {
   final int id;
   final String originalFilename;
@@ -12,6 +59,8 @@ class MediaAsset {
   final int sizeBytes;
   final bool isScreenshot;
   final String pairedVideoHash;
+  final String capturedAt;
+  final String uploadedAt;
   final String createdAt;
 
   MediaAsset({
@@ -23,20 +72,37 @@ class MediaAsset {
     required this.sizeBytes,
     required this.isScreenshot,
     required this.pairedVideoHash,
-    required this.createdAt,
+    this.capturedAt = '',
+    this.uploadedAt = '',
+    this.createdAt = '',
   });
 
+  DateTime get displayTime {
+    for (final raw in [capturedAt, uploadedAt, createdAt]) {
+      if (raw.isNotEmpty) {
+        final dt = DateTime.tryParse(raw);
+        if (dt != null) return dt.toLocal();
+      }
+    }
+    return DateTime.fromMillisecondsSinceEpoch(0);
+  }
+
   factory MediaAsset.fromJson(Map<String, dynamic> json) {
+    final cap = (json['captured_at'] ?? json['CapturedAt'] ?? '') as String;
+    final up = (json['uploaded_at'] ?? json['UploadedAt'] ?? '') as String;
+    final cr = (json['created_at'] ?? json['CreatedAt'] ?? '') as String;
     return MediaAsset(
       id: (json['id'] ?? json['ID'] ?? 0) as int,
       originalFilename: (json['original_filename'] ?? json['OriginalFilename'] ?? '') as String,
-      mediaType: (json['media_type'] ?? json['MediaType'] ?? 'IMAGE') as String,
+      mediaType: (json['media_type'] ?? json['MediaType'] ?? 'photo') as String,
       storageTier: (json['storage_tier'] ?? json['StorageTier'] ?? 'STANDARD') as String,
       restoreStatus: (json['restore_status'] ?? json['RestoreStatus'] ?? 'NONE') as String,
       sizeBytes: (json['size_bytes'] ?? json['SizeBytes'] ?? 0) as int,
       isScreenshot: (json['is_screenshot'] ?? json['IsScreenshot'] ?? false) as bool,
       pairedVideoHash: (json['paired_video_hash'] ?? json['PairedVideoHash'] ?? '') as String,
-      createdAt: (json['created_at'] ?? json['CreatedAt'] ?? '') as String,
+      capturedAt: cap,
+      uploadedAt: up,
+      createdAt: cr.isNotEmpty ? cr : (cap.isNotEmpty ? cap : up),
     );
   }
 
@@ -205,6 +271,43 @@ class MeshImageApiClient {
     );
     if (res.statusCode >= 300) throw Exception('restore failed: ${res.statusCode}');
     return MediaAsset.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  Future<UserProfile> getMe() async {
+    final res = await _http.get(
+      Uri.parse('$_cleanBase/app/v1/auth/me'),
+      headers: _headers(json: false),
+    );
+    if (res.statusCode >= 300) throw Exception('getMe failed: ${res.statusCode}');
+    return UserProfile.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  Future<MediaAsset> updateAsset({
+    required int assetId,
+    required int actorId,
+    String? originalFilename,
+    bool? isScreenshot,
+  }) async {
+    final body = <String, dynamic>{'actor_id': actorId};
+    if (originalFilename != null) body['original_filename'] = originalFilename;
+    if (isScreenshot != null) body['is_screenshot'] = isScreenshot;
+    final res = await _http.patch(
+      Uri.parse('$_cleanBase/app/v1/assets/$assetId'),
+      headers: _headers(),
+      body: jsonEncode(body),
+    );
+    if (res.statusCode >= 300) throw Exception('update failed: ${res.statusCode}');
+    return MediaAsset.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  Future<void> deleteAssets({required int actorId, required List<int> assetIds}) async {
+    if (assetIds.isEmpty) return;
+    final res = await _http.post(
+      Uri.parse('$_cleanBase/app/v1/assets/batch-delete'),
+      headers: _headers(),
+      body: jsonEncode({'actor_id': actorId, 'asset_ids': assetIds}),
+    );
+    if (res.statusCode >= 300) throw Exception('delete failed: ${res.statusCode}');
   }
 
   Future<Map<String, dynamic>> createGroup({required int creatorId, required String name}) async {

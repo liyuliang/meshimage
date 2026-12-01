@@ -821,6 +821,37 @@ func (s *Service) GetAsset(assetID int64) (*MediaAsset, error) {
 	return &copyAsset, nil
 }
 
+// UpdateAsset updates mutable metadata (filename / screenshot flag) for an asset owned by actorID.
+func (s *Service) UpdateAsset(actorID, assetID int64, originalFilename string, isScreenshot *bool) (*MediaAsset, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	a, ok := s.assets[assetID]
+	if !ok || a.IsDeleted {
+		return nil, ErrNotFound
+	}
+	if a.OwnerID != actorID {
+		return nil, ErrPermissionDenied
+	}
+	if name := strings.TrimSpace(originalFilename); name != "" {
+		a.OriginalFilename = name
+	}
+	if isScreenshot != nil {
+		a.IsScreenshot = *isScreenshot
+		if *isScreenshot {
+			a.AssetCategory = CategoryScreenshot
+		} else if a.AssetCategory == CategoryScreenshot {
+			a.AssetCategory = CategoryCamera
+		}
+	}
+	if s.db != nil {
+		_, _ = s.db.Exec(`UPDATE media_assets SET original_filename = $1, is_screenshot = $2, asset_category = $3 WHERE id = $4`,
+			a.OriginalFilename, a.IsScreenshot, string(a.AssetCategory), a.ID)
+	}
+	cp := *a
+	return &cp, nil
+}
+
 // BatchDelete soft-deletes assets and sets purge_after_at to avoid OSS 60-day early-deletion penalties.
 func (s *Service) BatchDelete(actorID int64, assetIDs []int64, now time.Time) (immediatePurge []int64, delayedPurge []int64) {
 	s.mu.Lock()
