@@ -1,18 +1,52 @@
 import 'dart:ui';
 import 'package:flutter/cupertino.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-/// CloudShelf Design System dark tokens adapted for MeshImage Flutter client.
+/// CloudShelf Design System dual-theme (Dark / Light) & bilingual helper for MeshImage mobile client.
 class IOSTheme {
-  static const Color bgBase = Color(0xFF0F1117);
-  static const Color bgPanel = Color(0xFF151822);
-  static const Color bgElev = Color(0xFF1C2030);
-  static const Color bgHover = Color(0xFF232838);
-  static const Color bgActive = Color(0xFF2A3046);
-  static const Color border = Color(0xFF272C3C);
-  static const Color borderStrong = Color(0xFF363C50);
-  static const Color textPrimary = Color(0xFFE7EAF2);
-  static const Color textDim = Color(0xFF99A1B7);
-  static const Color textFaint = Color(0xFF6B7389);
+  static const String _keyDark = 'meshimage_theme_dark';
+  static const String _keyEn = 'meshimage_lang_en';
+
+  static final ValueNotifier<bool> darkMode = ValueNotifier<bool>(true);
+  static final ValueNotifier<bool> isEnglish = ValueNotifier<bool>(false);
+
+  static bool get isDark => darkMode.value;
+  static bool get isEn => isEnglish.value;
+
+  static String tr(String zh, String en) => isEn ? en : zh;
+
+  static Future<void> loadPreferences() async {
+    final prefs = await SharedPreferences.getInstance();
+    darkMode.value = prefs.getBool(_keyDark) ?? true;
+    isEnglish.value = prefs.getBool(_keyEn) ?? false;
+  }
+
+  static Future<void> toggleDarkMode() async {
+    final next = !darkMode.value;
+    darkMode.value = next;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyDark, next);
+  }
+
+  static Future<void> toggleLanguage() async {
+    final next = !isEnglish.value;
+    isEnglish.value = next;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyEn, next);
+  }
+
+  static Color get bgBase => isDark ? const Color(0xFF0F1117) : const Color(0xFFF4F6FB);
+  static Color get bgPanel => isDark ? const Color(0xFF151822) : const Color(0xFFFFFFFF);
+  static Color get bgElev => isDark ? const Color(0xFF1C2030) : const Color(0xFFFFFFFF);
+  static Color get bgHover => isDark ? const Color(0xFF232838) : const Color(0xFFEBF0FA);
+  static Color get bgActive => isDark ? const Color(0xFF2A3046) : const Color(0xFFE0E7F7);
+  static Color get border => isDark ? const Color(0xFF272C3C) : const Color(0xFFE2E8F0);
+  static Color get borderStrong => isDark ? const Color(0xFF363C50) : const Color(0xFFCBD5E1);
+  static Color get textPrimary => isDark ? const Color(0xFFE7EAF2) : const Color(0xFF0F172A);
+  static Color get textDim => isDark ? const Color(0xFF99A1B7) : const Color(0xFF475569);
+  static Color get textFaint => isDark ? const Color(0xFF6B7389) : const Color(0xFF94A3B8);
+  static Color get barBackground => isDark ? const Color(0xE6151822) : const Color(0xE6FFFFFF);
+
   static const Color accentBlue = Color(0xFF5B8CFF);
   static const Color accentPurple = Color(0xFF8B6BFF);
   static const Color archiveAmber = Color(0xFFD29922);
@@ -20,11 +54,11 @@ class IOSTheme {
   static const Color dangerRed = Color(0xFFF85149);
 
   static CupertinoThemeData buildTheme() {
-    return const CupertinoThemeData(
-      brightness: Brightness.dark,
+    return CupertinoThemeData(
+      brightness: isDark ? Brightness.dark : Brightness.light,
       primaryColor: accentBlue,
       scaffoldBackgroundColor: bgBase,
-      barBackgroundColor: Color(0xE6151822),
+      barBackgroundColor: barBackground,
       textTheme: CupertinoTextThemeData(
         textStyle: TextStyle(color: textPrimary, fontSize: 14),
         navTitleTextStyle: TextStyle(

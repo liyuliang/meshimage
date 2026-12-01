@@ -4,6 +4,80 @@
 
 ---
 
+## 2026-12-01（全项目按钮与描述文案简约化重构）
+
+### 变更内容
+- `clients/mobile/lib/screens/*`：精简移动客户端所有屏幕的按钮与提示文案（登录页、`MeshImage / 个人云相册`、`设置 / 保存 / 清除缓存 / 检查更新`、备份页 `手动上传 / 增量备份`、图库空态 `暂无备份 / 上传`、群组 `新建群组 / 创建`）。
+- `server/internal/gateway/native/ui/index.html`、`myphoto.html` & `clients/web/index.html`：精简 `meshimage-admin`、`MyPhoto` 与独立 Web 端的顶栏、导航、登录卡片、上传/下载/刷新/退出等按钮与引导文案。
+
+### 验证结果
+- `make test-server`、`make test-web` 与 `make build` 全部通过，本地控制面已重启并推送至 `dev` 分支。
+
+---
+
+## 2026-12-01（APK 新增本地磁盘图片缓存机制及设置页缓存统计与清除缓存功能）
+
+### 变更内容
+- `clients/mobile/android/app/src/main/kotlin/com/example/meshimage_mobile/MainActivity.kt`：在 `meshimage/updater` 通道新增 `getCacheDir` 返回应用专属 `cacheDir/media_cache` 路径。
+- `clients/mobile/lib/services/media_cache.dart` & `lib/widgets/cached_media_image.dart`：实现 `MediaCacheService` 与 `CachedMediaImage`，按 `baseUrl + assetId + variant` 作为缓存键（不受 JWT 刷新影响），将已加载的缩略图（`thumb_sm`）与原图/预览图（`original`/`thumb_md`）持久化落盘并带内存 LRU 加速。
+- `clients/mobile/lib/screens/gallery_screen.dart` & `asset_viewer_screen.dart`：图库缩略图与大图浏览全部接入 `CachedMediaImage`。
+- `clients/mobile/lib/screens/settings_screen.dart` & `pre_login_settings_screen.dart`：设置页新增「图片缓存」栏位，实时统计展示磁盘缓存总大小与文件数量，点击「清除缓存」真实删除磁盘全部缓存图片并清理内存图像缓存。
+- `clients/mobile/test/api_client_test.dart`：新增 `MediaCacheService` 磁盘落盘命中、跨实例读取与真实清除缓存单元测试。
+
+### 验证结果
+- 已推送至 `dev` 分支并同步更新文档。
+
+---
+
+## 2026-12-01（修复 APK 图库缩略图 401 无法加载问题，并重构下方「设置」Tab 与极简检查更新）
+
+### 变更内容
+- `clients/mobile/lib/services/api_client.dart`、`screens/gallery_screen.dart`、`screens/asset_viewer_screen.dart`：`mediaUrl` 自动携带 `?token=` 参数并补充 `authHeaders()` 请求头，修复图库缩略图（`thumb_sm`）及原图加载返回 401 导致无法显示的问题，同时为视频类型提供独立占位标识。
+- `clients/mobile/lib/screens/settings_screen.dart` & `main.dart`：底部导航栏新增第 4 个「设置」Tab（`图库 / 群组 / 备份 / 设置`），将「外观与语言（白天黑夜 + 中英文）」、「服务器连接」和「应用更新」统一收拢进设置页；更新功能仅保留唯一「检查更新」入口，检测到新版本后直接后台静默下载安装。
+- `clients/mobile/lib/screens/server_setup_screen.dart`、`pre_login_settings_screen.dart`、`backup_screen.dart`：移除首页独立的主题/语言按钮，统一收拢进登录前/登录后设置页；`BackupScreen` 专注相册上传与增量备份。
+- `clients/mobile/test/api_client_test.dart`：补充 `mediaUrl` 自动附加认证 `token` 断言。
+
+### 验证结果
+- 已推送至 `dev` 分支并同步更新文档。
+
+---
+
+## 2026-12-01（全量同步文档与 AGENTS.md：补齐 Phase 7 路线图、目录结构、架构与变更记录）
+
+### 变更内容
+- `AGENTS.md`：新增第 4 条「CI 触发规则」——当用户说「要 ci」时，自动将当前分支合并到主分支（`master` / `main`）并推送以触发 GitHub Actions CI，随后切回原工作分支。
+- `docs/roadmap.md`：新增 Phase 7 / Task 7，记录默认 1GB 本地存储节点（`default-local-1gb`）、`deploy/k8s/` + `Dockerfile` 容器化与 TLS Ingress 部署、APK 内置 WebView Logto OIDC、登录前设置与更新、白天/黑夜主题与中英文切换、持久化签名等成果。
+- `docs/structure.md`：补充 `Dockerfile`、数据库迁移 `004_user_tier_region_storage.sql` 及 `clients/mobile/` 完整模块树（`oidc_service.dart`、`pre_login_settings_screen.dart`、双主题与双语 `ios_theme.dart`、Android WebView OIDC 与持久化签名）。
+- `docs/architecture.md`：补充默认 1GB 存储节点、用户级别/单一外部存储绑定调度约束及 `:8080`/`meshimage-admin` 与 `:8081`/`MyPhoto` 双端口隔离架构说明。
+
+### 验证结果
+- 已核对近期所有提交记录并完成 `docs/` 全量对齐，提交并推送至 `dev` 分支。
+
+---
+
+## 2026-12-01（AGENTS.md 新增「要 ci」合并主分支触发 CI 规则）
+
+### 变更内容
+- `AGENTS.md`：新增第 4 条规则——当用户说「要 ci」时，自动将当前工作分支合并到主分支（`master` / `main`）并推送以触发 GitHub Actions CI 构建发布，随后切回原工作分支。
+
+### 验证结果
+- 已提交并推送至 `dev` 分支。
+
+---
+
+## 2026-12-01（APK 首页右上角新增白天/黑夜主题切换与中英文切换按钮）
+
+### 变更内容
+- `clients/mobile/lib/theme/ios_theme.dart` & `main.dart`：新增响应式白天/黑夜双主题（Light / Dark）与中英文切换（`IOSTheme.tr`），并通过 `SharedPreferences` 持久化保存用户偏好，全局即时刷新所有页面。
+- `clients/mobile/lib/screens/server_setup_screen.dart`：在首页右上角「设置」按钮旁新增「白天 / 黑夜」主题切换按钮与「中 / EN」语言切换按钮。
+- `clients/mobile/lib/screens/pre_login_settings_screen.dart`、`gallery_screen.dart`、`groups_screen.dart`、`backup_screen.dart`：适配双主题颜色令牌与中英文双语文案。
+- `clients/mobile/test/api_client_test.dart`：新增主题与语言切换持久化单元测试。
+
+### 验证结果
+- 已推送至 `dev` 分支并同步更新变更日志。
+
+---
+
 ## 2026-12-01（调整登录校验顺序：发起请求前优先检查用户名与密码非空）
 
 ### 变更内容

@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/hot_update.dart';
+import '../services/media_cache.dart';
 import '../theme/ios_theme.dart';
 import 'server_setup_screen.dart';
 
@@ -26,14 +27,41 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
   late final TextEditingController _serverCtrl;
   bool _checking = false;
   bool _downloading = false;
+  bool _clearingCache = false;
   int _downloadPct = 0;
-  String _statusText = '当前版本: $kAppVersion';
-  UpdateCheckResult? _latestUpdate;
+  String _statusText = '';
+  String _cacheInfo = '';
 
   @override
   void initState() {
     super.initState();
     _serverCtrl = TextEditingController(text: widget.initialServerUrl);
+    _statusText = '${IOSTheme.tr('当前版本', 'Current version')}: $kAppVersion';
+    _cacheInfo = IOSTheme.tr('计算中...', 'Calculating...');
+    _refreshCacheStats();
+  }
+
+  Future<void> _refreshCacheStats() async {
+    final s = await MediaCacheService.instance.stats();
+    if (!mounted) return;
+    setState(() {
+      _cacheInfo = '${MediaCacheService.formatBytes(s.totalBytes)} (${s.fileCount} ${IOSTheme.tr('个文件', 'files')})';
+    });
+  }
+
+  Future<void> _clearCache() async {
+    if (_clearingCache) return;
+    setState(() => _clearingCache = true);
+    try {
+      final freed = await MediaCacheService.instance.clearCache();
+      final s = await MediaCacheService.instance.stats();
+      if (!mounted) return;
+      setState(() {
+        _cacheInfo = '${IOSTheme.tr('已清理', 'Cleared')} ${MediaCacheService.formatBytes(freed)} · ${MediaCacheService.formatBytes(s.totalBytes)} (${s.fileCount} ${IOSTheme.tr('个文件', 'files')})';
+      });
+    } finally {
+      if (mounted) setState(() => _clearingCache = false);
+    }
   }
 
   Future<String> _saveServerUrl() async {
@@ -45,49 +73,51 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
       setState(() {
         _serverCtrl.text = normalized;
         _statusText = normalized.isEmpty
-            ? '已清空控制面地址'
-            : '已保存控制面地址: $normalized';
+            ? IOSTheme.tr('已清空控制面地址', 'Server URL cleared')
+            : '${IOSTheme.tr('已保存控制面地址', 'Saved server URL')}: $normalized';
       });
     }
     return normalized;
   }
 
   Future<void> _checkUpdate() async {
+    if (_checking || _downloading) return;
     final base = await _saveServerUrl();
     if (base.isEmpty) {
-      setState(() => _statusText = '未填写控制面地址，可直接点击下方按钮从 GitHub Release 更新');
+      await _downloadAndInstall(_defaultApkUrl);
       return;
     }
     setState(() {
       _checking = true;
-      _statusText = '正在检查最新版本...';
+      _statusText = IOSTheme.tr('正在检查更新...', 'Checking for updates...');
     });
     try {
       final svc = HotUpdateService(baseUrl: base);
       final res = await svc.checkAndApply();
       if (!mounted) return;
+      if (res.hasApkUpdate) {
+        setState(() => _checking = false);
+        await _downloadAndInstall(res.downloadUrl);
+        return;
+      }
       setState(() {
-        _latestUpdate = res;
-        _statusText = res.hasApkUpdate
-            ? '发现新版本 ${res.latestVersion}（构建时间: ${res.buildTime}）'
-            : '已是最新版 ${res.currentVersion}';
+        _statusText = '${IOSTheme.tr('已是最新版', 'Up to date')}: ${res.currentVersion}';
       });
     } catch (e) {
       if (mounted) {
-        setState(() => _statusText = '检查更新失败: $e');
+        setState(() => _statusText = '${IOSTheme.tr('检查更新失败', 'Update check failed')}: $e');
       }
     } finally {
       if (mounted) setState(() => _checking = false);
     }
   }
 
-  Future<void> _downloadAndInstall() async {
+  Future<void> _downloadAndInstall(String url) async {
     if (_downloading) return;
-    final url = _latestUpdate?.downloadUrl ?? _defaultApkUrl;
     setState(() {
       _downloading = true;
       _downloadPct = 0;
-      _statusText = '正在后台下载安装包 0%...';
+      _statusText = IOSTheme.tr('发现新版本，正在后台静默下载 0%...', 'Downloading update 0%...');
     });
     try {
       await HotUpdateService.downloadAndInstallApk(
@@ -96,17 +126,17 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
           if (mounted) {
             setState(() {
               _downloadPct = pct;
-              _statusText = '正在后台下载安装包 $pct%...';
+              _statusText = IOSTheme.tr('正在后台静默下载 $pct%...', 'Downloading update $pct%...');
             });
           }
         },
       );
       if (mounted) {
-        setState(() => _statusText = '下载完成，已拉起系统安装器');
+        setState(() => _statusText = IOSTheme.tr('下载完成，已拉起系统安装器', 'Download complete, installer launched'));
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _statusText = '后台下载失败: $e');
+        setState(() => _statusText = '${IOSTheme.tr('静默更新失败', 'Update failed')}: $e');
       }
     } finally {
       if (mounted) setState(() => _downloading = false);
@@ -115,98 +145,139 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return CupertinoPageScaffold(
-      backgroundColor: IOSTheme.bgBase,
-      navigationBar: const CupertinoNavigationBar(
-        backgroundColor: Color(0xE6151822),
-        border: Border(bottom: BorderSide(color: IOSTheme.border, width: 0.8)),
-        middle: Text('设置与更新', style: TextStyle(color: IOSTheme.textPrimary)),
-      ),
-      child: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            IOSTheme.card(
-              color: IOSTheme.bgElev,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+    return ListenableBuilder(
+      listenable: Listenable.merge([IOSTheme.darkMode, IOSTheme.isEnglish]),
+      builder: (context, _) => CupertinoPageScaffold(
+        backgroundColor: IOSTheme.bgBase,
+        navigationBar: CupertinoNavigationBar(
+          backgroundColor: IOSTheme.barBackground,
+          border: Border(bottom: BorderSide(color: IOSTheme.border, width: 0.8)),
+          middle: Text(IOSTheme.tr('设置', 'Settings'), style: TextStyle(color: IOSTheme.textPrimary)),
+        ),
+        child: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.only(bottom: 24),
+            children: [
+              CupertinoListSection.insetGrouped(
+                backgroundColor: IOSTheme.bgBase,
+                header: Text(IOSTheme.tr('外观与语言', 'Appearance'), style: TextStyle(color: IOSTheme.textDim)),
                 children: [
-                  const Text('应用版本', style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
-                  const SizedBox(height: 6),
-                  Text(
-                    kAppVersion,
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(_statusText, style: const TextStyle(fontSize: 13, color: IOSTheme.textDim)),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            IOSTheme.card(
-              color: IOSTheme.bgPanel,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('控制面服务器地址', style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
-                  const SizedBox(height: 8),
-                  CupertinoTextField(
-                    controller: _serverCtrl,
-                    placeholder: '192.168.1.100:8080 或 https://admin.example.com',
-                    placeholderStyle: const TextStyle(color: IOSTheme.textFaint, fontSize: 13),
-                    style: const TextStyle(color: IOSTheme.textPrimary, fontSize: 14),
-                    keyboardType: TextInputType.url,
-                    autocorrect: false,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: IOSTheme.bgBase,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: IOSTheme.borderStrong, width: 1),
+                  CupertinoListTile(
+                    backgroundColor: IOSTheme.bgPanel,
+                    leading: Icon(
+                      IOSTheme.isDark ? CupertinoIcons.moon_fill : CupertinoIcons.sun_max_fill,
+                      color: IOSTheme.accentBlue,
+                    ),
+                    title: Text(IOSTheme.tr('主题', 'Theme'), style: TextStyle(color: IOSTheme.textPrimary)),
+                    additionalInfo: Text(
+                      IOSTheme.isDark ? IOSTheme.tr('黑夜', 'Dark') : IOSTheme.tr('白天', 'Light'),
+                      style: TextStyle(color: IOSTheme.textDim),
+                    ),
+                    trailing: CupertinoSwitch(
+                      value: IOSTheme.isDark,
+                      activeColor: IOSTheme.accentBlue,
+                      onChanged: (_) => IOSTheme.toggleDarkMode(),
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  Row(
+                  CupertinoListTile(
+                    backgroundColor: IOSTheme.bgPanel,
+                    leading: const Icon(CupertinoIcons.globe, color: IOSTheme.accentBlue),
+                    title: Text(IOSTheme.tr('语言', 'Language'), style: TextStyle(color: IOSTheme.textPrimary)),
+                    additionalInfo: Text(
+                      IOSTheme.isEn ? 'English' : '中文',
+                      style: TextStyle(color: IOSTheme.textDim),
+                    ),
+                    trailing: const CupertinoListTileChevron(),
+                    onTap: IOSTheme.toggleLanguage,
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: IOSTheme.card(
+                  color: IOSTheme.bgPanel,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
+                      Text(IOSTheme.tr('服务器地址', 'Server URL'), style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
+                      const SizedBox(height: 8),
+                      CupertinoTextField(
+                        controller: _serverCtrl,
+                        placeholder: '192.168.1.100:8080',
+                        placeholderStyle: TextStyle(color: IOSTheme.textFaint, fontSize: 13),
+                        style: TextStyle(color: IOSTheme.textPrimary, fontSize: 14),
+                        keyboardType: TextInputType.url,
+                        autocorrect: false,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: IOSTheme.bgBase,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: IOSTheme.borderStrong, width: 1),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
                         child: CupertinoButton(
                           color: IOSTheme.accentBlue,
                           borderRadius: BorderRadius.circular(8),
                           padding: const EdgeInsets.symmetric(vertical: 11),
                           onPressed: _saveServerUrl,
-                          child: const Text('保存服务器地址', style: TextStyle(color: CupertinoColors.white, fontWeight: FontWeight.w600, fontSize: 13)),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: CupertinoButton(
-                          color: IOSTheme.bgHover,
-                          borderRadius: BorderRadius.circular(8),
-                          padding: const EdgeInsets.symmetric(vertical: 11),
-                          onPressed: _checking ? null : _checkUpdate,
-                          child: _checking
-                              ? const CupertinoActivityIndicator()
-                              : const Text('检查新版本', style: TextStyle(color: IOSTheme.textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+                          child: Text(IOSTheme.tr('保存', 'Save'), style: const TextStyle(color: CupertinoColors.white, fontWeight: FontWeight.w600, fontSize: 14)),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: CupertinoButton(
-                      color: IOSTheme.bgHover,
+                ),
+              ),
+              CupertinoListSection.insetGrouped(
+                backgroundColor: IOSTheme.bgBase,
+                header: Text(IOSTheme.tr('缓存', 'Cache'), style: TextStyle(color: IOSTheme.textDim)),
+                children: [
+                  CupertinoListTile(
+                    backgroundColor: IOSTheme.bgPanel,
+                    leading: const Icon(CupertinoIcons.tray_full, color: IOSTheme.accentBlue),
+                    title: Text(IOSTheme.tr('图片缓存', 'Image Cache'), style: TextStyle(color: IOSTheme.textPrimary)),
+                    subtitle: Text(_cacheInfo, style: TextStyle(color: IOSTheme.textDim, fontSize: 12)),
+                    trailing: CupertinoButton(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      minSize: 28,
+                      color: IOSTheme.dangerRed.withOpacity(0.14),
                       borderRadius: BorderRadius.circular(8),
-                      padding: const EdgeInsets.symmetric(vertical: 13),
-                      onPressed: _downloading ? null : _downloadAndInstall,
-                      child: _downloading
-                          ? Text('正在后台下载 $_downloadPct%...', style: const TextStyle(color: IOSTheme.accentBlue, fontWeight: FontWeight.w600))
-                          : const Text('更新 APK（后台下载并安装）', style: TextStyle(color: IOSTheme.accentBlue, fontWeight: FontWeight.w600)),
+                      onPressed: _clearingCache ? null : _clearCache,
+                      child: _clearingCache
+                          ? const CupertinoActivityIndicator(radius: 8)
+                          : Text(
+                              IOSTheme.tr('清除缓存', 'Clear'),
+                              style: const TextStyle(color: IOSTheme.dangerRed, fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
                     ),
                   ),
                 ],
               ),
-            ),
-          ],
+              CupertinoListSection.insetGrouped(
+                backgroundColor: IOSTheme.bgBase,
+                header: Text(IOSTheme.tr('更新', 'Update'), style: TextStyle(color: IOSTheme.textDim)),
+                children: [
+                  CupertinoListTile(
+                    backgroundColor: IOSTheme.bgPanel,
+                    leading: const Icon(CupertinoIcons.arrow_down_circle, color: IOSTheme.accentBlue),
+                    title: Text(IOSTheme.tr('检查更新', 'Check Update'), style: TextStyle(color: IOSTheme.textPrimary)),
+                    subtitle: Text(
+                      _downloading
+                          ? IOSTheme.tr('正在后台静默下载 $_downloadPct%...', 'Downloading $_downloadPct%...')
+                          : _statusText,
+                      style: TextStyle(color: IOSTheme.textDim, fontSize: 12),
+                    ),
+                    trailing: (_checking || _downloading)
+                        ? const CupertinoActivityIndicator()
+                        : const CupertinoListTileChevron(),
+                    onTap: (_checking || _downloading) ? null : _checkUpdate,
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

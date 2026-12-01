@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import '../services/api_client.dart';
+import '../theme/ios_theme.dart';
 
 class GroupsScreen extends StatefulWidget {
   final MeshImageApiClient api;
@@ -27,24 +28,24 @@ class _GroupsScreenState extends State<GroupsScreen> {
   @override
   Widget build(BuildContext context) {
     return CupertinoPageScaffold(
-      navigationBar: const CupertinoNavigationBar(middle: Text('共享群组')),
+      navigationBar: CupertinoNavigationBar(middle: Text(IOSTheme.tr('群组', 'Groups'))),
       child: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
             CupertinoListSection.insetGrouped(
-              header: const Text('创建零拷贝共享群组'),
+              header: Text(IOSTheme.tr('新建群组', 'New Group')),
               children: [
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                   child: CupertinoTextField(
                     controller: _groupNameCtrl,
-                    placeholder: '群组名称',
+                    placeholder: IOSTheme.tr('群组名称', 'Name'),
                     clearButtonMode: OverlayVisibilityMode.editing,
                   ),
                 ),
                 CupertinoListTile(
-                  title: const Text('创建家庭群组', style: TextStyle(color: CupertinoColors.activeBlue)),
+                  title: Text(IOSTheme.tr('创建群组', 'Create'), style: const TextStyle(color: CupertinoColors.activeBlue)),
                   trailing: const CupertinoListTileChevron(),
                   onTap: _createGroup,
                 ),

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -6,7 +7,9 @@ import 'package:http/testing.dart';
 import 'package:meshimage_mobile/screens/server_setup_screen.dart';
 import 'package:meshimage_mobile/services/api_client.dart';
 import 'package:meshimage_mobile/services/hot_update.dart';
+import 'package:meshimage_mobile/services/media_cache.dart';
 import 'package:meshimage_mobile/services/oidc_service.dart';
+import 'package:meshimage_mobile/theme/ios_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -43,6 +46,7 @@ void main() {
     final api = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', client: mock);
     final loginRes = await api.login(username: 'ios-user');
     expect(loginRes.token, 'jwt-123');
+    expect(api.mediaUrl(7, variant: 'thumb_sm'), 'http://127.0.0.1:8080/media/v1/assets/7/thumb_sm?token=jwt-123');
 
     final assets = await api.syncAlbums(userId: 1);
     expect(assets.length, 1);
@@ -94,5 +98,62 @@ void main() {
     expect(url.toString(), contains('https://iam.kutu.ltd/oidc/auth?'));
     expect(url.queryParameters['redirect_uri'], OidcService.redirectUri);
     expect(url.queryParameters['code_challenge_method'], 'S256');
+  });
+
+  test('IOSTheme toggles light/dark theme and bilingual locale with persistence', () async {
+    SharedPreferences.setMockInitialValues({});
+    await IOSTheme.loadPreferences();
+    expect(IOSTheme.isDark, true);
+    expect(IOSTheme.isEn, false);
+    expect(IOSTheme.tr('设置', 'Settings'), '设置');
+
+    await IOSTheme.toggleDarkMode();
+    await IOSTheme.toggleLanguage();
+    expect(IOSTheme.isDark, false);
+    expect(IOSTheme.isEn, true);
+    expect(IOSTheme.tr('设置', 'Settings'), 'Settings');
+
+    IOSTheme.darkMode.value = true;
+    IOSTheme.isEnglish.value = false;
+    await IOSTheme.loadPreferences();
+    expect(IOSTheme.isDark, false);
+    expect(IOSTheme.isEn, true);
+  });
+
+  test('MediaCacheService persists images to disk, serves from disk, and clears files', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final tmpDir = await Directory.systemTemp.createTemp('meshimage_cache_test_');
+    try {
+      var httpCalls = 0;
+      final mock = MockClient((req) async {
+        httpCalls++;
+        return http.Response.bytes([137, 80, 78, 71, 13, 10, 26, 10], 200, headers: {'content-type': 'image/png'});
+      });
+
+      final cache = MediaCacheService(cacheDir: tmpDir, client: mock);
+      final bytes1 = await cache.getOrFetch('asset_1_thumb_sm', 'http://127.0.0.1:8080/media/v1/assets/1/thumb_sm?token=abc');
+      expect(bytes1?.length, 8);
+      expect(httpCalls, 1);
+
+      final st1 = await cache.stats();
+      expect(st1.fileCount, 1);
+      expect(st1.totalBytes, 8);
+
+      // Fresh cache instance reading from the same disk directory must hit disk without calling HTTP.
+      final cache2 = MediaCacheService(cacheDir: tmpDir, client: mock);
+      final bytes2 = await cache2.getOrFetch('asset_1_thumb_sm', 'http://127.0.0.1:8080/media/v1/assets/1/thumb_sm?token=xyz');
+      expect(bytes2?.length, 8);
+      expect(httpCalls, 1);
+
+      final freed = await cache2.clearCache();
+      expect(freed, 8);
+      final st2 = await cache2.stats();
+      expect(st2.fileCount, 0);
+      expect(st2.totalBytes, 0);
+    } finally {
+      if (tmpDir.existsSync()) {
+        await tmpDir.delete(recursive: true);
+      }
+    }
   });
 }

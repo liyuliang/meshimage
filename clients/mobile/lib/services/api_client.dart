@@ -200,7 +200,11 @@ class MeshImageApiClient {
     if (res.statusCode >= 300) throw Exception('shareAssets failed: ${res.statusCode}');
   }
 
+  Map<String, String> authHeaders() => _headers(json: false);
+
   String mediaUrl(int assetId, {String variant = 'thumb_sm'}) {
-    return '$_cleanBase/media/v1/assets/$assetId/$variant';
+    final base = '$_cleanBase/media/v1/assets/$assetId/$variant';
+    if (token.isEmpty) return base;
+    return '$base?token=${Uri.encodeQueryComponent(token)}';
   }
 }

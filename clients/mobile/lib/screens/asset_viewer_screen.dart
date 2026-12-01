@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import '../services/api_client.dart';
 import '../theme/ios_theme.dart';
+import '../widgets/cached_media_image.dart';
 
 class AssetViewerScreen extends StatefulWidget {
   final MeshImageApiClient api;
@@ -66,10 +67,12 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
               child: InteractiveViewer(
                 minScale: 1.0,
                 maxScale: 4.0,
-                child: Image.network(
-                  widget.api.mediaUrl(_asset.id, variant: variant),
+                child: CachedMediaImage(
+                  cacheKey: '${widget.api.baseUrl}_asset_${_asset.id}_$variant',
+                  url: widget.api.mediaUrl(_asset.id, variant: variant),
+                  headers: widget.api.authHeaders(),
                   fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => const Icon(
+                  errorBuilder: (_) => const Icon(
                     CupertinoIcons.photo,
                     color: CupertinoColors.systemGrey,
                     size: 64,

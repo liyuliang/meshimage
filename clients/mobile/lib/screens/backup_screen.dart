@@ -1,20 +1,17 @@
 import 'package:flutter/cupertino.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../services/api_client.dart';
-import '../services/hot_update.dart';
 import '../theme/ios_theme.dart';
 import 'local_picker_screen.dart';
 
 class BackupScreen extends StatefulWidget {
   final MeshImageApiClient api;
   final int userId;
-  final VoidCallback? onChangeServer;
 
   const BackupScreen({
     super.key,
     required this.api,
     required this.userId,
-    this.onChangeServer,
   });
 
   @override
@@ -22,146 +19,83 @@ class BackupScreen extends StatefulWidget {
 }
 
 class _BackupScreenState extends State<BackupScreen> {
-  String _status = '就绪';
+  String _status = '';
   bool _running = false;
-  bool _downloadingApk = false;
-  int _downloadPct = 0;
-  String _updateInfo = '当前版本: $kAppVersion';
-  UpdateCheckResult? _latestUpdate;
 
   @override
   void initState() {
     super.initState();
-    _checkUpdate(silent: true);
-  }
-
-  Future<void> _checkUpdate({bool silent = false}) async {
-    try {
-      final svc = HotUpdateService(baseUrl: widget.api.baseUrl);
-      final res = await svc.checkAndApply();
-      if (!mounted) return;
-      setState(() {
-        _latestUpdate = res;
-        _updateInfo = res.hasApkUpdate
-            ? '发现新版本 ${res.latestVersion}（热配置 v${res.hotConfig.configVersion} 已同步）'
-            : '已是最新版 ${res.currentVersion}（热配置 v${res.hotConfig.configVersion} 已同步）';
-      });
-      if (!silent && res.hasApkUpdate) {
-        _showUpdateDialog(res);
-      }
-    } catch (e) {
-      if (!silent && mounted) {
-        setState(() => _updateInfo = '检查更新失败: $e');
-      }
-    }
-  }
-
-  void _showUpdateDialog(UpdateCheckResult res) {
-    showCupertinoDialog(
-      context: context,
-      builder: (dialogCtx) => CupertinoAlertDialog(
-        title: Text('发现新版本 ${res.latestVersion}'),
-        content: Text('${res.hotConfig.announcement}\n\n构建时间: ${res.buildTime}\n将在后台静默下载最新 APK 并拉起系统安装器。'),
-        actions: [
-          CupertinoDialogAction(
-            child: const Text('暂不更新'),
-            onPressed: () => Navigator.of(dialogCtx).pop(),
-          ),
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            child: const Text('后台下载并安装'),
-            onPressed: () {
-              Navigator.of(dialogCtx).pop();
-              _startBackgroundUpdate(res.downloadUrl);
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _startBackgroundUpdate(String url) async {
-    if (_downloadingApk) return;
-    setState(() {
-      _downloadingApk = true;
-      _downloadPct = 0;
-      _updateInfo = '正在后台下载安装包 0%...';
-    });
-    try {
-      await HotUpdateService.downloadAndInstallApk(
-        url,
-        onProgress: (pct) {
-          if (mounted) {
-            setState(() {
-              _downloadPct = pct;
-              _updateInfo = '正在后台下载安装包 $pct%...';
-            });
-          }
-        },
-      );
-      if (mounted) {
-        setState(() => _updateInfo = '下载完成，已拉起系统安装器');
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _updateInfo = '后台下载失败: $e');
-      }
-    } finally {
-      if (mounted) setState(() => _downloadingApk = false);
-    }
+    _status = IOSTheme.tr('就绪', 'Ready');
   }
 
   Future<void> _runIncrementalBackup() async {
     setState(() {
       _running = true;
-      _status = '请求系统相册权限...';
+      _status = IOSTheme.tr('请求系统相册权限...', 'Requesting photo permission...');
     });
     try {
       final perm = await PhotoManager.requestPermissionExtend();
       if (!perm.isAuth) {
-        setState(() => _status = '未获得相册权限');
+        setState(() => _status = IOSTheme.tr('未获得相册读取权限，请去系统设置授权', 'Photo permission denied'));
         return;
       }
-      final albums = await PhotoManager.getAssetPathList(onlyAll: true);
-      if (albums.isEmpty) {
-        setState(() => _status = '相册为空');
+
+      final paths = await PhotoManager.getAssetPathList(onlyAll: true);
+      if (paths.isEmpty) {
+        setState(() => _status = IOSTheme.tr('相册为空', 'No local photos found'));
         return;
       }
-      final recent = await albums.first.getAssetListPaged(page: 0, size: 20);
-      int count = 0;
-      for (final item in recent) {
-        final bytes = await item.originBytes;
+
+      final recentAssets = await paths.first.getAssetListPaged(page: 0, size: 50);
+      var uploaded = 0;
+      for (final entity in recentAssets) {
+        final bytes = await entity.originBytes;
         if (bytes == null) continue;
+        final filename = entity.title ?? 'asset_${entity.id}';
+        final isScreenshot = filename.toLowerCase().contains('screenshot') ||
+            (entity.relativePath?.toLowerCase().contains('screenshot') ?? false);
         await widget.api.uploadBytesAndCommit(
           userId: widget.userId,
-          filename: item.title ?? 'photo_${item.id}.jpg',
+          filename: filename,
           bytes: bytes,
-          mediaType: item.type == AssetType.video ? 'VIDEO' : 'IMAGE',
+          mediaType: entity.type == AssetType.video ? 'VIDEO' : 'IMAGE',
+          isScreenshot: isScreenshot,
         );
-        count++;
+        uploaded++;
+        if (mounted) {
+          setState(() => _status = '${IOSTheme.tr('已备份', 'Backed up')} $uploaded / ${recentAssets.length}');
+        }
       }
-      setState(() => _status = '增量备份完成：共处理 $count 个媒体（自动秒传去重）');
+      if (mounted) {
+        setState(() => _status = '${IOSTheme.tr('增量备份完成：共处理', 'Backup complete: processed')} $uploaded ${IOSTheme.tr('项', 'items')}');
+      }
     } catch (e) {
-      setState(() => _status = '备份异常: $e');
+      if (mounted) setState(() => _status = '${IOSTheme.tr('备份异常', 'Backup failed')}: $e');
     } finally {
-      setState(() => _running = false);
+      if (mounted) setState(() => _running = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return CupertinoPageScaffold(
-      navigationBar: const CupertinoNavigationBar(middle: Text('备份与存储')),
+      backgroundColor: IOSTheme.bgBase,
+      navigationBar: CupertinoNavigationBar(
+        backgroundColor: IOSTheme.barBackground,
+        border: Border(bottom: BorderSide(color: IOSTheme.border, width: 0.8)),
+        middle: Text(IOSTheme.tr('备份', 'Backup'), style: TextStyle(color: IOSTheme.textPrimary)),
+      ),
       child: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.all(16),
           children: [
             CupertinoListSection.insetGrouped(
-              header: const Text('手机端原生增量同步（PhotoKit / MediaStore）'),
+              backgroundColor: IOSTheme.bgBase,
+              header: Text(IOSTheme.tr('备份', 'Backup'), style: TextStyle(color: IOSTheme.textDim)),
               children: [
                 CupertinoListTile(
-                  title: const Text('手动选择照片 / 视频上传'),
-                  subtitle: const Text('浏览手机相册并多选指定照片上传'),
+                  backgroundColor: IOSTheme.bgPanel,
+                  title: Text(IOSTheme.tr('手动上传', 'Manual Upload'), style: TextStyle(color: IOSTheme.textPrimary)),
+                  subtitle: Text(IOSTheme.tr('选择照片或视频', 'Pick photos or videos'), style: TextStyle(color: IOSTheme.textDim, fontSize: 12)),
                   trailing: const CupertinoListTileChevron(),
                   onTap: () {
                     Navigator.of(context).push(
@@ -172,54 +106,13 @@ class _BackupScreenState extends State<BackupScreen> {
                   },
                 ),
                 CupertinoListTile(
-                  title: const Text('立即增量备份相册'),
-                  subtitle: Text(_status),
+                  backgroundColor: IOSTheme.bgPanel,
+                  title: Text(IOSTheme.tr('增量备份', 'Auto Backup'), style: TextStyle(color: IOSTheme.textPrimary)),
+                  subtitle: Text(_status, style: TextStyle(color: IOSTheme.textDim, fontSize: 12)),
                   trailing: _running
                       ? const CupertinoActivityIndicator()
-                      : const Icon(CupertinoIcons.cloud_upload, color: CupertinoColors.activeBlue),
+                      : const Icon(CupertinoIcons.cloud_upload, color: IOSTheme.accentBlue),
                   onTap: _running ? null : _runIncrementalBackup,
-                ),
-              ],
-            ),
-            CupertinoListSection.insetGrouped(
-              header: const Text('服务器连接'),
-              children: [
-                CupertinoListTile(
-                  title: const Text('当前控制面地址'),
-                  subtitle: Text(widget.api.baseUrl),
-                  trailing: const CupertinoListTileChevron(),
-                  onTap: widget.onChangeServer,
-                ),
-                CupertinoListTile(
-                  title: const Text('退出登录 / 重新认证', style: TextStyle(color: CupertinoColors.systemRed)),
-                  onTap: widget.onChangeServer,
-                ),
-              ],
-            ),
-            CupertinoListSection.insetGrouped(
-              backgroundColor: IOSTheme.bgBase,
-              header: const Text('热更新与版本升级 (GitHub Release)', style: TextStyle(color: IOSTheme.textDim)),
-              children: [
-                CupertinoListTile(
-                  backgroundColor: IOSTheme.bgPanel,
-                  title: const Text('检查热更新与 APK 新版本', style: TextStyle(color: IOSTheme.textPrimary)),
-                  subtitle: Text(_updateInfo, style: const TextStyle(color: IOSTheme.textDim, fontSize: 12)),
-                  trailing: const Icon(CupertinoIcons.arrow_down_circle, color: IOSTheme.accentBlue),
-                  onTap: () => _checkUpdate(silent: false),
-                ),
-                CupertinoListTile(
-                  backgroundColor: IOSTheme.bgPanel,
-                  title: const Text('后台静默下载并安装最新 APK', style: TextStyle(color: IOSTheme.textPrimary)),
-                  subtitle: Text(
-                    _downloadingApk ? '下载进度: $_downloadPct%' : (_latestUpdate?.downloadUrl ?? 'https://github.com/liyuliang/meshimage/releases/latest'),
-                    style: const TextStyle(color: IOSTheme.textDim, fontSize: 12),
-                  ),
-                  trailing: _downloadingApk ? const CupertinoActivityIndicator() : const CupertinoListTileChevron(),
-                  onTap: _downloadingApk
-                      ? null
-                      : () => _startBackgroundUpdate(
-                            _latestUpdate?.downloadUrl ?? 'https://github.com/liyuliang/meshimage/releases/latest/download/meshimage-android.apk',
-                          ),
                 ),
               ],
             ),

@@ -223,6 +223,11 @@ class MainActivity : FlutterActivity() {
 
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "getCacheDir" -> {
+                    val dir = File(cacheDir, "media_cache")
+                    if (!dir.exists()) dir.mkdirs()
+                    result.success(dir.absolutePath)
+                }
                 "openUrl" -> {
                     val url = call.argument<String>("url") ?: ""
                     if (url.isNotEmpty()) {

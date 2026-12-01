@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import '../services/api_client.dart';
 import '../theme/ios_theme.dart';
+import '../widgets/cached_media_image.dart';
 import 'asset_viewer_screen.dart';
 import 'local_picker_screen.dart';
 
@@ -50,7 +51,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
       child: CustomScrollView(
         slivers: [
           CupertinoSliverNavigationBar(
-            largeTitle: const Text('图库'),
+            largeTitle: Text(IOSTheme.tr('图库', 'Photos')),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -115,9 +116,9 @@ class _GalleryScreenState extends State<GalleryScreen> {
                       children: [
                         const Icon(CupertinoIcons.photo_on_rectangle, size: 42, color: IOSTheme.accentBlue),
                         const SizedBox(height: 12),
-                        const Text('云端相册暂无备份', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: IOSTheme.textPrimary)),
+                        Text(IOSTheme.tr('暂无备份', 'No Photos'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: IOSTheme.textPrimary)),
                         const SizedBox(height: 6),
-                        const Text('下拉刷新，或点击下方按钮选择本地照片上传', style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
+                        Text(IOSTheme.tr('下拉刷新或选择上传', 'Pull to refresh or upload'), style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
                         const SizedBox(height: 16),
                         CupertinoButton(
                           color: IOSTheme.accentBlue,
@@ -131,7 +132,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
                             );
                             if (uploaded != null && uploaded > 0) _sync();
                           },
-                          child: const Text('选择照片 / 视频上传', style: TextStyle(color: CupertinoColors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                          child: Text(IOSTheme.tr('上传', 'Upload'), style: const TextStyle(color: CupertinoColors.white, fontSize: 13, fontWeight: FontWeight.w600)),
                         ),
                       ],
                     ),
@@ -169,15 +170,32 @@ class _GalleryScreenState extends State<GalleryScreen> {
                             children: [
                               Hero(
                                 tag: 'asset-${asset.id}',
-                                child: Image.network(
-                                  widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
+                                child: CachedMediaImage(
+                                  cacheKey: '${widget.api.baseUrl}_asset_${asset.id}_thumb_sm',
+                                  url: widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
+                                  headers: widget.api.authHeaders(),
                                   fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => Container(
+                                  errorBuilder: (_) => Container(
                                     color: IOSTheme.bgElev,
-                                    child: const Icon(CupertinoIcons.photo, color: IOSTheme.textFaint),
+                                    child: Icon(
+                                      asset.mediaType.toLowerCase() == 'video'
+                                          ? CupertinoIcons.play_circle_fill
+                                          : CupertinoIcons.photo,
+                                      color: IOSTheme.textFaint,
+                                      size: asset.mediaType.toLowerCase() == 'video' ? 32 : 24,
+                                    ),
                                   ),
                                 ),
                               ),
+                              if (asset.mediaType.toLowerCase() == 'video')
+                                Positioned(
+                                  left: 6,
+                                  bottom: 6,
+                                  child: IOSTheme.frostedPill(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    child: const Text('VIDEO', style: TextStyle(color: CupertinoColors.white, fontSize: 10, fontWeight: FontWeight.w600)),
+                                  ),
+                                ),
                               if (asset.storageTier == 'ARCHIVE')
                                 Positioned(
                                   right: 6,
