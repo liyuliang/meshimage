@@ -732,6 +732,34 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		writeJSON(w, http.StatusOK, asset)
 	})
 
+	handleAssetUpdate := func(w http.ResponseWriter, r *http.Request) {
+		aid, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		var req struct {
+			ActorID          int64  `json:"actor_id"`
+			OriginalFilename string `json:"original_filename"`
+			IsScreenshot     *bool  `json:"is_screenshot"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		actorID := resolveActorID(r, req.ActorID)
+		asset, err := appSvc.UpdateAsset(actorID, aid, req.OriginalFilename, req.IsScreenshot)
+		if err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, album.ErrPermissionDenied) {
+				status = http.StatusForbidden
+			} else if errors.Is(err, album.ErrNotFound) {
+				status = http.StatusNotFound
+			}
+			writeJSON(w, status, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, asset)
+	}
+	mux.HandleFunc("PATCH /app/v1/assets/{id}", handleAssetUpdate)
+	mux.HandleFunc("PUT /app/v1/assets/{id}", handleAssetUpdate)
+
 	jwtMgr := auth.NewJWTManager(os.Getenv("MESHIMAGE_JWT_SECRET"), 24*time.Hour)
 	loadLogtoVerifier := func() *auth.OIDCVerifier {
 		ep := cfgMgr.GetString("logto.endpoint")

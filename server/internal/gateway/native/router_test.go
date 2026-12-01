@@ -644,3 +644,80 @@ func TestDirectTransferExternalStorage(t *testing.T) {
 		t.Fatalf("expected 302 redirect to presigned URL, got %d loc=%q", gResp.StatusCode, gResp.Header.Get("Location"))
 	}
 }
+
+func TestAssetUpdateCRUD(t *testing.T) {
+	appSvc := album.NewService()
+	_, alice, _ := appSvc.EnsureInitialAdmin("alice-crud", "pass-alice", album.DefaultUserQuotaBytes)
+	_, err := appSvc.CreateUserWithAuth("bob-crud", "pass-bob", "user", 0)
+	if err != nil {
+		t.Fatalf("CreateUserWithAuth: %v", err)
+	}
+
+	nodes := node.NewManager()
+	srv := httptest.NewServer(NewRouterWithOptions(RouterOptions{
+		Nodes:       nodes,
+		Migrator:    migrator.NewService(nodes, scheduler.Config{}),
+		App:         appSvc,
+		RequireAuth: true,
+	}))
+	defer srv.Close()
+
+	login := func(user, pass string) string {
+		b, _ := json.Marshal(map[string]string{"username": user, "password": pass})
+		resp, _ := http.Post(srv.URL+"/app/v1/auth/login", "application/json", bytes.NewReader(b))
+		var out struct {
+			Token string `json:"token"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		_ = resp.Body.Close()
+		return out.Token
+	}
+
+	aliceTok := login("alice-crud", "pass-alice")
+	bobTok := login("bob-crud", "pass-bob")
+
+	// Alice commits an asset via HTTP endpoint
+	cBody, _ := json.Marshal(map[string]any{
+		"owner_id":            alice.ID,
+		"media_type":          "photo",
+		"mime_type":           "image/jpeg",
+		"original_filename":   "IMG_0001.JPG",
+		"primary_object_hash": "hash-crud-001",
+		"size_bytes":          1234,
+	})
+	cReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/app/v1/backup/commit", bytes.NewReader(cBody))
+	cReq.Header.Set("Authorization", "Bearer "+aliceTok)
+	cResp, err := http.DefaultClient.Do(cReq)
+	if err != nil || cResp.StatusCode != http.StatusCreated {
+		t.Fatalf("commit failed: err=%v resp=%v", err, cResp)
+	}
+	var asset album.MediaAsset
+	_ = json.NewDecoder(cResp.Body).Decode(&asset)
+	_ = cResp.Body.Close()
+
+	// Owner can rename/update asset via PATCH
+	req, _ := http.NewRequest(http.MethodPatch, fmt.Sprintf("%s/app/v1/assets/%d", srv.URL, asset.ID), bytes.NewBufferString(`{"original_filename":"vacation_cover.jpg","is_screenshot":true}`))
+	req.Header.Set("Authorization", "Bearer "+aliceTok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("owner PATCH failed: err=%v resp=%v", err, resp)
+	}
+	var updated album.MediaAsset
+	_ = json.NewDecoder(resp.Body).Decode(&updated)
+	_ = resp.Body.Close()
+	if updated.OriginalFilename != "vacation_cover.jpg" || !updated.IsScreenshot {
+		t.Fatalf("unexpected updated asset: %+v", updated)
+	}
+
+	// Non-owner receives 403 Forbidden
+	req2, _ := http.NewRequest(http.MethodPatch, fmt.Sprintf("%s/app/v1/assets/%d", srv.URL, asset.ID), bytes.NewBufferString(`{"original_filename":"hijack.jpg"}`))
+	req2.Header.Set("Authorization", "Bearer "+bobTok)
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatalf("non-owner PATCH error: %v", err)
+	}
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-owner PATCH, got %d", resp2.StatusCode)
+	}
+}

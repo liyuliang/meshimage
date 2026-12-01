@@ -4,6 +4,25 @@
 
 ---
 
+## 2026-12-01（APK 图库 CRUD、iPhone 相册右侧时间线拖拽定位及设置个人信息与空间统计）
+
+### 变更内容
+- `server/internal/app/album/service.go` & `server/internal/gateway/native/router.go`：
+  - 新增 `UpdateAsset` 与 `PATCH / PUT /app/v1/assets/{id}`，校验资产归属权后支持用户修改自己的照片/视频文件名及截屏分类标记（非本人返回 `403 Forbidden`）。
+- `clients/mobile/lib/services/api_client.dart`：
+  - 新增 `UserProfile` 模型及 `getMe()`、`updateAsset()`、`deleteAssets()` 方法；`MediaAsset` 补充解析 `captured_at` / `uploaded_at` / `created_at` 并提供 `displayTime` 用于时间分组与时间线定位。
+- `clients/mobile/lib/screens/gallery_screen.dart` & `asset_viewer_screen.dart`：
+  - 图库重构为 iOS Photos 风格日期分组视图（今天 / 昨天 / 日期），支持顶部筛选（全部 / 照片 / 视频 / 截屏）、文件名搜索、长按或详情页重命名/删除及多选批量删除（完整 CRUD）。
+  - 图库最右侧新增可丝滑拖动的时间线游标条（Timeline Scrubber），配合毛玻璃悬浮时间气泡与震动反馈，拖动即可实时计算并定位到对应时间点的媒体列表位置。
+- `clients/mobile/lib/screens/settings_screen.dart`：
+  - 设置页顶部新增当前登录用户个人信息卡片（头像、用户名、角色/会员等级、邮箱、最近区域）与存储空间进度条（已用 / 总配额 / 剩余可用字节），支持下拉即时刷新。
+- `server/internal/gateway/native/router_test.go` & `clients/mobile/test/api_client_test.dart`：新增资产 `PATCH` 权限测试及移动端 `getMe` / `updateAsset` / `deleteAssets` 单元测试。
+
+### 验证结果
+- 已执行 `make test-server && make build`（服务端测试与多端服务端/Web 构建通过；Windows 本地未安装 Flutter SDK，APK 构建与 `flutter test` 由 GitHub Actions CI 执行）。
+
+---
+
 ## 2026-12-01（修复 Flutter media_cache.dart 缺少 foundation.dart 导入导致的 CI 编译失败）
 
 ### 变更内容
