@@ -77,19 +77,23 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
   }
 
   Future<void> _connect() async {
-    final normalized = normalizeServerUrl(_serverUrl);
-    if (normalized.isEmpty) {
-      setState(() => _error = '请先点击右上角「设置」配置控制面服务器地址');
-      return;
-    }
     final uname = _usernameCtrl.text.trim();
     final pwd = _passwordCtrl.text;
+    if (uname.isEmpty && pwd.isEmpty) {
+      setState(() => _error = '请输入用户名和密码');
+      return;
+    }
     if (uname.isEmpty) {
       setState(() => _error = '请输入用户名');
       return;
     }
     if (pwd.isEmpty) {
       setState(() => _error = '请输入密码');
+      return;
+    }
+    final normalized = normalizeServerUrl(_serverUrl);
+    if (normalized.isEmpty) {
+      setState(() => _error = '请先点击右上角「设置」配置控制面服务器地址');
       return;
     }
     setState(() {
