@@ -88,7 +88,16 @@ jobs:
           zip -r ../../dist/meshimage-web.zip index.html src
 
       - name: Build Android Release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          MESHIMAGE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MESHIMAGE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          MESHIMAGE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/meshimage-release.jks
+            export MESHIMAGE_KEYSTORE_PATH=/tmp/meshimage-release.jks
+          fi
           cd clients/mobile
           flutter build apk --release \
             --build-name=1.0.${{ steps.meta.outputs.build_num }} \

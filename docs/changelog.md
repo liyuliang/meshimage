@@ -4,6 +4,17 @@
 
 ---
 
+## 2026-12-01（修复 APK 更新弹窗未关闭/页面变白问题，并配置持久化 CI 签名密钥解决覆盖安装冲突）
+
+### 变更内容
+- `clients/mobile/lib/screens/backup_screen.dart`：修复 `_showUpdateDialog` 中使用外层 `context` 调用 `Navigator.of(context).pop()` 导致将 `CupertinoTabView` 内 `BackupScreen` 误弹出（页面变白）且根导航器弹窗未关闭的问题，改为使用 `Navigator.of(dialogCtx).pop()`。
+- `clients/mobile/android/app/build.gradle.kts` & `.github/workflows/release.yml`：新增 `release` 签名配置与 GitHub Secrets 持久化 Keystore 注入（`ANDROID_KEYSTORE_BASE64` 等），解决每次 CI 构建生成随机 debug 密钥导致 APK 覆盖安装提示「与现有软件包冲突」的问题。
+
+### 验证结果
+- 已生成持久化签名密钥并上传至 GitHub Secrets，推送 `main` 触发 GitHub Actions CI 构建与测试。
+
+---
+
 ## 2026-11-30（新增 Kubernetes 部署清单 deploy/k8s/ & 美化 Flutter APK 暗色设计系统 UI）
 
 ### 变更内容

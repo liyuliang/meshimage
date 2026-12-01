@@ -59,19 +59,19 @@ class _BackupScreenState extends State<BackupScreen> {
   void _showUpdateDialog(UpdateCheckResult res) {
     showCupertinoDialog(
       context: context,
-      builder: (_) => CupertinoAlertDialog(
+      builder: (dialogCtx) => CupertinoAlertDialog(
         title: Text('发现新版本 ${res.latestVersion}'),
-        content: Text('${res.hotConfig.announcement}\n\n构建时间: ${res.buildTime}\n将跳转 GitHub Release 下载最新 APK。'),
+        content: Text('${res.hotConfig.announcement}\n\n构建时间: ${res.buildTime}\n将在后台静默下载最新 APK 并拉起系统安装器。'),
         actions: [
           CupertinoDialogAction(
             child: const Text('暂不更新'),
-            onPressed: () => Navigator.of(context).pop(),
+            onPressed: () => Navigator.of(dialogCtx).pop(),
           ),
           CupertinoDialogAction(
             isDefaultAction: true,
             child: const Text('后台下载并安装'),
             onPressed: () {
-              Navigator.of(context).pop();
+              Navigator.of(dialogCtx).pop();
               _startBackgroundUpdate(res.downloadUrl);
             },
           ),
