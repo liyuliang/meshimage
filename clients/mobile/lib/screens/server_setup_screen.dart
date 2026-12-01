@@ -55,6 +55,16 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
       setState(() => _error = '请输入控制面服务器 IP 或地址，例如 192.168.1.100:8080');
       return;
     }
+    final uname = _usernameCtrl.text.trim();
+    final pwd = _passwordCtrl.text;
+    if (uname.isEmpty) {
+      setState(() => _error = '请输入用户名');
+      return;
+    }
+    if (pwd.isEmpty) {
+      setState(() => _error = '请输入密码');
+      return;
+    }
     setState(() {
       _checking = true;
       _error = null;
@@ -66,8 +76,7 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
       if (res.statusCode >= 300) {
         throw Exception('服务器返回 HTTP ${res.statusCode}');
       }
-      final uname = _usernameCtrl.text.trim().isEmpty ? 'admin' : _usernameCtrl.text.trim();
-      await widget.onConnected(normalized, uname, _passwordCtrl.text);
+      await widget.onConnected(normalized, uname, pwd);
     } catch (e) {
       setState(() => _error = '连接失败 ($normalized): $e');
     } finally {
