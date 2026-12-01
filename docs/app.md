@@ -88,6 +88,11 @@ CREATE TABLE users (
     email           VARCHAR(255) NOT NULL DEFAULT '',
     avatar_url      TEXT NOT NULL DEFAULT '',
     role            VARCHAR(32) NOT NULL DEFAULT 'user', -- 'admin' (系统初始化) | 'user' (Logto OIDC / 普通用户)
+    tier            VARCHAR(32) NOT NULL DEFAULT 'free', -- 用户级别: 'free' | 'pro' | 'vip' | 'enterprise'
+    pinned_storage_id VARCHAR(128) NOT NULL DEFAULT '',  -- 可选: 管理员指定仅存储在单一外部存储节点 ID
+    last_login_ip   VARCHAR(64) NOT NULL DEFAULT '',     -- 最近登录 IP
+    last_login_region VARCHAR(64) NOT NULL DEFAULT '',   -- 最近登录分析所在 Region
+    last_login_at   TIMESTAMPTZ,                         -- 最近登录时间
     quota_bytes     BIGINT NOT NULL DEFAULT 5368709120,  -- 默认普通用户 5GB 逻辑配额，可由管理员在 meshimage-admin 调整
     used_bytes      BIGINT NOT NULL DEFAULT 0,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()

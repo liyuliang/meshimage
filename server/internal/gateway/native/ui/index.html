@@ -335,16 +335,25 @@
               <option value="user">普通用户 (user · 默认5GB)</option>
               <option value="admin">管理员 (admin)</option>
             </select>
-            <input id="newUserQuotaGbInput" type="number" value="5" min="1" step="1" style="width:90px" />
+            <select id="newUserTierSelect">
+              <option value="free">级别: free (基础版)</option>
+              <option value="pro">级别: pro (进阶版)</option>
+              <option value="vip">级别: vip (尊享版)</option>
+              <option value="enterprise">级别: enterprise (企业版)</option>
+            </select>
+            <select id="newUserStorageSelect">
+              <option value="">存储: 自动调度 (集群多副本)</option>
+            </select>
+            <input id="newUserQuotaGbInput" type="number" value="5" min="1" step="1" style="width:84px" />
             <span class="status-line" style="margin:0">GB</span>
             <button class="btn accent" onclick="createAdminUser()">创建用户</button>
           </div>
           <div id="userCreateStatus" class="status-line"></div>
         </div>
         <div class="card">
-          <h3>用户列表与空间分配</h3>
+          <h3>用户列表与空间 / 级别 / 外部存储分配</h3>
           <table class="data-table">
-            <thead><tr><th>ID</th><th>用户名</th><th>角色</th><th>邮箱 / OIDC</th><th>已用 / 配额空间</th><th>分配空间 (GB)</th><th>操作</th></tr></thead>
+            <thead><tr><th>ID</th><th>用户名</th><th>角色</th><th>级别 (Tier)</th><th>最近登录区域 / IP</th><th>指定外部存储</th><th>已用 / 配额空间</th><th>分配空间 (GB)</th><th>操作</th></tr></thead>
             <tbody id="usersTableBody"></tbody>
           </table>
         </div>
@@ -672,28 +681,56 @@
       document.getElementById('logtoStatus').textContent = out.enabled ? '已保存并启用 Logto OIDC' : '已保存';
     }
     async function loadUsers() {
-      const res = await api('/api/v1/admin/users');
+      const [res, extRes] = await Promise.all([
+        api('/api/v1/admin/users'),
+        api('/api/v1/external-storages').catch(() => ({ external_storages: [] }))
+      ]);
       const users = res.users || [];
+      const extList = extRes.external_storages || [];
+      const newStorageSel = document.getElementById('newUserStorageSelect');
+      if (newStorageSel) {
+        newStorageSel.innerHTML = '<option value="">存储: 自动调度 (集群多副本)</option>' +
+          extList.map(s => `<option value="${s.node_id}">仅存: ${s.name || s.node_id} (${s.provider})</option>`).join('');
+      }
       const admins = users.filter(u => u.role === 'admin').length;
       const usedSum = users.reduce((acc, u) => acc + (u.used_bytes || 0), 0);
       document.getElementById('kpiTotalUsers').textContent = users.length;
       document.getElementById('kpiAdminUsers').textContent = admins;
       document.getElementById('kpiNormalUsers').textContent = users.length - admins;
       document.getElementById('kpiUsersUsed').textContent = fmtBytes(usedSum);
+      const tierOpts = ['free', 'pro', 'vip', 'enterprise'];
       document.getElementById('usersTableBody').innerHTML = users.map(u => {
         const quotaGb = Math.max(1, Math.round((u.quota_bytes || 0) / (1024*1024*1024)));
         const pct = u.quota_bytes > 0 ? Math.min(100, Math.round((u.used_bytes || 0) * 100 / u.quota_bytes)) : 0;
         const nextRole = u.role === 'admin' ? 'user' : 'admin';
+        const curTier = u.tier || 'free';
+        const curPinned = u.pinned_storage_id || '';
+        const loginLoc = u.last_login_region ? `<code>${u.last_login_region}</code><div style="font-size:11px;color:#64748b">${u.last_login_ip||''}</div>` : '<span style="color:#94a3b8">未记录</span>';
+        const storageOptions = '<option value="">自动调度 (多副本)</option>' +
+          extList.map(s => `<option value="${s.node_id}" ${curPinned===s.node_id?'selected':''}>${s.name||s.node_id} (${s.provider})</option>`).join('') +
+          (curPinned && !extList.some(s => s.node_id === curPinned) ? `<option value="${curPinned}" selected>${curPinned}</option>` : '');
         return `<tr>
           <td><code>#${u.id}</code></td>
-          <td><strong>${u.username}</strong></td>
-          <td><span class="badge ${u.role==='admin'?'ok':'warn'}">${u.role==='admin'?'管理员 (admin)':'普通用户 (user)'}</span></td>
-          <td>${u.email || (u.oidc_sub ? 'OIDC:'+u.oidc_sub.slice(0,10) : '-')}</td>
+          <td><strong>${u.username}</strong><div style="font-size:11px;color:#64748b">${u.email || (u.oidc_sub ? 'OIDC:'+u.oidc_sub.slice(0,10) : '')}</div></td>
+          <td><span class="badge ${u.role==='admin'?'ok':'warn'}">${u.role==='admin'?'管理员':'普通用户'}</span></td>
+          <td>
+            <div style="display:flex;gap:4px;align-items:center">
+              <select id="tierSelect-${u.id}">${tierOpts.map(t=>`<option value="${t}" ${curTier===t?'selected':''}>${t}</option>`).join('')}</select>
+              <button class="btn" onclick="saveUserTier(${u.id})">保存</button>
+            </div>
+          </td>
+          <td>${loginLoc}</td>
+          <td>
+            <div style="display:flex;gap:4px;align-items:center">
+              <select id="storageSelect-${u.id}">${storageOptions}</select>
+              <button class="btn" onclick="saveUserStorage(${u.id})">保存</button>
+            </div>
+          </td>
           <td>${fmtBytes(u.used_bytes||0)} / ${fmtBytes(u.quota_bytes||0)} (${pct}%)</td>
           <td>
             <div style="display:flex;gap:6px;align-items:center">
-              <input id="quotaInput-${u.id}" type="number" min="1" value="${quotaGb}" style="width:76px" />
-              <button class="btn primary" onclick="saveUserQuota(${u.id})">保存配额</button>
+              <input id="quotaInput-${u.id}" type="number" min="1" value="${quotaGb}" style="width:72px" />
+              <button class="btn primary" onclick="saveUserQuota(${u.id})">保存</button>
             </div>
           </td>
           <td>
@@ -706,12 +743,14 @@
       const username = document.getElementById('newUsernameInput').value.trim();
       const password = document.getElementById('newPasswordInput').value;
       const role = document.getElementById('newUserRoleSelect').value;
+      const tier = document.getElementById('newUserTierSelect').value;
+      const pinned_storage_id = document.getElementById('newUserStorageSelect').value;
       const gb = Number(document.getElementById('newUserQuotaGbInput').value || 5);
       const st = document.getElementById('userCreateStatus');
       if (!username) { st.textContent = '请输入用户名'; return; }
       try {
-        await api('/api/v1/admin/users', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ username, password, role, quota_bytes: Math.round(gb * 1024 * 1024 * 1024) }) });
-        st.textContent = `用户 ${username} 创建成功（配额 ${gb} GB）`;
+        await api('/api/v1/admin/users', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ username, password, role, tier, pinned_storage_id, quota_bytes: Math.round(gb * 1024 * 1024 * 1024) }) });
+        st.textContent = `用户 ${username} 创建成功（级别 ${tier}，配额 ${gb} GB）`;
         document.getElementById('newUsernameInput').value = '';
         document.getElementById('newPasswordInput').value = '';
         await loadUsers();
@@ -721,6 +760,16 @@
       const gb = Number(document.getElementById('quotaInput-' + uid).value || 0);
       if (gb <= 0) return;
       await api('/api/v1/admin/users/' + uid + '/quota', { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ quota_bytes: Math.round(gb * 1024 * 1024 * 1024) }) });
+      await loadUsers();
+    }
+    async function saveUserTier(uid) {
+      const tier = document.getElementById('tierSelect-' + uid).value;
+      await api('/api/v1/admin/users/' + uid + '/tier', { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ tier }) });
+      await loadUsers();
+    }
+    async function saveUserStorage(uid) {
+      const pinned_storage_id = document.getElementById('storageSelect-' + uid).value;
+      await api('/api/v1/admin/users/' + uid + '/storage', { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ pinned_storage_id }) });
       await loadUsers();
     }
     async function toggleUserRole(uid, role) {

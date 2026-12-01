@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -318,13 +319,28 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 	})
 
 	mux.HandleFunc("PUT /api/v1/objects", func(w http.ResponseWriter, r *http.Request) {
+		if u, ok := authUserFromCtx(r.Context()); ok && u.PinnedStorageID != "" {
+			rec, err := svc.PutObjectToNode(r.Context(), r.Body, r.Header.Get("Content-Type"), u.PinnedStorageID)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusCreated, rec)
+			return
+		}
 		replicas := 2
 		if raw := r.URL.Query().Get("replicas"); raw != "" {
 			if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
 				replicas = parsed
 			}
 		}
-		rec, err := svc.PutObject(r.Context(), r.Body, r.Header.Get("Content-Type"), r.URL.Query().Get("region"), replicas)
+		region := r.URL.Query().Get("region")
+		if region == "" {
+			if u, ok := authUserFromCtx(r.Context()); ok && u.LastLoginRegion != "" && u.LastLoginRegion != "local-lan" && u.LastLoginRegion != "public-unknown" {
+				region = u.LastLoginRegion
+			}
+		}
+		rec, err := svc.PutObject(r.Context(), r.Body, r.Header.Get("Content-Type"), region, replicas)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -385,14 +401,22 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			return
 		}
 		var req struct {
-			Username   string `json:"username"`
-			Password   string `json:"password"`
-			Role       string `json:"role"`
-			QuotaBytes int64  `json:"quota_bytes"`
+			Username        string `json:"username"`
+			Password        string `json:"password"`
+			Role            string `json:"role"`
+			Tier            string `json:"tier"`
+			PinnedStorageID string `json:"pinned_storage_id"`
+			QuotaBytes      int64  `json:"quota_bytes"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
+		}
+		if req.PinnedStorageID != "" {
+			if _, err := nodes.Get(req.PinnedStorageID); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "pinned_storage_id not found: " + req.PinnedStorageID})
+				return
+			}
 		}
 		u, err := appSvc.CreateUserWithAuth(strings.TrimSpace(req.Username), req.Password, req.Role, req.QuotaBytes)
 		if err != nil {
@@ -402,6 +426,16 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			}
 			writeJSON(w, status, map[string]string{"error": err.Error()})
 			return
+		}
+		if req.Tier != "" {
+			if updated, err := appSvc.UpdateUserTier(u.ID, req.Tier); err == nil {
+				u = updated
+			}
+		}
+		if req.PinnedStorageID != "" {
+			if updated, err := appSvc.UpdateUserPinnedStorage(u.ID, req.PinnedStorageID); err == nil {
+				u = updated
+			}
 		}
 		writeJSON(w, http.StatusCreated, u)
 	})
@@ -443,6 +477,60 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			return
 		}
 		u, err := appSvc.UpdateUserRole(uid, req.Role)
+		if err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, album.ErrNotFound) {
+				status = http.StatusNotFound
+			}
+			writeJSON(w, status, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, u)
+	})
+
+	mux.HandleFunc("PUT /api/v1/admin/users/{id}/tier", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(w, r) {
+			return
+		}
+		uid, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		var req struct {
+			Tier string `json:"tier"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		u, err := appSvc.UpdateUserTier(uid, req.Tier)
+		if err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, album.ErrNotFound) {
+				status = http.StatusNotFound
+			}
+			writeJSON(w, status, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, u)
+	})
+
+	mux.HandleFunc("PUT /api/v1/admin/users/{id}/storage", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(w, r) {
+			return
+		}
+		uid, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		var req struct {
+			PinnedStorageID string `json:"pinned_storage_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if req.PinnedStorageID != "" {
+			if _, err := nodes.Get(req.PinnedStorageID); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "storage node not found: " + req.PinnedStorageID})
+				return
+			}
+		}
+		u, err := appSvc.UpdateUserPinnedStorage(uid, req.PinnedStorageID)
 		if err != nil {
 			status := http.StatusBadRequest
 			if errors.Is(err, album.ErrNotFound) {
@@ -702,6 +790,10 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
+		ip, region := analyzeLoginRegion(r, "")
+		if updated, err := appSvc.RecordLoginLocation(user.ID, ip, region); err == nil {
+			user = updated
+		}
 		sessionTok, err := jwtMgr.Issue(user.ID, user.Username, "logto-oidc")
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -746,6 +838,7 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			Username string `json:"username"`
 			Password string `json:"password"`
 			DeviceID string `json:"device_id"`
+			Region   string `json:"region"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Username == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "username is required"})
@@ -764,15 +857,23 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		} else if uid > 0 {
 			authedUser, _ = appSvc.GetUser(uid)
 		}
+		ip, region := analyzeLoginRegion(r, req.Region)
+		if uid > 0 {
+			if updated, err := appSvc.RecordLoginLocation(uid, ip, region); err == nil {
+				authedUser = updated
+			}
+		}
 		tok, err := jwtMgr.Issue(uid, req.Username, req.DeviceID)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"token":   tok,
-			"user_id": uid,
-			"user":    authedUser,
+			"token":        tok,
+			"user_id":      uid,
+			"login_ip":     ip,
+			"login_region": region,
+			"user":         authedUser,
 		})
 	})
 
@@ -784,6 +885,15 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		if req.Replicas <= 0 {
 			req.Replicas = 2
+		}
+		if u, ok := authUserFromCtx(r.Context()); ok && u.PinnedStorageID != "" {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"upload_method":     "PUT",
+				"pinned_storage_id": u.PinnedStorageID,
+				"replicas":          1,
+				"upload_path":       "/api/v1/objects?pinned_storage_id=" + u.PinnedStorageID,
+			})
+			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"upload_method": "PUT",
@@ -1655,6 +1765,87 @@ func compareSemver(a, b string) int {
 		}
 	}
 	return 0
+}
+
+var (
+	ipRegionCacheMu sync.Mutex
+	ipRegionCache   = make(map[string]string)
+)
+
+func extractClientIP(r *http.Request) string {
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		first := strings.TrimSpace(strings.Split(xff, ",")[0])
+		if first != "" {
+			return first
+		}
+	}
+	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+		return xri
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err == nil && host != "" {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
+}
+
+func analyzeLoginRegion(r *http.Request, explicitRegion string) (string, string) {
+	ip := extractClientIP(r)
+	if reg := strings.TrimSpace(explicitRegion); reg != "" {
+		return ip, reg
+	}
+	if reg := strings.TrimSpace(r.Header.Get("X-Client-Region")); reg != "" {
+		return ip, reg
+	}
+	if cf := strings.TrimSpace(r.Header.Get("CF-IPCountry")); cf != "" && cf != "XX" {
+		return ip, strings.ToLower(cf)
+	}
+	parsed := net.ParseIP(ip)
+	if parsed == nil || parsed.IsLoopback() || parsed.IsPrivate() || parsed.IsLinkLocalUnicast() {
+		if def := strings.TrimSpace(os.Getenv("MESHIMAGE_DEFAULT_REGION")); def != "" {
+			return ip, def
+		}
+		return ip, "local-lan"
+	}
+
+	ipRegionCacheMu.Lock()
+	if cached, ok := ipRegionCache[ip]; ok {
+		ipRegionCacheMu.Unlock()
+		return ip, cached
+	}
+	ipRegionCacheMu.Unlock()
+
+	region := "public-unknown"
+	geoBase := strings.TrimRight(os.Getenv("MESHIMAGE_IP_GEO_BASE"), "/")
+	if geoBase == "" {
+		geoBase = "http://ip-api.com/json"
+	}
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	resp, err := client.Get(geoBase + "/" + ip + "?fields=status,countryCode,regionName,city")
+	if err == nil {
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			var geo struct {
+				Status      string `json:"status"`
+				CountryCode string `json:"countryCode"`
+				RegionName  string `json:"regionName"`
+				City        string `json:"city"`
+			}
+			if json.NewDecoder(resp.Body).Decode(&geo) == nil && geo.Status == "success" && geo.CountryCode != "" {
+				cc := strings.ToLower(geo.CountryCode)
+				sub := strings.ToLower(strings.ReplaceAll(geo.RegionName, " ", "-"))
+				if sub != "" {
+					region = cc + "-" + sub
+				} else {
+					region = cc
+				}
+			}
+		}
+	}
+	ipRegionCacheMu.Lock()
+	ipRegionCache[ip] = region
+	ipRegionCacheMu.Unlock()
+	return ip, region
 }
 
 func writeStream(w http.ResponseWriter, rc interface{ Read([]byte) (int, error) }) (int64, error) {

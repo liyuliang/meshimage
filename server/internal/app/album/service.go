@@ -90,18 +90,21 @@ func NewServiceWithDB(db *sql.DB) (*Service, error) {
 		return s, nil
 	}
 
-	uRows, err := db.Query(`SELECT id, username, COALESCE(password_hash,''), COALESCE(oidc_sub,''), COALESCE(email,''), COALESCE(avatar_url,''), COALESCE(role,'member'), quota_bytes, used_bytes, created_at FROM users`)
+	uRows, err := db.Query(`SELECT id, username, COALESCE(password_hash,''), COALESCE(oidc_sub,''), COALESCE(email,''), COALESCE(avatar_url,''), COALESCE(role,'user'), COALESCE(tier,'free'), COALESCE(pinned_storage_id,''), COALESCE(last_login_ip,''), COALESCE(last_login_region,''), last_login_at, quota_bytes, used_bytes, created_at FROM users`)
 	if err != nil {
 		return nil, err
 	}
 	for uRows.Next() {
 		var u User
-		if err := uRows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.OIDCSub, &u.Email, &u.AvatarURL, &u.Role, &u.QuotaBytes, &u.UsedBytes, &u.CreatedAt); err != nil {
+		if err := uRows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.OIDCSub, &u.Email, &u.AvatarURL, &u.Role, &u.Tier, &u.PinnedStorageID, &u.LastLoginIP, &u.LastLoginRegion, &u.LastLoginAt, &u.QuotaBytes, &u.UsedBytes, &u.CreatedAt); err != nil {
 			_ = uRows.Close()
 			return nil, err
 		}
 		if u.Role == "" || u.Role == "member" {
 			u.Role = "user"
+		}
+		if u.Tier == "" {
+			u.Tier = "free"
 		}
 		s.users[u.ID] = &u
 		if u.ID >= s.nextUserID {
@@ -238,6 +241,7 @@ func (s *Service) CreateUserWithAuth(username, passwordPlain, role string, quota
 		Username:     username,
 		PasswordHash: hash,
 		Role:         role,
+		Tier:         "free",
 		QuotaBytes:   quotaBytes,
 		CreatedAt:    time.Now().UTC(),
 	}
@@ -245,9 +249,9 @@ func (s *Service) CreateUserWithAuth(username, passwordPlain, role string, quota
 	s.users[u.ID] = u
 	if s.db != nil {
 		_ = s.db.QueryRow(`
-			INSERT INTO users (username, password_hash, role, quota_bytes, used_bytes, created_at)
-			VALUES ($1,$2,$3,$4,0,$5) RETURNING id`,
-			u.Username, u.PasswordHash, u.Role, u.QuotaBytes, u.CreatedAt,
+			INSERT INTO users (username, password_hash, role, tier, quota_bytes, used_bytes, created_at)
+			VALUES ($1,$2,$3,$4,$5,0,$6) RETURNING id`,
+			u.Username, u.PasswordHash, u.Role, u.Tier, u.QuotaBytes, u.CreatedAt,
 		).Scan(&u.ID)
 	}
 	cp := *u
@@ -424,6 +428,7 @@ func (s *Service) FindOrCreateByOIDC(sub, username, email, avatarURL string, def
 		Email:      email,
 		AvatarURL:  avatarURL,
 		Role:       role,
+		Tier:       "free",
 		QuotaBytes: defaultQuota,
 		CreatedAt:  time.Now().UTC(),
 	}
@@ -902,6 +907,66 @@ func (s *Service) UpdateUserRole(userID int64, role string) (*User, error) {
 	u.Role = role
 	if s.db != nil {
 		_, _ = s.db.Exec(`UPDATE users SET role = $1 WHERE id = $2`, u.Role, u.ID)
+	}
+	cp := *u
+	return &cp, nil
+}
+
+// UpdateUserTier updates a user's membership/service level (e.g. "free", "pro", "vip", "enterprise").
+func (s *Service) UpdateUserTier(userID int64, tier string) (*User, error) {
+	tier = strings.TrimSpace(strings.ToLower(tier))
+	if tier == "" {
+		return nil, ErrInvalidInput
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[userID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	u.Tier = tier
+	if s.db != nil {
+		_, _ = s.db.Exec(`UPDATE users SET tier = $1 WHERE id = $2`, u.Tier, u.ID)
+	}
+	cp := *u
+	return &cp, nil
+}
+
+// UpdateUserPinnedStorage binds a user's uploads strictly to a single external storage node (or "" for auto-scheduling).
+func (s *Service) UpdateUserPinnedStorage(userID int64, storageID string) (*User, error) {
+	storageID = strings.TrimSpace(storageID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[userID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	u.PinnedStorageID = storageID
+	if s.db != nil {
+		_, _ = s.db.Exec(`UPDATE users SET pinned_storage_id = $1 WHERE id = $2`, u.PinnedStorageID, u.ID)
+	}
+	cp := *u
+	return &cp, nil
+}
+
+// RecordLoginLocation records the user's login IP, analyzed region, and timestamp.
+func (s *Service) RecordLoginLocation(userID int64, ip, region string) (*User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[userID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	now := time.Now().UTC()
+	if ip != "" {
+		u.LastLoginIP = ip
+	}
+	if region != "" {
+		u.LastLoginRegion = region
+	}
+	u.LastLoginAt = &now
+	if s.db != nil {
+		_, _ = s.db.Exec(`UPDATE users SET last_login_ip = $1, last_login_region = $2, last_login_at = $3 WHERE id = $4`, u.LastLoginIP, u.LastLoginRegion, u.LastLoginAt, u.ID)
 	}
 	cp := *u
 	return &cp, nil

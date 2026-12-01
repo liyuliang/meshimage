@@ -441,3 +441,90 @@ func TestAppUpdateSemverFromReleaseMeta(t *testing.T) {
 		t.Fatalf("expected has_update=true for 1.0.3 -> 1.0.4+9999999")
 	}
 }
+
+func TestUserTierLoginRegionAndPinnedExternalStorage(t *testing.T) {
+	appSvc := album.NewService()
+	_, _, _ = appSvc.EnsureInitialAdmin("admin", "admin-pass", album.DefaultAdminQuotaBytes)
+	bob, _ := appSvc.CreateUserWithAuth("bob", "bob-pass", "user", 0)
+
+	nodes := node.NewManager()
+	// Register two storage nodes: one local agent and one external OSS node
+	a1 := startSimulatedAgent(t)
+	a2 := startSimulatedAgent(t)
+	nodes.Register(node.Node{
+		ID: "node-local-1", RoleMode: node.RoleStorageOnly, DriverType: "MESH_AGENT",
+		Region: "cn-north", DiskType: node.DiskSSD, Endpoint: a1.URL,
+		TotalBytes: 1024 * 1024 * 1024, FreeBytes: 1024 * 1024 * 1024, MaxBWMbps: 500,
+	})
+	nodes.Register(node.Node{
+		ID: "oss-pinned-1", RoleMode: node.RoleStorageOnly, DriverType: "ALIYUN_OSS",
+		Region: "cn-guangzhou", DiskType: node.DiskCloudObject, Endpoint: a2.URL,
+		TotalBytes: 2 * 1024 * 1024 * 1024, FreeBytes: 2 * 1024 * 1024 * 1024, MaxBWMbps: 1000,
+	})
+	mig := migrator.NewService(nodes, scheduler.Config{})
+	srv := httptest.NewServer(NewRouterWithOptions(RouterOptions{
+		Nodes:       nodes,
+		Migrator:    mig,
+		App:         appSvc,
+		RequireAuth: true,
+	}))
+	defer srv.Close()
+	c := srv.Client()
+
+	login := func(username, password, headerRegion string) string {
+		body, _ := json.Marshal(map[string]string{"username": username, "password": password})
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/app/v1/auth/login", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if headerRegion != "" {
+			req.Header.Set("X-Client-Region", headerRegion)
+		}
+		resp, err := c.Do(req)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("login %s failed: err=%v", username, err)
+		}
+		defer resp.Body.Close()
+		var out struct {
+			Token string `json:"token"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return out.Token
+	}
+
+	adminTok := login("admin", "admin-pass", "")
+	bobTok := login("bob", "bob-pass", "cn-guangzhou")
+
+	// Verify Bob's login region was recorded
+	bobAfterLogin, _ := appSvc.GetUser(bob.ID)
+	if bobAfterLogin.LastLoginRegion != "cn-guangzhou" || bobAfterLogin.LastLoginAt == nil {
+		t.Fatalf("expected bob last_login_region=cn-guangzhou, got %+v", bobAfterLogin)
+	}
+
+	// Admin sets Bob's tier to vip and pinned_storage_id to oss-pinned-1
+	doAdminPut := func(path string, payload map[string]string) {
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest(http.MethodPut, srv.URL+path, bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+adminTok)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := c.Do(req)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("PUT %s failed: err=%v status=%v", path, err, resp)
+		}
+		_ = resp.Body.Close()
+	}
+	doAdminPut(fmt.Sprintf("/api/v1/admin/users/%d/tier", bob.ID), map[string]string{"tier": "vip"})
+	doAdminPut(fmt.Sprintf("/api/v1/admin/users/%d/storage", bob.ID), map[string]string{"pinned_storage_id": "oss-pinned-1"})
+
+	// Bob uploads an object: it must be placed ONLY on oss-pinned-1
+	upReq, _ := http.NewRequest(http.MethodPut, srv.URL+"/api/v1/objects?replicas=2", bytes.NewBufferString("pinned-oss-payload"))
+	upReq.Header.Set("Authorization", "Bearer "+bobTok)
+	upResp, err := c.Do(upReq)
+	if err != nil || upResp.StatusCode != http.StatusCreated {
+		t.Fatalf("PUT /api/v1/objects failed: err=%v status=%v", err, upResp)
+	}
+	var rec migrator.ObjectRecord
+	_ = json.NewDecoder(upResp.Body).Decode(&rec)
+	_ = upResp.Body.Close()
+	if len(rec.NodeIDs) != 1 || !rec.NodeIDs["oss-pinned-1"] {
+		t.Fatalf("expected object placed strictly on oss-pinned-1, got %+v", rec.NodeIDs)
+	}
+}

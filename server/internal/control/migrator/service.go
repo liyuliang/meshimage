@@ -151,6 +151,51 @@ func (s *Service) PutObject(ctx context.Context, r io.Reader, contentType string
 	if err != nil {
 		return nil, err
 	}
+	return s.putObjectToTargets(ctx, data, hash, size, contentType, replicas, targets, decisions)
+}
+
+// PutObjectToNode writes an object strictly to a single pinned storage node (e.g. a user's dedicated external storage).
+func (s *Service) PutObjectToNode(ctx context.Context, r io.Reader, contentType string, nodeID string) (*ObjectRecord, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(data)
+	hash := hex.EncodeToString(sum[:])
+	size := int64(len(data))
+
+	s.mu.RLock()
+	existing, ok := s.objects[hash]
+	s.mu.RUnlock()
+	if ok && existing.NodeIDs[nodeID] {
+		return existing, nil
+	}
+
+	t, err := s.nodes.Get(nodeID)
+	if err != nil {
+		return nil, fmt.Errorf("pinned storage %s not found: %w", nodeID, err)
+	}
+	maxPct := s.schedCfg.DefaultMaxUsagePct
+	if maxPct <= 0 {
+		maxPct = 85
+	}
+	if !t.CanAcceptWrite(size, maxPct, s.schedCfg.MinFreeBytes) {
+		return nil, fmt.Errorf("pinned storage %s cannot accept write (status=%s, free=%d)", nodeID, t.Status, t.FreeBytes)
+	}
+	decisions := []scheduler.NodeDecision{{
+		NodeID:       t.ID,
+		Region:       t.Region,
+		DiskType:     string(t.DiskType),
+		FreeBytes:    t.FreeBytes,
+		Eligible:     true,
+		Score:        1,
+		Selected:     true,
+		SelectReason: "selected (pinned external storage)",
+	}}
+	return s.putObjectToTargets(ctx, data, hash, size, contentType, 1, []node.Node{t}, decisions)
+}
+
+func (s *Service) putObjectToTargets(ctx context.Context, data []byte, hash string, size int64, contentType string, replicas int, targets []node.Node, decisions []scheduler.NodeDecision) (*ObjectRecord, error) {
 
 	placed := make(map[string]bool, len(targets))
 	for _, t := range targets {

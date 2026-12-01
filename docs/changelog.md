@@ -4,6 +4,23 @@
 
 ---
 
+## 2026-12-01（新增用户登录 Region 分析记录、用户级别 Tier 管理与指定单一外部存储约束）
+
+### 变更内容
+- **数据库与模型层**（`server/internal/store/migrations/004_user_tier_region_storage.sql`、`server/internal/app/album/model.go`、`service.go`）：
+  - `users` 表新增 `tier`（`free` / `pro` / `vip` / `enterprise`）、`last_login_ip`、`last_login_region`、`last_login_at`、`pinned_storage_id` 字段；新增 `RecordLoginLocation`、`UpdateUserTier`、`UpdateUserPinnedStorage`。
+- **调度与存储隔离**（`server/internal/control/migrator/service.go`、`server/internal/gateway/native/router.go`）：
+  - 新增 `PutObjectToNode` 严格单节点写入；当用户被管理员设置了 `pinned_storage_id` 时，`PUT /api/v1/objects` 与 `POST /app/v1/backup/upload-init` 强制将文件仅存入该指定外部存储（不跨节点多副本扩散）。
+  - 登录（密码登录 / Logto OIDC 回调）自动分析客户端 IP/Header 所在 Region（内网识别为 `local-lan`，公网 IP 结合缓存地理解析）并记录至用户档案；未指定 `pinned_storage_id` 时，上传自动优先调度至用户最近登录 Region。
+  - 新增管理员接口：`PUT /api/v1/admin/users/{id}/tier`、`PUT /api/v1/admin/users/{id}/storage`。
+- **管理后台界面**（`server/internal/gateway/native/ui/index.html`）：
+  - 「用户管理 (Users)」面板新增「登录区域 / IP」展示、「级别 (Tier)」与「指定外部存储」下拉配置及保存按钮。
+
+### 验证结果
+- `make test-server`（含新增 `TestUserTierLoginRegionAndPinnedExternalStorage`）与 `make build` 全部通过，本地控制面已重启，代码已推送 `main`。
+
+---
+
 ## 2026-12-01（修复 APK 更新弹窗未关闭/页面变白问题，并配置持久化 CI 签名密钥解决覆盖安装冲突）
 
 ### 变更内容
