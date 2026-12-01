@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-01（移除 meshimage-admin 本地新建用户表单，普通用户统一由 Logto OIDC 注册登录）
+
+### 变更内容
+- `server/internal/gateway/native/ui/index.html`：移除「新建用户」本地创建表单，普通用户统一通过 Logto OIDC 登录后自动建档，管理员在用户列表管理其空间配额、级别与指定外部存储。
+
+### 验证结果
+- `make test-server && make build` 通过，本地控制面已重启并推送 `main`。
+
+---
+
 ## 2026-12-01（新增用户登录 Region 分析记录、用户级别 Tier 管理与指定单一外部存储约束）
 
 ### 变更内容

@@ -327,31 +327,8 @@
           <div class="kpi-card"><div class="kpi-label">总已用空间</div><div class="kpi-value" id="kpiUsersUsed">-</div><div class="kpi-sub">跨用户备份占用总计</div></div>
         </div>
         <div class="card">
-          <h3>新建用户</h3>
-          <div class="form-row">
-            <input id="newUsernameInput" type="text" placeholder="用户名" />
-            <input id="newPasswordInput" type="password" placeholder="初始密码（可空）" />
-            <select id="newUserRoleSelect">
-              <option value="user">普通用户 (user · 默认5GB)</option>
-              <option value="admin">管理员 (admin)</option>
-            </select>
-            <select id="newUserTierSelect">
-              <option value="free">级别: free (基础版)</option>
-              <option value="pro">级别: pro (进阶版)</option>
-              <option value="vip">级别: vip (尊享版)</option>
-              <option value="enterprise">级别: enterprise (企业版)</option>
-            </select>
-            <select id="newUserStorageSelect">
-              <option value="">存储: 自动调度 (集群多副本)</option>
-            </select>
-            <input id="newUserQuotaGbInput" type="number" value="5" min="1" step="1" style="width:84px" />
-            <span class="status-line" style="margin:0">GB</span>
-            <button class="btn accent" onclick="createAdminUser()">创建用户</button>
-          </div>
-          <div id="userCreateStatus" class="status-line"></div>
-        </div>
-        <div class="card">
           <h3>用户列表与空间 / 级别 / 外部存储分配</h3>
+          <div class="status-line" style="margin:0 0 10px">普通用户通过 Logto OIDC 登录后自动建档（默认 5 GB / free 级别），管理员可在此调整配额、级别与指定外部存储。</div>
           <table class="data-table">
             <thead><tr><th>ID</th><th>用户名</th><th>角色</th><th>级别 (Tier)</th><th>最近登录区域 / IP</th><th>指定外部存储</th><th>已用 / 配额空间</th><th>分配空间 (GB)</th><th>操作</th></tr></thead>
             <tbody id="usersTableBody"></tbody>
@@ -687,11 +664,6 @@
       ]);
       const users = res.users || [];
       const extList = extRes.external_storages || [];
-      const newStorageSel = document.getElementById('newUserStorageSelect');
-      if (newStorageSel) {
-        newStorageSel.innerHTML = '<option value="">存储: 自动调度 (集群多副本)</option>' +
-          extList.map(s => `<option value="${s.node_id}">仅存: ${s.name || s.node_id} (${s.provider})</option>`).join('');
-      }
       const admins = users.filter(u => u.role === 'admin').length;
       const usedSum = users.reduce((acc, u) => acc + (u.used_bytes || 0), 0);
       document.getElementById('kpiTotalUsers').textContent = users.length;
@@ -738,23 +710,6 @@
           </td>
         </tr>`;
       }).join('');
-    }
-    async function createAdminUser() {
-      const username = document.getElementById('newUsernameInput').value.trim();
-      const password = document.getElementById('newPasswordInput').value;
-      const role = document.getElementById('newUserRoleSelect').value;
-      const tier = document.getElementById('newUserTierSelect').value;
-      const pinned_storage_id = document.getElementById('newUserStorageSelect').value;
-      const gb = Number(document.getElementById('newUserQuotaGbInput').value || 5);
-      const st = document.getElementById('userCreateStatus');
-      if (!username) { st.textContent = '请输入用户名'; return; }
-      try {
-        await api('/api/v1/admin/users', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ username, password, role, tier, pinned_storage_id, quota_bytes: Math.round(gb * 1024 * 1024 * 1024) }) });
-        st.textContent = `用户 ${username} 创建成功（级别 ${tier}，配额 ${gb} GB）`;
-        document.getElementById('newUsernameInput').value = '';
-        document.getElementById('newPasswordInput').value = '';
-        await loadUsers();
-      } catch (e) { st.textContent = '创建失败: ' + e.message; }
     }
     async function saveUserQuota(uid) {
       const gb = Number(document.getElementById('quotaInput-' + uid).value || 0);
