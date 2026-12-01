@@ -641,6 +641,11 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 				raw["owner_id"] = uid
 			}
 		}
+		if _, ok := raw["captured_at"]; !ok {
+			if cat, ok := raw["created_at"]; ok {
+				raw["captured_at"] = cat
+			}
+		}
 		b, _ := json.Marshal(raw)
 		var req album.CommitRequest
 		if err := json.Unmarshal(b, &req); err != nil {

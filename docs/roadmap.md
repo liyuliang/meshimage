@@ -113,3 +113,4 @@
   - **内置全屏 WebView Logto OIDC**：在 Android `MainActivity` 中通过内置全屏暗色 WebView 完成 Logto Authorization Code + PKCE 登录并拦截自定义 Scheme 回调（`meshimage://oidc-callback` / `ltd.kutu.meshimage://callback`），全程无需跳转外部浏览器。
   - **登录前设置、前置校验与后台静默更新**：首页右上角提供 **白天/黑夜主题切换**、**中英文切换** 与 **「设置」** 入口（独立配置服务器地址并支持登录前检查/后台下载安装 APK）；点击「登录」先在本地校验用户名/密码非空；CI 使用持久化 GitHub Secrets Keystore 签名确保无缝覆盖更新。
   - **iPhone 相册体验、完整 CRUD 与设置个人信息/配额**：图库支持按日期分组、筛选搜索与重命名/批量删除 CRUD，最右侧配备可丝滑拖动的悬浮时间线定位条；设置页顶部展示当前用户信息及已用/总配额/可用存储空间进度条。
+  - **原始文件创建时间持久化与展示**：APK 上传图片（EXIF `DateTimeOriginal`）与视频（MP4 `mvhd` / `AssetEntity.createDateTime` / 文件修改时间）自动提取文件自身创建时间写入 `captured_at`，图库分组、时间线与大图预览统一按原始创建时间展示。

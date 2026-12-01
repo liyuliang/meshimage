@@ -4,6 +4,24 @@
 
 ---
 
+## 2026-12-02（APK 上传保留图片/视频文件原始创建时间并以创建时间展示）
+
+### 变更内容
+- `clients/mobile/lib/services/media_metadata.dart`（新增）：
+  - 新增纯 Dart 媒体创建时间解析与合并工具 `extractMediaCreationTime` / `resolveAssetCreationTime`：上传前优先提取 JPEG EXIF（`DateTimeOriginal` / `DateTimeDigitized` / `DateTime`）与 MP4/MOV（`moov/mvhd` `creation_time`）内嵌创建时间戳，依次兜底系统相册 `AssetEntity.createDateTime`、`modifiedDateTime` 与原文件 `lastModified()`。
+- `clients/mobile/lib/services/api_client.dart`、`screens/local_picker_screen.dart`、`screens/backup_screen.dart`：
+  - `uploadBytesAndCommit` 新增 `capturedAt` / `width` / `height` / `durationMs` 参数，未显式传入 `capturedAt` 时自动从文件字节提取并随 `POST /app/v1/backup/commit` 写入服务端 `captured_at` 元数据；`MediaAsset.displayTime` 过滤无效零值时间并始终优先使用 `capturedAt`（仅在缺失时兜底 `uploadedAt`）。
+- `clients/mobile/lib/screens/asset_viewer_screen.dart` & `gallery_screen.dart`：
+  - 图库日期分组、排序、右侧时间线游标及大图预览标题副标题均以文件本身创建时间（`displayTime` / `captured_at`）显示，不再使用上传时间。
+- `server/internal/gateway/native/router.go`：
+  - `/app/v1/backup/commit` 补充支持 `created_at` 到 `captured_at` 的字段别名兼容，与 `uploaded_at` 严格区分持久化。
+- `clients/mobile/test/api_client_test.dart` & `server/internal/gateway/native/router_test.go`：新增 JPEG EXIF / MP4 `mvhd` 创建时间提取、`uploadBytesAndCommit` 自动上报 `captured_at` 与服务端 `TestCommitPreservesFileCapturedAt` 单元测试。
+
+### 验证结果
+- 已执行 `make test-server && make build`（服务端测试与多端服务端/Web 构建通过；Windows 本地未安装 Flutter SDK，`flutter test` 与 APK 打包在合入 `main` 后由 GitHub Actions CI 执行）。
+
+---
+
 ## 2026-12-01（APK 图库 CRUD、iPhone 相册右侧时间线拖拽定位及设置个人信息与空间统计）
 
 ### 变更内容

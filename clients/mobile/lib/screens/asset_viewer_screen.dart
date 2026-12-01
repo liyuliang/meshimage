@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import '../services/api_client.dart';
 import '../services/media_cache.dart';
+import '../services/media_metadata.dart';
 import '../theme/ios_theme.dart';
 import '../widgets/cached_media_image.dart';
 
@@ -142,10 +143,20 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
             onPressed: () => Navigator.of(context).pop(_mutated),
             child: const Icon(CupertinoIcons.back, color: CupertinoColors.white),
           ),
-          middle: Text(
-            _asset.originalFilename,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: CupertinoColors.white, fontSize: 15),
+          middle: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _asset.originalFilename,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: CupertinoColors.white, fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+              if (_asset.displayTime.millisecondsSinceEpoch > 0)
+                Text(
+                  formatAssetTimestamp(_asset.displayTime),
+                  style: const TextStyle(color: CupertinoColors.systemGrey, fontSize: 11),
+                ),
+            ],
           ),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,

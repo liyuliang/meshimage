@@ -721,3 +721,59 @@ func TestAssetUpdateCRUD(t *testing.T) {
 		t.Fatalf("expected 403 for non-owner PATCH, got %d", resp2.StatusCode)
 	}
 }
+
+func TestCommitPreservesFileCapturedAt(t *testing.T) {
+	appSvc := album.NewService()
+	_, alice, _ := appSvc.EnsureInitialAdmin("alice-time", "pass-time", album.DefaultUserQuotaBytes)
+	nodes := node.NewManager()
+	srv := httptest.NewServer(NewRouterWithOptions(RouterOptions{
+		Nodes:       nodes,
+		Migrator:    migrator.NewService(nodes, scheduler.Config{}),
+		App:         appSvc,
+		RequireAuth: true,
+	}))
+	defer srv.Close()
+
+	b, _ := json.Marshal(map[string]string{"username": "alice-time", "password": "pass-time"})
+	lResp, _ := http.Post(srv.URL+"/app/v1/auth/login", "application/json", bytes.NewReader(b))
+	var lOut struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(lResp.Body).Decode(&lOut)
+	_ = lResp.Body.Close()
+
+	cBody, _ := json.Marshal(map[string]any{
+		"owner_id":            alice.ID,
+		"media_type":          "video",
+		"mime_type":           "video/mp4",
+		"original_filename":   "VID_20210501.mp4",
+		"primary_object_hash": "hash-time-001",
+		"size_bytes":          4096,
+		"captured_at":         "2021-05-01T08:30:00Z",
+	})
+	cReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/app/v1/backup/commit", bytes.NewReader(cBody))
+	cReq.Header.Set("Authorization", "Bearer "+lOut.Token)
+	cResp, err := http.DefaultClient.Do(cReq)
+	if err != nil || cResp.StatusCode != http.StatusCreated {
+		t.Fatalf("commit failed: err=%v resp=%v", err, cResp)
+	}
+	_ = cResp.Body.Close()
+
+	sReq, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/app/v1/albums/sync?user_id=%d", srv.URL, alice.ID), nil)
+	sReq.Header.Set("Authorization", "Bearer "+lOut.Token)
+	sResp, err := http.DefaultClient.Do(sReq)
+	if err != nil || sResp.StatusCode != http.StatusOK {
+		t.Fatalf("sync failed: err=%v resp=%v", err, sResp)
+	}
+	var syncOut struct {
+		Assets []album.MediaAsset `json:"assets"`
+	}
+	_ = json.NewDecoder(sResp.Body).Decode(&syncOut)
+	_ = sResp.Body.Close()
+	if len(syncOut.Assets) != 1 || syncOut.Assets[0].CapturedAt == nil {
+		t.Fatalf("expected captured_at persisted, got %+v", syncOut.Assets)
+	}
+	if syncOut.Assets[0].CapturedAt.UTC().Format("2006-01-02T15:04:05Z") != "2021-05-01T08:30:00Z" {
+		t.Fatalf("expected captured_at=2021-05-01T08:30:00Z, got %v", syncOut.Assets[0].CapturedAt)
+	}
+}
