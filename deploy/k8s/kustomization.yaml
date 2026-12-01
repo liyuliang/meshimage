@@ -4,6 +4,6 @@ namespace: meshimage
 resources:
   - 00-namespace.yaml
   - 01-config-secret.yaml
-  - 02-postgres.yaml
+  # 02-postgres.yaml 已移除：使用 outline 命名空间的共享 PostgreSQL
   - 03-control-plane.yaml
   - 04-ingress.yaml

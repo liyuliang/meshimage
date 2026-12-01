@@ -17,8 +17,8 @@ spec:
     spec:
       containers:
         - name: control-plane
-          image: ghcr.io/liyuliang/meshimage-control-plane:latest
-          imagePullPolicy: IfNotPresent
+          image: localhost:32000/meshimage-control-plane:latest
+          imagePullPolicy: Always
           ports:
             - name: admin-http
               containerPort: 8080

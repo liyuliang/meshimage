@@ -7,6 +7,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -199,6 +200,17 @@ func (v *OIDCVerifier) VerifyToken(ctx context.Context, tokenStr string) (*OIDCC
 		if !ecdsa.Verify(ecPub, sum[:], r, s) {
 			return nil, ErrInvalidToken
 		}
+	case "ES384":
+		ecPub, ok := pubKey.(*ecdsa.PublicKey)
+		if !ok || len(sig) != 96 {
+			return nil, ErrInvalidToken
+		}
+		sum384 := sha512.Sum384(signedInput)
+		r := new(big.Int).SetBytes(sig[:48])
+		s := new(big.Int).SetBytes(sig[48:])
+		if !ecdsa.Verify(ecPub, sum384[:], r, s) {
+			return nil, ErrInvalidToken
+		}
 	default:
 		return nil, fmt.Errorf("unsupported OIDC alg: %s", hdr.Alg)
 	}
@@ -326,7 +338,13 @@ func parseJWK(j jwkKey) (any, error) {
 			E: e,
 		}, nil
 	case "EC":
-		if j.Crv != "P-256" {
+		var curve elliptic.Curve
+		switch j.Crv {
+		case "P-256":
+			curve = elliptic.P256()
+		case "P-384":
+			curve = elliptic.P384()
+		default:
 			return nil, fmt.Errorf("unsupported curve: %s", j.Crv)
 		}
 		xb, err := base64.RawURLEncoding.DecodeString(j.X)
@@ -338,7 +356,7 @@ func parseJWK(j jwkKey) (any, error) {
 			return nil, err
 		}
 		return &ecdsa.PublicKey{
-			Curve: elliptic.P256(),
+			Curve: curve,
 			X:     new(big.Int).SetBytes(xb),
 			Y:     new(big.Int).SetBytes(yb),
 		}, nil

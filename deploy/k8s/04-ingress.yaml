@@ -1,14 +1,19 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: meshimage-admin-ingress
+  name: meshimage-ingress
   namespace: meshimage
   annotations:
-    nginx.ingress.kubernetes.io/proxy-body-size: "100m"
+    nginx.ingress.kubernetes.io/proxy-body-size: "512m"
+    cert-manager.io/cluster-issuer: "kutultd"
 spec:
   ingressClassName: nginx
+  tls:
+    - hosts:
+        - meshimage.kutu.ltd
+      secretName: meshimage-kutu-ltd-tls
   rules:
-    - host: admin.meshimage.local
+    - host: meshimage.kutu.ltd
       http:
         paths:
           - path: /
@@ -26,10 +31,15 @@ metadata:
   namespace: meshimage
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: "512m"
+    cert-manager.io/cluster-issuer: "kutultd"
 spec:
   ingressClassName: nginx
+  tls:
+    - hosts:
+        - myphoto.kutu.ltd
+      secretName: myphoto-kutu-ltd-tls
   rules:
-    - host: myphoto.meshimage.local
+    - host: myphoto.kutu.ltd
       http:
         paths:
           - path: /
