@@ -138,21 +138,45 @@ class MeshImageApiClient {
     bool isScreenshot = false,
   }) async {
     final hash = sha256.convert(bytes).toString();
+    final ct = mediaType.toUpperCase() == 'VIDEO' ? 'video/mp4' : 'image/jpeg';
+    String storageNodeId = '';
     final existing = await batchCheck([hash]);
     if (!existing.contains(hash)) {
       final initRes = await _http.post(
         Uri.parse('$_cleanBase/app/v1/backup/upload-init'),
         headers: _headers(),
-        body: jsonEncode({'region': '', 'replicas': 2}),
+        body: jsonEncode({
+          'region': '',
+          'replicas': 2,
+          'object_hash': hash,
+          'content_type': ct,
+          'size_bytes': bytes.length,
+        }),
       );
       if (initRes.statusCode >= 300) throw Exception('uploadInit failed');
-      final path = (jsonDecode(initRes.body) as Map<String, dynamic>)['upload_path'] as String;
-      final putRes = await _http.put(
-        Uri.parse('$_cleanBase$path'),
-        headers: _headers(json: false)..['Content-Type'] = 'application/octet-stream',
-        body: bytes,
-      );
-      if (putRes.statusCode >= 300) throw Exception('PUT object failed: ${putRes.statusCode}');
+      final initData = jsonDecode(initRes.body) as Map<String, dynamic>;
+      if (initData['direct_upload'] == true && (initData['upload_url'] as String? ?? '').isNotEmpty) {
+        final uploadUrl = initData['upload_url'] as String;
+        storageNodeId = (initData['target_node_id'] ?? '') as String;
+        final rawHdrs = (initData['upload_headers'] as Map?) ?? {};
+        final directHdrs = <String, String>{};
+        for (final entry in rawHdrs.entries) {
+          directHdrs[entry.key.toString()] = entry.value.toString();
+        }
+        if (!directHdrs.containsKey('Content-Type')) {
+          directHdrs['Content-Type'] = ct;
+        }
+        final putRes = await _http.put(Uri.parse(uploadUrl), headers: directHdrs, body: bytes);
+        if (putRes.statusCode >= 300) throw Exception('Direct PUT failed: ${putRes.statusCode}');
+      } else {
+        final path = initData['upload_path'] as String;
+        final putRes = await _http.put(
+          Uri.parse('$_cleanBase$path'),
+          headers: _headers(json: false)..['Content-Type'] = ct,
+          body: bytes,
+        );
+        if (putRes.statusCode >= 300) throw Exception('PUT object failed: ${putRes.statusCode}');
+      }
     }
     final commitRes = await _http.post(
       Uri.parse('$_cleanBase/app/v1/backup/commit'),
@@ -161,9 +185,11 @@ class MeshImageApiClient {
         'owner_id': userId,
         'original_filename': filename,
         'media_type': mediaType.toUpperCase() == 'VIDEO' ? 'video' : 'photo',
+        'mime_type': ct,
         'primary_object_hash': hash,
         'size_bytes': bytes.length,
         'is_screenshot': isScreenshot,
+        if (storageNodeId.isNotEmpty) 'storage_node_id': storageNodeId,
       }),
     );
     if (commitRes.statusCode >= 300) {

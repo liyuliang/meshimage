@@ -17,8 +17,9 @@ type AppYAMLConfig struct {
 		Secret   string `yaml:"secret"`
 		Endpoint string `yaml:"endpoint"`
 		Bucket   string `yaml:"bucket"`
-		Region   string `yaml:"region"`
-		Prefix   string `yaml:"prefix"`
+		Region         string `yaml:"region"`
+		Prefix         string `yaml:"prefix"`
+		DirectTransfer bool   `yaml:"direct_transfer"`
 	} `yaml:"oss"`
 	Postgres struct {
 		DSN    string `yaml:"dsn"`

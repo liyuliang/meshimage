@@ -91,6 +91,8 @@
   - 管理员可通过「用户管理」接口（`GET/POST /api/v1/admin/users`、`PUT /api/v1/admin/users/{id}/quota`、`PUT /api/v1/admin/users/{id}/role`、`PUT /api/v1/admin/users/{id}/tier`、`PUT /api/v1/admin/users/{id}/storage`）动态调整用户空间配额、角色、用户级别（`free`/`pro`/`vip`/`enterprise`）及指定单一外部存储（`pinned_storage_id`）。
 - [x] **登录 Region 分析与存储亲和**：
   - 用户登录自动解析并记录 `last_login_ip`、`last_login_region` 与 `last_login_at`；未绑定单一外部存储时，上传优先调度至最近登录 Region。
+- [x] **外部存储中转与直传双模式**：
+  - 外部云存储（Aliyun OSS / AWS S3 / MinIO / R2）默认采用「服务器中转」，管理员可在 `meshimage-admin` 人工切换为「客户端直传」（`upload-init` 签发预签名 PUT URL + `commit` 登记 + 媒体访问 302 直连）。
 - [x] **严格权限与数据隔离**：
   - 集群节点、多云对象存储、Logto 配置、用户管理等后台接口严格校验 `role == "admin"`，普通用户访问返回 `403 Forbidden`。
   - 相册同步、媒体预览/下载、备份提交与删除严格绑定当前登录用户 `ID` 与资产归属权，配额超限返回 `413`。

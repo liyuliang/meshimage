@@ -156,4 +156,40 @@ void main() {
       }
     }
   });
+
+  test('MeshImageApiClient supports presigned direct_upload without Bearer token to OSS', () async {
+    var directPutAuthHeader = '';
+    var committedStorageNodeId = '';
+    final mock = MockClient((req) async {
+      if (req.url.path == '/app/v1/backup/batch-check') {
+        return http.Response(jsonEncode({'existing': []}), 200);
+      }
+      if (req.url.path == '/app/v1/backup/upload-init') {
+        return http.Response(
+          jsonEncode({
+            'direct_upload': true,
+            'upload_url': 'https://oss.example.com/presigned-key?Signature=abc',
+            'upload_headers': {'Content-Type': 'image/jpeg'},
+            'target_node_id': 'oss-meshimage',
+          }),
+          200,
+        );
+      }
+      if (req.url.host == 'oss.example.com') {
+        directPutAuthHeader = req.headers['Authorization'] ?? '';
+        return http.Response('', 200);
+      }
+      if (req.url.path == '/app/v1/backup/commit') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        committedStorageNodeId = (body['storage_node_id'] ?? '') as String;
+        return http.Response(jsonEncode({'id': 9}), 201);
+      }
+      return http.Response('not found', 404);
+    });
+
+    final api = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', token: 'jwt-abc', client: mock);
+    await api.uploadBytesAndCommit(userId: 1, filename: 'direct.jpg', bytes: Uint8List.fromList([1, 2, 3, 4]));
+    expect(directPutAuthHeader, '');
+    expect(committedStorageNodeId, 'oss-meshimage');
+  });
 }

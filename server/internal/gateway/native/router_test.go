@@ -12,9 +12,11 @@ import (
 
 	"github.com/liyuliang/meshimage/server/agent"
 	"github.com/liyuliang/meshimage/server/internal/app/album"
+	"github.com/liyuliang/meshimage/server/internal/control/config"
 	"github.com/liyuliang/meshimage/server/internal/control/migrator"
 	"github.com/liyuliang/meshimage/server/internal/control/node"
 	"github.com/liyuliang/meshimage/server/internal/control/scheduler"
+	"github.com/liyuliang/meshimage/server/internal/driver/awss3"
 	"github.com/liyuliang/meshimage/server/internal/driver/localcache"
 )
 
@@ -526,5 +528,119 @@ func TestUserTierLoginRegionAndPinnedExternalStorage(t *testing.T) {
 	_ = upResp.Body.Close()
 	if len(rec.NodeIDs) != 1 || !rec.NodeIDs["oss-pinned-1"] {
 		t.Fatalf("expected object placed strictly on oss-pinned-1, got %+v", rec.NodeIDs)
+	}
+}
+
+func TestDirectTransferExternalStorage(t *testing.T) {
+	appSvc := album.NewService()
+	_, adminUser, _ := appSvc.EnsureInitialAdmin("admin", "admin-pass", album.DefaultAdminQuotaBytes)
+	cfgMgr := config.NewManager("test-master-key", nil)
+
+	cred, err := cfgMgr.SaveCredential("s3-direct", "AWS_S3", "https://s3.example.com", "us-east-1", "photos", "ak-test", "sk-test")
+	if err != nil {
+		t.Fatalf("SaveCredential: %v", err)
+	}
+	s3Drv := awss3.New(awss3.Config{
+		Endpoint:        "https://s3.example.com",
+		Region:          "us-east-1",
+		Bucket:          "photos",
+		AccessKeyID:     "ak-test",
+		SecretAccessKey: "sk-test",
+		UsePathStyle:    true,
+	})
+	nodes := node.NewManager()
+	nodes.Register(node.Node{
+		ID: "s3-photos", RoleMode: node.RoleStorageOnly, DriverType: "AWS_S3",
+		Region: "us-east-1", DiskType: node.DiskCloudObject,
+		TotalBytes: 1024 * 1024 * 1024, FreeBytes: 1024 * 1024 * 1024, MaxBWMbps: 1000,
+	})
+	mig := migrator.NewService(nodes, scheduler.Config{})
+	mig.RegisterDriver("s3-photos", s3Drv)
+
+	srv := httptest.NewServer(NewRouterWithOptions(RouterOptions{
+		Nodes:       nodes,
+		Migrator:    mig,
+		App:         appSvc,
+		Config:      cfgMgr,
+		RequireAuth: true,
+	}))
+	defer srv.Close()
+
+	// Disable redirect following to assert 302 Location directly
+	c := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+
+	loginBody, _ := json.Marshal(map[string]string{"username": "admin", "password": "admin-pass"})
+	lResp, _ := c.Post(srv.URL+"/app/v1/auth/login", "application/json", bytes.NewReader(loginBody))
+	var lOut struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(lResp.Body).Decode(&lOut)
+	_ = lResp.Body.Close()
+
+	// 1. Default mode must be server relay (direct_upload = false)
+	initBody := []byte(`{"object_hash":"abcd1234","content_type":"image/jpeg","size_bytes":100,"replicas":1}`)
+	req1, _ := http.NewRequest(http.MethodPost, srv.URL+"/app/v1/backup/upload-init", bytes.NewReader(initBody))
+	req1.Header.Set("Authorization", "Bearer "+lOut.Token)
+	resp1, _ := c.Do(req1)
+	var out1 struct {
+		DirectUpload bool   `json:"direct_upload"`
+		UploadPath   string `json:"upload_path"`
+	}
+	_ = json.NewDecoder(resp1.Body).Decode(&out1)
+	_ = resp1.Body.Close()
+	if out1.DirectUpload || out1.UploadPath == "" {
+		t.Fatalf("expected default relay mode, got %+v", out1)
+	}
+
+	// 2. Admin switches s3-photos to direct_transfer = true
+	tmReq, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/api/v1/external-storages/%d/transfer-mode", srv.URL, cred.ID), bytes.NewBufferString(`{"direct_transfer":true}`))
+	tmReq.Header.Set("Authorization", "Bearer "+lOut.Token)
+	tmResp, err := c.Do(tmReq)
+	if err != nil || tmResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT transfer-mode failed: err=%v resp=%v", err, tmResp)
+	}
+	_ = tmResp.Body.Close()
+
+	// 3. upload-init now returns direct_upload = true + presigned upload_url
+	req2, _ := http.NewRequest(http.MethodPost, srv.URL+"/app/v1/backup/upload-init", bytes.NewReader(initBody))
+	req2.Header.Set("Authorization", "Bearer "+lOut.Token)
+	resp2, _ := c.Do(req2)
+	var out2 struct {
+		DirectUpload bool   `json:"direct_upload"`
+		UploadURL    string `json:"upload_url"`
+		TargetNodeID string `json:"target_node_id"`
+	}
+	_ = json.NewDecoder(resp2.Body).Decode(&out2)
+	_ = resp2.Body.Close()
+	if !out2.DirectUpload || out2.UploadURL == "" || out2.TargetNodeID != "s3-photos" {
+		t.Fatalf("expected direct_upload response, got %+v", out2)
+	}
+
+	// 4. commit with storage_node_id registers the object, and GET /media/v1/assets/1/original redirects 302 to S3 presigned URL
+	cBody, _ := json.Marshal(map[string]any{
+		"owner_id":            adminUser.ID,
+		"media_type":          "photo",
+		"mime_type":           "image/jpeg",
+		"original_filename":   "direct.jpg",
+		"primary_object_hash": "abcd1234",
+		"size_bytes":          100,
+		"storage_node_id":     out2.TargetNodeID,
+	})
+	cReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/app/v1/backup/commit", bytes.NewReader(cBody))
+	cReq.Header.Set("Authorization", "Bearer "+lOut.Token)
+	cResp, _ := c.Do(cReq)
+	if cResp.StatusCode != http.StatusCreated {
+		t.Fatalf("commit failed: %d", cResp.StatusCode)
+	}
+	_ = cResp.Body.Close()
+
+	gReq, _ := http.NewRequest(http.MethodGet, srv.URL+"/media/v1/assets/1/original", nil)
+	gReq.Header.Set("Authorization", "Bearer "+lOut.Token)
+	gResp, _ := c.Do(gReq)
+	_ = gResp.Body.Close()
+	if gResp.StatusCode != http.StatusFound || gResp.Header.Get("Location") == "" {
+		t.Fatalf("expected 302 redirect to presigned URL, got %d loc=%q", gResp.StatusCode, gResp.Header.Get("Location"))
 	}
 }

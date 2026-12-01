@@ -195,6 +195,10 @@
             <input id="extBucketInput" type="text" placeholder="Bucket" />
             <input id="extPrefixInput" type="text" placeholder="Prefix (可选)" />
             <input id="extTotalGbInput" type="number" value="1024" min="1" style="width:90px" />
+            <select id="extTransferModeSelect">
+              <option value="false">中转模式（默认）</option>
+              <option value="true">客户端直传（OSS 签名）</option>
+            </select>
             <input id="extAkInput" type="text" placeholder="AccessKey ID" />
             <input id="extSkInput" type="password" placeholder="AccessKey Secret" />
             <button class="btn accent" onclick="addExternalStorage()">探测并保存接入</button>
@@ -225,9 +229,14 @@
               <div id="coQuotaText" class="status-line">已用 0 B / 上限 0 B</div>
               <div class="form-row">
                 <input id="coQuotaGbInput" type="number" step="0.1" min="0.01" placeholder="上限 (GB)" style="width:120px" />
-                <button class="btn accent" onclick="saveCloudQuota()">保存存储上限 (GB)</button>
-                <button class="btn primary" onclick="probeActiveCloud()">立即探测连通性</button>
-                <button class="btn danger" onclick="deleteActiveCloud()">移除该存储配置</button>
+                <button class="btn accent" onclick="saveCloudQuota()">保存上限</button>
+                <select id="coTransferModeSelect">
+                  <option value="false">服务器中转（默认）</option>
+                  <option value="true">客户端直传</option>
+                </select>
+                <button class="btn" onclick="saveCloudTransferMode()">保存传输模式</button>
+                <button class="btn primary" onclick="probeActiveCloud()">探测</button>
+                <button class="btn danger" onclick="deleteActiveCloud()">移除</button>
               </div>
               <div id="coProbeResult" class="status-line"></div>
             </div>
@@ -546,6 +555,7 @@
       fill.className = 'progress-fill ' + (pct >= 85 ? 'high' : '');
       document.getElementById('coQuotaText').textContent = '已用 ' + fmtBytes(s.used_bytes) + ' / 上限 ' + fmtBytes(s.total_bytes) + ' (' + pct.toFixed(1) + '%，超限将拒绝写入)';
       document.getElementById('coQuotaGbInput').value = s.total_bytes > 0 ? (s.total_bytes / (1024 * 1024 * 1024)).toFixed(2) : '1024';
+      document.getElementById('coTransferModeSelect').value = s.direct_transfer ? 'true' : 'false';
       const pol = await api('/api/v1/external-storages/' + s.id + '/policy');
       document.getElementById('coAclBadge').textContent = 'ACL: ' + pol.acl;
       document.getElementById('coTlsBadge').textContent = 'TLS: ' + pol.min_tls_version + ' | HTTPS: ' + (pol.force_https?'强制':'可选');
@@ -571,6 +581,7 @@
           endpoint:document.getElementById('extEndpointInput').value.trim(), region:document.getElementById('extRegionInput').value.trim(),
           bucket:document.getElementById('extBucketInput').value.trim(), prefix:document.getElementById('extPrefixInput').value.trim(),
           total_gb:Number(document.getElementById('extTotalGbInput').value||1024),
+          direct_transfer:document.getElementById('extTransferModeSelect').value === 'true',
           access_key_id:document.getElementById('extAkInput').value.trim(), secret_access_key:document.getElementById('extSkInput').value
         })});
         el.textContent = '接入成功：' + out.node_id;
@@ -584,6 +595,15 @@
       if (gb <= 0) return;
       await api('/api/v1/external-storages/' + activeStorageId + '/quota', { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({total_gb:gb}) });
       document.getElementById('coProbeResult').textContent = '已更新存储上限为 ' + gb + ' GB';
+      await loadCloudProviderView();
+    }
+    async function saveCloudTransferMode() {
+      if (!activeStorageId) return;
+      const direct = document.getElementById('coTransferModeSelect').value === 'true';
+      await api('/api/v1/external-storages/' + activeStorageId + '/transfer-mode', {
+        method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({direct_transfer:direct})
+      });
+      document.getElementById('coProbeResult').textContent = direct ? '已切换为：客户端直传' : '已切换为：服务器中转';
       await loadCloudProviderView();
     }
     async function probeActiveCloud() {
@@ -662,7 +682,7 @@
         api('/api/v1/external-storages').catch(() => ({ external_storages: [] }))
       ]);
       const users = res.users || [];
-      const extList = extRes.external_storages || [];
+      const extList = extRes.storages || extRes.external_storages || [];
       const admins = users.filter(u => u.role === 'admin').length;
       const usedSum = users.reduce((acc, u) => acc + (u.used_bytes || 0), 0);
       document.getElementById('kpiTotalUsers').textContent = users.length;

@@ -21,6 +21,7 @@ import (
 	"github.com/liyuliang/meshimage/server/internal/control/config"
 	"github.com/liyuliang/meshimage/server/internal/control/migrator"
 	"github.com/liyuliang/meshimage/server/internal/control/node"
+	"github.com/liyuliang/meshimage/server/internal/control/scheduler"
 	"github.com/liyuliang/meshimage/server/internal/driver"
 	"github.com/liyuliang/meshimage/server/internal/driver/aliyunoss"
 	"github.com/liyuliang/meshimage/server/internal/driver/awss3"
@@ -143,6 +144,25 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			}
 		}
 		return fallback
+	}
+	isDirectTransferNode := func(nid string) bool {
+		return cfgMgr.GetString("external_storage.direct_transfer."+nid) == "true"
+	}
+	setDirectTransferNode := func(nid string, direct bool) {
+		val := "false"
+		if direct {
+			val = "true"
+		}
+		cfgMgr.SetConfig("external_storage.direct_transfer."+nid, val, "bool", "External storage direct transfer mode")
+	}
+	directTransferNodesMap := func() map[string]bool {
+		m := make(map[string]bool)
+		for _, n := range nodes.List() {
+			if isDirectTransferNode(n.ID) {
+				m[n.ID] = true
+			}
+		}
+		return m
 	}
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -628,6 +648,12 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			return
 		}
 		req.OwnerID = resolveActorID(r, req.OwnerID)
+		if storageNodeID, _ := raw["storage_node_id"].(string); storageNodeID != "" && req.PrimaryObjectHash != "" {
+			if _, regErr := svc.RegisterExternalObject(r.Context(), req.PrimaryObjectHash, req.SizeBytes, req.MimeType, storageNodeID); regErr != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": regErr.Error()})
+				return
+			}
+		}
 		asset, err := appSvc.CommitAsset(req)
 		if err != nil {
 			status := http.StatusBadRequest
@@ -879,24 +905,74 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 
 	mux.HandleFunc("POST /app/v1/backup/upload-init", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Region   string `json:"region"`
-			Replicas int    `json:"replicas"`
+			Region      string `json:"region"`
+			Replicas    int    `json:"replicas"`
+			ObjectHash  string `json:"object_hash"`
+			ContentType string `json:"content_type"`
+			SizeBytes   int64  `json:"size_bytes"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		if req.Replicas <= 0 {
 			req.Replicas = 2
 		}
-		if u, ok := authUserFromCtx(r.Context()); ok && u.PinnedStorageID != "" {
+		ct := strings.TrimSpace(req.ContentType)
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+
+		var uPinned, uRegion string
+		if u, ok := authUserFromCtx(r.Context()); ok {
+			uPinned = u.PinnedStorageID
+			uRegion = u.LastLoginRegion
+		}
+
+		directNodeID := ""
+		if uPinned != "" {
+			if isDirectTransferNode(uPinned) {
+				directNodeID = uPinned
+			}
+		} else if req.ObjectHash != "" {
+			prefRegion := req.Region
+			if prefRegion == "" && uRegion != "" && uRegion != "local-lan" && uRegion != "public-unknown" {
+				prefRegion = uRegion
+			}
+			if targets, err := scheduler.SelectTargets(nodes.List(), scheduler.Config{DefaultMaxUsagePct: 85}, scheduler.PlacementRequest{
+				ObjectSizeBytes: req.SizeBytes,
+				PreferredRegion: prefRegion,
+				TargetReplicas:  req.Replicas,
+			}); err == nil && len(targets) > 0 && isDirectTransferNode(targets[0].ID) {
+				directNodeID = targets[0].ID
+			}
+		}
+
+		if directNodeID != "" && req.ObjectHash != "" {
+			if presignedURL, err := svc.PresignPutForNode(r.Context(), directNodeID, req.ObjectHash, ct, 15*time.Minute); err == nil && presignedURL != "" {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"upload_method":     "PUT",
+					"direct_upload":     true,
+					"upload_url":        presignedURL,
+					"upload_headers":    map[string]string{"Content-Type": ct},
+					"target_node_id":    directNodeID,
+					"pinned_storage_id": uPinned,
+					"replicas":          1,
+				})
+				return
+			}
+		}
+
+		if uPinned != "" {
 			writeJSON(w, http.StatusOK, map[string]any{
 				"upload_method":     "PUT",
-				"pinned_storage_id": u.PinnedStorageID,
+				"direct_upload":     false,
+				"pinned_storage_id": uPinned,
 				"replicas":          1,
-				"upload_path":       "/api/v1/objects?pinned_storage_id=" + u.PinnedStorageID,
+				"upload_path":       "/api/v1/objects?pinned_storage_id=" + uPinned,
 			})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"upload_method": "PUT",
+			"direct_upload": false,
 			"upload_path":   "/api/v1/objects?region=" + req.Region + "&replicas=" + strconv.Itoa(req.Replicas),
 		})
 	})
@@ -945,6 +1021,13 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 				"thumb_md_path":    asset.ThumbMDPath,
 			})
 			return
+		}
+
+		if directMap := directTransferNodesMap(); len(directMap) > 0 {
+			if _, directURL, err := svc.PresignGetForObject(r.Context(), targetHash, directMap, 10*time.Minute); err == nil && directURL != "" {
+				http.Redirect(w, r, directURL, http.StatusFound)
+				return
+			}
 		}
 
 		rc, meta, err := svc.GetObject(r.Context(), targetHash, r.URL.Query().Get("region"))
@@ -1014,12 +1097,13 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		creds := cfgMgr.ListCredentials()
 		type storageView struct {
 			config.Credential
-			NodeID     string  `json:"node_id"`
-			NodeStatus string  `json:"node_status"`
-			TotalBytes int64   `json:"total_bytes"`
-			UsedBytes  int64   `json:"used_bytes"`
-			FreeBytes  int64   `json:"free_bytes"`
-			UsagePct   float64 `json:"usage_pct"`
+			NodeID         string  `json:"node_id"`
+			NodeStatus     string  `json:"node_status"`
+			DirectTransfer bool    `json:"direct_transfer"`
+			TotalBytes     int64   `json:"total_bytes"`
+			UsedBytes      int64   `json:"used_bytes"`
+			FreeBytes      int64   `json:"free_bytes"`
+			UsagePct       float64 `json:"usage_pct"`
 		}
 		out := make([]storageView, 0, len(creds))
 		for _, c := range creds {
@@ -1037,16 +1121,43 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 				}
 			}
 			out = append(out, storageView{
-				Credential: c,
-				NodeID:     nid,
-				NodeStatus: status,
-				TotalBytes: totalB,
-				UsedBytes:  usedB,
-				FreeBytes:  freeB,
-				UsagePct:   pct,
+				Credential:     c,
+				NodeID:         nid,
+				NodeStatus:     status,
+				DirectTransfer: isDirectTransferNode(nid),
+				TotalBytes:     totalB,
+				UsedBytes:      usedB,
+				FreeBytes:      freeB,
+				UsagePct:       pct,
 			})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"storages": out})
+	})
+
+	mux.HandleFunc("PUT /api/v1/external-storages/{id}/transfer-mode", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid storage id"})
+			return
+		}
+		cred, err := cfgMgr.GetCredentialRaw(id)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		var req struct {
+			DirectTransfer bool `json:"direct_transfer"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		nid := cloudNodeID(cred.Provider, cred.Bucket)
+		setDirectTransferNode(nid, req.DirectTransfer)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"node_id":         nid,
+			"direct_transfer": req.DirectTransfer,
+		})
 	})
 
 	mux.HandleFunc("PUT /api/v1/external-storages/{id}/quota", func(w http.ResponseWriter, r *http.Request) {
@@ -1108,6 +1219,7 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			SecretAccessKey string `json:"secret_access_key"`
 			Prefix          string `json:"prefix"`
 			TotalGB         int64  `json:"total_gb"`
+			DirectTransfer  bool   `json:"direct_transfer"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -1162,14 +1274,16 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			MaxBWMbps:  1000,
 		})
 		svc.RegisterDriver(nid, drv)
+		setDirectTransferNode(nid, req.DirectTransfer)
 
 		writeJSON(w, http.StatusCreated, map[string]any{
-			"id":          cred.ID,
-			"name":        cred.Name,
-			"provider":    cred.Provider,
-			"node_id":     nid,
-			"node_status": node.StatusActive,
-			"health":      health,
+			"id":              cred.ID,
+			"name":            cred.Name,
+			"provider":        cred.Provider,
+			"node_id":         nid,
+			"node_status":     node.StatusActive,
+			"direct_transfer": req.DirectTransfer,
+			"health":          health,
 		})
 	})
 

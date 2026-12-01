@@ -555,11 +555,30 @@
         try {
           const buf = new Uint8Array(await f.arrayBuffer());
           const hash = toHex(await sha256Digest(buf));
-          const putRes = await api('/api/v1/objects?replicas=2', {
-            method: 'PUT',
-            headers: { 'Content-Type': f.type || 'application/octet-stream' },
-            body: buf
+          const ct = f.type || 'application/octet-stream';
+          let objHash = hash;
+          let storageNodeId = '';
+          const initRes = await api('/app/v1/backup/upload-init', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ object_hash: hash, content_type: ct, size_bytes: f.size, replicas: 2 })
           });
+          if (initRes.direct_upload && initRes.upload_url) {
+            const directRes = await fetch(initRes.upload_url, {
+              method: 'PUT',
+              headers: initRes.upload_headers || { 'Content-Type': ct },
+              body: buf
+            });
+            if (!directRes.ok) throw new Error('直传存储失败 HTTP ' + directRes.status);
+            storageNodeId = initRes.target_node_id || '';
+          } else {
+            const putRes = await api(initRes.upload_path || '/api/v1/objects?replicas=2', {
+              method: 'PUT',
+              headers: { 'Content-Type': ct },
+              body: buf
+            });
+            objHash = putRes.hash || hash;
+          }
           const mediaType = (f.type || '').startsWith('video/') ? 'video' : 'photo';
           await api('/app/v1/backup/commit', {
             method: 'POST',
@@ -568,10 +587,11 @@
               owner_id: currentUser.id,
               device_id: 'myphoto-web',
               media_type: mediaType,
-              mime_type: f.type || 'application/octet-stream',
+              mime_type: ct,
               original_filename: f.name,
-              primary_object_hash: putRes.hash || hash,
-              size_bytes: f.size
+              primary_object_hash: objHash,
+              size_bytes: f.size,
+              storage_node_id: storageNodeId || undefined
             })
           });
           toast('上传成功: ' + f.name);
