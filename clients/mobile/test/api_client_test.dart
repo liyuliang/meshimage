@@ -6,6 +6,7 @@ import 'package:http/testing.dart';
 import 'package:meshimage_mobile/screens/server_setup_screen.dart';
 import 'package:meshimage_mobile/services/api_client.dart';
 import 'package:meshimage_mobile/services/hot_update.dart';
+import 'package:meshimage_mobile/services/oidc_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -79,5 +80,19 @@ void main() {
     expect(res.hotConfig.configVersion, 5);
     final cached = await svc.loadCachedHotConfig();
     expect(cached.galleryPageSize, 90);
+  });
+
+  test('OidcService generates PKCE S256 pair and builds Logto auth URL', () {
+    final pkce = OidcService.generatePkcePair();
+    expect(pkce.verifier.length >= 43, true);
+    expect(pkce.challenge.contains('='), false);
+    final url = OidcService.buildAuthUrl(
+      endpoint: 'https://iam.kutu.ltd/',
+      appId: 'app-123',
+      codeChallenge: pkce.challenge,
+    );
+    expect(url.toString(), contains('https://iam.kutu.ltd/oidc/auth?'));
+    expect(url.queryParameters['redirect_uri'], OidcService.redirectUri);
+    expect(url.queryParameters['code_challenge_method'], 'S256');
   });
 }

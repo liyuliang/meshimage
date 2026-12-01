@@ -15,10 +15,47 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 class MainActivity : FlutterActivity() {
+    private var pendingOidcResult: MethodChannel.Result? = null
+    private var oidcChannel: MethodChannel? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val data = intent.data
+        if (data != null && data.scheme == "meshimage" && data.host == "oidc-callback") {
+            val cbUrl = data.toString()
+            pendingOidcResult?.let { res ->
+                pendingOidcResult = null
+                res.success(cbUrl)
+            } ?: oidcChannel?.invokeMethod("onCallback", cbUrl)
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "meshimage/updater")
+        val oChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "meshimage/oidc")
+        oidcChannel = oChannel
         val mainHandler = Handler(Looper.getMainLooper())
+
+        oChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "launchOidcAuth" -> {
+                    val url = call.argument<String>("url") ?: ""
+                    if (url.isEmpty()) {
+                        result.error("INVALID_URL", "oidc url is empty", null)
+                        return@setMethodCallHandler
+                    }
+                    pendingOidcResult?.error("CANCELLED", "superseded by new login", null)
+                    pendingOidcResult = result
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(intent)
+                }
+                else -> result.notImplemented()
+            }
+        }
 
         channel.setMethodCallHandler { call, result ->
             when (call.method) {

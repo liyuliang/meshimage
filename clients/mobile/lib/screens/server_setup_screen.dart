@@ -19,12 +19,14 @@ class ServerSetupScreen extends StatefulWidget {
   final String initialUrl;
   final String initialUsername;
   final Future<void> Function(String url, String username, String password) onConnected;
+  final Future<void> Function(String url)? onConnectedOIDC;
 
   const ServerSetupScreen({
     super.key,
     this.initialUrl = '',
     this.initialUsername = 'admin',
     required this.onConnected,
+    this.onConnectedOIDC,
   });
 
   @override
@@ -67,6 +69,32 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
       await widget.onConnected(normalized, uname, _passwordCtrl.text);
     } catch (e) {
       setState(() => _error = '连接失败 ($normalized): $e');
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  Future<void> _connectOIDC() async {
+    final normalized = normalizeServerUrl(_urlCtrl.text);
+    if (normalized.isEmpty) {
+      setState(() => _error = '请先填写控制面服务器 IP 或地址，例如 192.168.1.100:8080');
+      return;
+    }
+    if (widget.onConnectedOIDC == null) return;
+    setState(() {
+      _checking = true;
+      _error = null;
+    });
+    try {
+      final res = await http
+          .get(Uri.parse('$normalized/healthz'))
+          .timeout(const Duration(seconds: 6));
+      if (res.statusCode >= 300) {
+        throw Exception('服务器返回 HTTP ${res.statusCode}');
+      }
+      await widget.onConnectedOIDC!(normalized);
+    } catch (e) {
+      setState(() => _error = 'Logto OIDC 登录失败 ($normalized): $e');
     } finally {
       if (mounted) setState(() => _checking = false);
     }
@@ -213,6 +241,27 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
                                   ),
                           ),
                         ),
+                        if (widget.onConnectedOIDC != null) ...[
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: double.infinity,
+                            child: CupertinoButton(
+                              color: IOSTheme.bgHover,
+                              borderRadius: BorderRadius.circular(8),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              onPressed: _checking ? null : _connectOIDC,
+                              child: const Text(
+                                '使用 Logto OIDC 登录',
+                                style: TextStyle(color: IOSTheme.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Logto Redirect URI: meshimage://oidc-callback',
+                            style: TextStyle(fontSize: 11, color: IOSTheme.textFaint),
+                          ),
+                        ],
                       ],
                     ),
                   ),

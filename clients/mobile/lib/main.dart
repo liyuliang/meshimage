@@ -5,6 +5,7 @@ import 'screens/gallery_screen.dart';
 import 'screens/groups_screen.dart';
 import 'screens/server_setup_screen.dart';
 import 'services/api_client.dart';
+import 'services/oidc_service.dart';
 import 'theme/ios_theme.dart';
 
 void main() {
@@ -69,6 +70,22 @@ class _MeshImageAppState extends State<MeshImageApp> {
     });
   }
 
+  Future<void> _saveAndConnectOIDC(String url) async {
+    final api = MeshImageApiClient(baseUrl: url);
+    final res = await OidcService.authenticate(api);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyUrl, url);
+    await prefs.setInt(_keyUserId, res.userId);
+    await prefs.setString(_keyUsername, res.username);
+    await prefs.setString(_keyToken, res.token);
+    setState(() {
+      _serverUrl = url;
+      _userId = res.userId;
+      _username = res.username;
+      _api = api;
+    });
+  }
+
   Future<void> _resetServer() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_keyToken);
@@ -96,6 +113,7 @@ class _MeshImageAppState extends State<MeshImageApp> {
           initialUrl: _serverUrl ?? '',
           initialUsername: _username,
           onConnected: _saveAndConnect,
+          onConnectedOIDC: _saveAndConnectOIDC,
         ),
       );
     }

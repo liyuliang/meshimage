@@ -4,6 +4,18 @@
 
 ---
 
+## 2026-12-01（Android APK 接入 Logto OIDC Authorization Code + PKCE 登录）
+
+### 变更内容
+- `clients/mobile/android/app/src/main/AndroidManifest.xml` & `MainActivity.kt`：注册 `meshimage://oidc-callback` Deep Link 回调，并新增 `meshimage/oidc` 通道拉起系统浏览器与接收授权码。
+- `clients/mobile/lib/services/oidc_service.dart`、`main.dart`、`screens/server_setup_screen.dart`：实现 PKCE `S256` 校验对生成、读取服务端 `/app/v1/auth/oidc/config`、在登录页增加「使用 Logto OIDC 登录」按钮并自动兑换会话 JWT 登录。
+- `clients/mobile/test/api_client_test.dart`：新增 `OidcService` PKCE 与授权 URL 构建单元测试。
+
+### 验证结果
+- 已推送 `main` 触发 GitHub Actions CI 执行 `flutter test` 并自动构建发布新版 APK。
+
+---
+
 ## 2026-12-01（控制面默认内置并注册 1GB 本地存储节点，同步更新 K8s 部署清单与文档）
 
 ### 变更内容
