@@ -4,6 +4,20 @@
 
 ---
 
+## 2026-12-01（APK 新增本地磁盘图片缓存机制及设置页缓存统计与清除缓存功能）
+
+### 变更内容
+- `clients/mobile/android/app/src/main/kotlin/com/example/meshimage_mobile/MainActivity.kt`：在 `meshimage/updater` 通道新增 `getCacheDir` 返回应用专属 `cacheDir/media_cache` 路径。
+- `clients/mobile/lib/services/media_cache.dart` & `lib/widgets/cached_media_image.dart`：实现 `MediaCacheService` 与 `CachedMediaImage`，按 `baseUrl + assetId + variant` 作为缓存键（不受 JWT 刷新影响），将已加载的缩略图（`thumb_sm`）与原图/预览图（`original`/`thumb_md`）持久化落盘并带内存 LRU 加速。
+- `clients/mobile/lib/screens/gallery_screen.dart` & `asset_viewer_screen.dart`：图库缩略图与大图浏览全部接入 `CachedMediaImage`。
+- `clients/mobile/lib/screens/settings_screen.dart` & `pre_login_settings_screen.dart`：设置页新增「图片缓存」栏位，实时统计展示磁盘缓存总大小与文件数量，点击「清除缓存」真实删除磁盘全部缓存图片并清理内存图像缓存。
+- `clients/mobile/test/api_client_test.dart`：新增 `MediaCacheService` 磁盘落盘命中、跨实例读取与真实清除缓存单元测试。
+
+### 验证结果
+- 已推送至 `dev` 分支并同步更新文档。
+
+---
+
 ## 2026-12-01（修复 APK 图库缩略图 401 无法加载问题，并重构下方「设置」Tab 与极简检查更新）
 
 ### 变更内容

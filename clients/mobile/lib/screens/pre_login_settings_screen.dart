@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/hot_update.dart';
+import '../services/media_cache.dart';
 import '../theme/ios_theme.dart';
 import 'server_setup_screen.dart';
 
@@ -26,14 +27,41 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
   late final TextEditingController _serverCtrl;
   bool _checking = false;
   bool _downloading = false;
+  bool _clearingCache = false;
   int _downloadPct = 0;
   String _statusText = '';
+  String _cacheInfo = '';
 
   @override
   void initState() {
     super.initState();
     _serverCtrl = TextEditingController(text: widget.initialServerUrl);
     _statusText = '${IOSTheme.tr('当前版本', 'Current version')}: $kAppVersion';
+    _cacheInfo = IOSTheme.tr('计算中...', 'Calculating...');
+    _refreshCacheStats();
+  }
+
+  Future<void> _refreshCacheStats() async {
+    final s = await MediaCacheService.instance.stats();
+    if (!mounted) return;
+    setState(() {
+      _cacheInfo = '${MediaCacheService.formatBytes(s.totalBytes)} (${s.fileCount} ${IOSTheme.tr('个文件', 'files')})';
+    });
+  }
+
+  Future<void> _clearCache() async {
+    if (_clearingCache) return;
+    setState(() => _clearingCache = true);
+    try {
+      final freed = await MediaCacheService.instance.clearCache();
+      final s = await MediaCacheService.instance.stats();
+      if (!mounted) return;
+      setState(() {
+        _cacheInfo = '${IOSTheme.tr('已清理', 'Cleared')} ${MediaCacheService.formatBytes(freed)} · ${MediaCacheService.formatBytes(s.totalBytes)} (${s.fileCount} ${IOSTheme.tr('个文件', 'files')})';
+      });
+    } finally {
+      if (mounted) setState(() => _clearingCache = false);
+    }
   }
 
   Future<String> _saveServerUrl() async {
@@ -201,6 +229,31 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
                     ],
                   ),
                 ),
+              ),
+              CupertinoListSection.insetGrouped(
+                backgroundColor: IOSTheme.bgBase,
+                header: Text(IOSTheme.tr('图片缓存', 'Image Cache'), style: TextStyle(color: IOSTheme.textDim)),
+                children: [
+                  CupertinoListTile(
+                    backgroundColor: IOSTheme.bgPanel,
+                    leading: const Icon(CupertinoIcons.tray_full, color: IOSTheme.accentBlue),
+                    title: Text(IOSTheme.tr('已缓存图片与缩略图', 'Cached Photos & Thumbnails'), style: TextStyle(color: IOSTheme.textPrimary)),
+                    subtitle: Text(_cacheInfo, style: TextStyle(color: IOSTheme.textDim, fontSize: 12)),
+                    trailing: CupertinoButton(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      minSize: 28,
+                      color: IOSTheme.dangerRed.withOpacity(0.14),
+                      borderRadius: BorderRadius.circular(8),
+                      onPressed: _clearingCache ? null : _clearCache,
+                      child: _clearingCache
+                          ? const CupertinoActivityIndicator(radius: 8)
+                          : Text(
+                              IOSTheme.tr('清除缓存', 'Clear Cache'),
+                              style: const TextStyle(color: IOSTheme.dangerRed, fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
+                    ),
+                  ),
+                ],
               ),
               CupertinoListSection.insetGrouped(
                 backgroundColor: IOSTheme.bgBase,

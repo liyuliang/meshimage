@@ -59,7 +59,8 @@ meshimage/
 │   │   ├── lib/
 │   │   │   ├── main.dart               # 应用入口、主题/语言响应式根容器与会话持久化
 │   │   │   ├── theme/ios_theme.dart    # CloudShelf Design System 黑夜/白天双主题与中英双语(tr)控制
-│   │   │   ├── services/               # api_client.dart / hot_update.dart / oidc_service.dart (PKCE)
+│   │   │   ├── services/               # api_client.dart / hot_update.dart / oidc_service.dart (PKCE) / media_cache.dart (磁盘图片缓存)
+│   │   │   ├── widgets/                # cached_media_image.dart (缩略图与原图持久化缓存展示组件)
 │   │   │   └── screens/                # server_setup / pre_login_settings / gallery / asset_viewer / groups / backup / settings / local_picker
 │   │   ├── android/                    # 内置全屏 WebView OIDC、FileProvider 后台静默更新、持久化 Release 签名
 │   │   ├── test/                       # Flutter 单元测试 (api_client_test.dart)

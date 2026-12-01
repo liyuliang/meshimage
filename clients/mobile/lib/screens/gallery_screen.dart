@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import '../services/api_client.dart';
 import '../theme/ios_theme.dart';
+import '../widgets/cached_media_image.dart';
 import 'asset_viewer_screen.dart';
 import 'local_picker_screen.dart';
 
@@ -169,11 +170,12 @@ class _GalleryScreenState extends State<GalleryScreen> {
                             children: [
                               Hero(
                                 tag: 'asset-${asset.id}',
-                                child: Image.network(
-                                  widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
+                                child: CachedMediaImage(
+                                  cacheKey: '${widget.api.baseUrl}_asset_${asset.id}_thumb_sm',
+                                  url: widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
                                   headers: widget.api.authHeaders(),
                                   fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => Container(
+                                  errorBuilder: (_) => Container(
                                     color: IOSTheme.bgElev,
                                     child: Icon(
                                       asset.mediaType.toLowerCase() == 'video'
