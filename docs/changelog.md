@@ -4,6 +4,19 @@
 
 ---
 
+## 2026-12-01（修复 APK 图库缩略图 401 无法加载问题，并重构下方「设置」Tab 与极简检查更新）
+
+### 变更内容
+- `clients/mobile/lib/services/api_client.dart`、`screens/gallery_screen.dart`、`screens/asset_viewer_screen.dart`：`mediaUrl` 自动携带 `?token=` 参数并补充 `authHeaders()` 请求头，修复图库缩略图（`thumb_sm`）及原图加载返回 401 导致无法显示的问题，同时为视频类型提供独立占位标识。
+- `clients/mobile/lib/screens/settings_screen.dart` & `main.dart`：底部导航栏新增第 4 个「设置」Tab（`图库 / 群组 / 备份 / 设置`），将「外观与语言（白天黑夜 + 中英文）」、「服务器连接」和「应用更新」统一收拢进设置页；更新功能仅保留唯一「检查更新」入口，检测到新版本后直接后台静默下载安装。
+- `clients/mobile/lib/screens/server_setup_screen.dart`、`pre_login_settings_screen.dart`、`backup_screen.dart`：移除首页独立的主题/语言按钮，统一收拢进登录前/登录后设置页；`BackupScreen` 专注相册上传与增量备份。
+- `clients/mobile/test/api_client_test.dart`：补充 `mediaUrl` 自动附加认证 `token` 断言。
+
+### 验证结果
+- 已推送至 `dev` 分支并同步更新文档。
+
+---
+
 ## 2026-12-01（全量同步文档与 AGENTS.md：补齐 Phase 7 路线图、目录结构、架构与变更记录）
 
 ### 变更内容

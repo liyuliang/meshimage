@@ -68,6 +68,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
                 maxScale: 4.0,
                 child: Image.network(
                   widget.api.mediaUrl(_asset.id, variant: variant),
+                  headers: widget.api.authHeaders(),
                   fit: BoxFit.contain,
                   errorBuilder: (_, __, ___) => const Icon(
                     CupertinoIcons.photo,

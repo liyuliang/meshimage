@@ -4,6 +4,7 @@ import 'screens/backup_screen.dart';
 import 'screens/gallery_screen.dart';
 import 'screens/groups_screen.dart';
 import 'screens/server_setup_screen.dart';
+import 'screens/settings_screen.dart';
 import 'services/api_client.dart';
 import 'services/oidc_service.dart';
 import 'theme/ios_theme.dart';
@@ -151,7 +152,11 @@ class _MeshImageAppState extends State<MeshImageApp> {
                 ),
                 BottomNavigationBarItem(
                   icon: const Icon(CupertinoIcons.cloud_upload),
-                  label: IOSTheme.tr('备份与设置', 'Backup'),
+                  label: IOSTheme.tr('备份', 'Backup'),
+                ),
+                BottomNavigationBarItem(
+                  icon: const Icon(CupertinoIcons.gear),
+                  label: IOSTheme.tr('设置', 'Settings'),
                 ),
               ],
             ),
@@ -161,11 +166,12 @@ class _MeshImageAppState extends State<MeshImageApp> {
                   return CupertinoTabView(builder: (_) => GalleryScreen(api: _api!, userId: _userId));
                 case 1:
                   return CupertinoTabView(builder: (_) => GroupsScreen(api: _api!, userId: _userId));
+                case 2:
+                  return CupertinoTabView(builder: (_) => BackupScreen(api: _api!, userId: _userId));
                 default:
                   return CupertinoTabView(
-                    builder: (_) => BackupScreen(
+                    builder: (_) => SettingsScreen(
                       api: _api!,
-                      userId: _userId,
                       onChangeServer: _resetServer,
                     ),
                   );

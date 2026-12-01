@@ -223,27 +223,10 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
                 Positioned(
                   top: 8,
                   right: 12,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _topActionPill(
-                        icon: IOSTheme.isDark ? CupertinoIcons.sun_max_fill : CupertinoIcons.moon_fill,
-                        label: IOSTheme.isDark ? IOSTheme.tr('白天', 'Light') : IOSTheme.tr('黑夜', 'Dark'),
-                        onPressed: IOSTheme.toggleDarkMode,
-                      ),
-                      const SizedBox(width: 6),
-                      _topActionPill(
-                        icon: CupertinoIcons.globe,
-                        label: IOSTheme.isEn ? '中文' : 'EN',
-                        onPressed: IOSTheme.toggleLanguage,
-                      ),
-                      const SizedBox(width: 6),
-                      _topActionPill(
-                        icon: CupertinoIcons.gear,
-                        label: IOSTheme.tr('设置', 'Settings'),
-                        onPressed: _openSettings,
-                      ),
-                    ],
+                  child: _topActionPill(
+                    icon: CupertinoIcons.gear,
+                    label: IOSTheme.tr('设置', 'Settings'),
+                    onPressed: _openSettings,
                   ),
                 ),
                 Center(

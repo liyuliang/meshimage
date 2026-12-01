@@ -171,13 +171,29 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                 tag: 'asset-${asset.id}',
                                 child: Image.network(
                                   widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
+                                  headers: widget.api.authHeaders(),
                                   fit: BoxFit.cover,
                                   errorBuilder: (_, __, ___) => Container(
                                     color: IOSTheme.bgElev,
-                                    child: Icon(CupertinoIcons.photo, color: IOSTheme.textFaint),
+                                    child: Icon(
+                                      asset.mediaType.toLowerCase() == 'video'
+                                          ? CupertinoIcons.play_circle_fill
+                                          : CupertinoIcons.photo,
+                                      color: IOSTheme.textFaint,
+                                      size: asset.mediaType.toLowerCase() == 'video' ? 32 : 24,
+                                    ),
                                   ),
                                 ),
                               ),
+                              if (asset.mediaType.toLowerCase() == 'video')
+                                Positioned(
+                                  left: 6,
+                                  bottom: 6,
+                                  child: IOSTheme.frostedPill(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    child: const Text('VIDEO', style: TextStyle(color: CupertinoColors.white, fontSize: 10, fontWeight: FontWeight.w600)),
+                                  ),
+                                ),
                               if (asset.storageTier == 'ARCHIVE')
                                 Positioned(
                                   right: 6,
