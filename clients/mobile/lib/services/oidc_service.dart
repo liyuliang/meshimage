@@ -11,7 +11,7 @@ class OidcPkcePair {
 }
 
 class OidcService {
-  static const String redirectUri = 'meshimage://oidc-callback';
+  static const String redirectUri = 'ltd.kutu.meshimage://callback';
   static const MethodChannel _channel = MethodChannel('meshimage/oidc');
 
   static String _base64UrlNoPad(List<int> bytes) {

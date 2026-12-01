@@ -40,7 +40,7 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         val data = intent.data
-        if (data != null && data.scheme == "meshimage" && data.host == "oidc-callback") {
+        if (data != null && data.scheme == "ltd.kutu.meshimage" && data.host == "callback") {
             completeOidcCallback(data.toString())
         }
     }
@@ -133,7 +133,7 @@ class MainActivity : FlutterActivity() {
 
         val isCallbackUrl = { target: String? ->
             target != null && (target.startsWith(redirectUri) ||
-                (Uri.parse(target).scheme == "meshimage" && Uri.parse(target).host == "oidc-callback"))
+                (Uri.parse(target).scheme == "ltd.kutu.meshimage" && Uri.parse(target).host == "callback"))
         }
 
         webView.webChromeClient = object : WebChromeClient() {
