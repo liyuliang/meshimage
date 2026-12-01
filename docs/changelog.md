@@ -4,6 +4,17 @@
 
 ---
 
+## 2026-12-01（APK 登录页右上角增加「设置」入口与登录前更新 APK 功能）
+
+### 变更内容
+- `clients/mobile/lib/screens/pre_login_settings_screen.dart`：新增登录前「设置与更新」页面，支持查看当前版本、检查更新以及不登录直接后台下载并安装最新 APK。
+- `clients/mobile/lib/screens/server_setup_screen.dart`：在未进入相册的登录/服务器配置界面右上角新增「设置」按钮，点击即可进入更新页面。
+
+### 验证结果
+- 已推送 `main` 触发 GitHub Actions CI 执行 `flutter test` 并自动构建发布新版 APK。
+
+---
+
 ## 2026-12-01（Android APK 接入 Logto OIDC Authorization Code + PKCE 登录）
 
 ### 变更内容

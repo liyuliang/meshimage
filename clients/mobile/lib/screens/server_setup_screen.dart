@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:http/http.dart' as http;
 import '../theme/ios_theme.dart';
+import 'pre_login_settings_screen.dart';
 
 String normalizeServerUrl(String raw) {
   var v = raw.trim();
@@ -155,9 +156,37 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
             ),
           ),
           SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+            child: Stack(
+              children: [
+                Positioned(
+                  top: 8,
+                  right: 12,
+                  child: CupertinoButton(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    color: IOSTheme.bgElev,
+                    borderRadius: BorderRadius.circular(20),
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        CupertinoPageRoute(
+                          builder: (_) => PreLoginSettingsScreen(
+                            initialServerUrl: normalizeServerUrl(_urlCtrl.text),
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(CupertinoIcons.gear, size: 17, color: IOSTheme.textPrimary),
+                        SizedBox(width: 5),
+                        Text('设置', style: TextStyle(fontSize: 13, color: IOSTheme.textPrimary)),
+                      ],
+                    ),
+                  ),
+                ),
+                Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 52, 20, 24),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 400),
                   child: Container(
@@ -267,6 +296,8 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
                   ),
                 ),
               ),
+                ),
+              ],
             ),
           ),
         ],
