@@ -21,6 +21,7 @@ class ServerSetupScreen extends StatefulWidget {
   final String initialUsername;
   final Future<void> Function(String url, String username, String password) onConnected;
   final Future<void> Function(String url)? onConnectedOIDC;
+  final ValueChanged<String>? onServerUrlSaved;
 
   const ServerSetupScreen({
     super.key,
@@ -28,6 +29,7 @@ class ServerSetupScreen extends StatefulWidget {
     this.initialUsername = 'admin',
     required this.onConnected,
     this.onConnectedOIDC,
+    this.onServerUrlSaved,
   });
 
   @override
@@ -35,7 +37,7 @@ class ServerSetupScreen extends StatefulWidget {
 }
 
 class _ServerSetupScreenState extends State<ServerSetupScreen> {
-  late final TextEditingController _urlCtrl;
+  late String _serverUrl;
   late final TextEditingController _usernameCtrl;
   late final TextEditingController _passwordCtrl;
   bool _checking = false;
@@ -44,15 +46,40 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
   @override
   void initState() {
     super.initState();
-    _urlCtrl = TextEditingController(text: widget.initialUrl);
+    _serverUrl = normalizeServerUrl(widget.initialUrl);
     _usernameCtrl = TextEditingController(text: widget.initialUsername);
     _passwordCtrl = TextEditingController();
   }
 
+  @override
+  void didUpdateWidget(covariant ServerSetupScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialUrl != widget.initialUrl) {
+      _serverUrl = normalizeServerUrl(widget.initialUrl);
+    }
+  }
+
+  void _openSettings() {
+    Navigator.of(context).push(
+      CupertinoPageRoute(
+        builder: (_) => PreLoginSettingsScreen(
+          initialServerUrl: _serverUrl,
+          onServerUrlSaved: (saved) {
+            setState(() {
+              _serverUrl = saved;
+              _error = null;
+            });
+            widget.onServerUrlSaved?.call(saved);
+          },
+        ),
+      ),
+    );
+  }
+
   Future<void> _connect() async {
-    final normalized = normalizeServerUrl(_urlCtrl.text);
+    final normalized = normalizeServerUrl(_serverUrl);
     if (normalized.isEmpty) {
-      setState(() => _error = '请输入控制面服务器 IP 或地址，例如 192.168.1.100:8080');
+      setState(() => _error = '请先点击右上角「设置」配置控制面服务器地址');
       return;
     }
     final uname = _usernameCtrl.text.trim();
@@ -85,9 +112,9 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
   }
 
   Future<void> _connectOIDC() async {
-    final normalized = normalizeServerUrl(_urlCtrl.text);
+    final normalized = normalizeServerUrl(_serverUrl);
     if (normalized.isEmpty) {
-      setState(() => _error = '请先填写控制面服务器 IP 或地址，例如 192.168.1.100:8080');
+      setState(() => _error = '请先点击右上角「设置」配置控制面服务器地址');
       return;
     }
     if (widget.onConnectedOIDC == null) return;
@@ -174,15 +201,7 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     color: IOSTheme.bgElev,
                     borderRadius: BorderRadius.circular(20),
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        CupertinoPageRoute(
-                          builder: (_) => PreLoginSettingsScreen(
-                            initialServerUrl: normalizeServerUrl(_urlCtrl.text),
-                          ),
-                        ),
-                      );
-                    },
+                    onPressed: _openSettings,
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -227,14 +246,38 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 12, color: IOSTheme.textDim, height: 1.4),
                         ),
-                        const SizedBox(height: 22),
-                        _fieldBox(
-                          label: '服务器地址',
-                          controller: _urlCtrl,
-                          placeholder: '192.168.1.100:8080',
-                          keyboardType: TextInputType.url,
+                        const SizedBox(height: 12),
+                        GestureDetector(
+                          onTap: _openSettings,
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: IOSTheme.bgBase,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: IOSTheme.borderStrong, width: 0.8),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  _serverUrl.isEmpty ? CupertinoIcons.exclamationmark_circle : CupertinoIcons.checkmark_seal_fill,
+                                  size: 14,
+                                  color: _serverUrl.isEmpty ? IOSTheme.archiveAmber : IOSTheme.okGreen,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _serverUrl.isEmpty ? '尚未配置服务器（点此或右上角设置）' : '服务器: $_serverUrl',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 12, color: IOSTheme.textDim),
+                                  ),
+                                ),
+                                const Icon(CupertinoIcons.chevron_right, size: 13, color: IOSTheme.textFaint),
+                              ],
+                            ),
+                          ),
                         ),
-                        const SizedBox(height: 14),
+                        const SizedBox(height: 16),
                         _fieldBox(
                           label: '用户名',
                           controller: _usernameCtrl,
@@ -274,7 +317,7 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
                             child: _checking
                                 ? const CupertinoActivityIndicator(color: CupertinoColors.white)
                                 : const Text(
-                                    '测试连通并进入相册',
+                                    '登录',
                                     style: TextStyle(color: CupertinoColors.white, fontWeight: FontWeight.w600, fontSize: 15),
                                   ),
                           ),
@@ -289,15 +332,10 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
                               padding: const EdgeInsets.symmetric(vertical: 12),
                               onPressed: _checking ? null : _connectOIDC,
                               child: const Text(
-                                '使用 Logto OIDC 登录',
+                                'OIDC登录',
                                 style: TextStyle(color: IOSTheme.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          const Text(
-                            'Logto Redirect URI: meshimage://oidc-callback',
-                            style: TextStyle(fontSize: 11, color: IOSTheme.textFaint),
                           ),
                         ],
                       ],

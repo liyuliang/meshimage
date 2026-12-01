@@ -1,13 +1,17 @@
 import 'package:flutter/cupertino.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../services/hot_update.dart';
 import '../theme/ios_theme.dart';
+import 'server_setup_screen.dart';
 
 class PreLoginSettingsScreen extends StatefulWidget {
   final String initialServerUrl;
+  final ValueChanged<String>? onServerUrlSaved;
 
   const PreLoginSettingsScreen({
     super.key,
     this.initialServerUrl = '',
+    this.onServerUrlSaved,
   });
 
   @override
@@ -15,6 +19,7 @@ class PreLoginSettingsScreen extends StatefulWidget {
 }
 
 class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
+  static const String _keyUrl = 'meshimage_server_url';
   static const String _defaultApkUrl =
       'https://github.com/liyuliang/meshimage/releases/latest/download/meshimage-android.apk';
 
@@ -31,8 +36,24 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
     _serverCtrl = TextEditingController(text: widget.initialServerUrl);
   }
 
+  Future<String> _saveServerUrl() async {
+    final normalized = normalizeServerUrl(_serverCtrl.text);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyUrl, normalized);
+    widget.onServerUrlSaved?.call(normalized);
+    if (mounted) {
+      setState(() {
+        _serverCtrl.text = normalized;
+        _statusText = normalized.isEmpty
+            ? '已清空控制面地址'
+            : '已保存控制面地址: $normalized';
+      });
+    }
+    return normalized;
+  }
+
   Future<void> _checkUpdate() async {
-    final base = _serverCtrl.text.trim().replaceAll(RegExp(r'/$'), '');
+    final base = await _saveServerUrl();
     if (base.isEmpty) {
       setState(() => _statusText = '未填写控制面地址，可直接点击下方按钮从 GitHub Release 更新');
       return;
@@ -127,11 +148,11 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('控制面地址（可选，用于检查版本）', style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
+                  const Text('控制面服务器地址', style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
                   const SizedBox(height: 8),
                   CupertinoTextField(
                     controller: _serverCtrl,
-                    placeholder: 'http://192.168.1.100:8080',
+                    placeholder: '192.168.1.100:8080 或 https://admin.example.com',
                     placeholderStyle: const TextStyle(color: IOSTheme.textFaint, fontSize: 13),
                     style: const TextStyle(color: IOSTheme.textPrimary, fontSize: 14),
                     keyboardType: TextInputType.url,
@@ -143,30 +164,43 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
                       border: Border.all(color: IOSTheme.borderStrong, width: 1),
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: CupertinoButton(
+                          color: IOSTheme.accentBlue,
+                          borderRadius: BorderRadius.circular(8),
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          onPressed: _saveServerUrl,
+                          child: const Text('保存服务器地址', style: TextStyle(color: CupertinoColors.white, fontWeight: FontWeight.w600, fontSize: 13)),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: CupertinoButton(
+                          color: IOSTheme.bgHover,
+                          borderRadius: BorderRadius.circular(8),
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          onPressed: _checking ? null : _checkUpdate,
+                          child: _checking
+                              ? const CupertinoActivityIndicator()
+                              : const Text('检查新版本', style: TextStyle(color: IOSTheme.textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
                   SizedBox(
                     width: double.infinity,
                     child: CupertinoButton(
                       color: IOSTheme.bgHover,
                       borderRadius: BorderRadius.circular(8),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      onPressed: _checking ? null : _checkUpdate,
-                      child: _checking
-                          ? const CupertinoActivityIndicator()
-                          : const Text('检查新版本', style: TextStyle(color: IOSTheme.textPrimary, fontWeight: FontWeight.w600)),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: CupertinoButton(
-                      color: IOSTheme.accentBlue,
-                      borderRadius: BorderRadius.circular(8),
                       padding: const EdgeInsets.symmetric(vertical: 13),
                       onPressed: _downloading ? null : _downloadAndInstall,
                       child: _downloading
-                          ? Text('正在后台下载 $_downloadPct%...', style: const TextStyle(color: CupertinoColors.white, fontWeight: FontWeight.w600))
-                          : const Text('更新 APK（后台下载并安装）', style: TextStyle(color: CupertinoColors.white, fontWeight: FontWeight.w600)),
+                          ? Text('正在后台下载 $_downloadPct%...', style: const TextStyle(color: IOSTheme.accentBlue, fontWeight: FontWeight.w600))
+                          : const Text('更新 APK（后台下载并安装）', style: TextStyle(color: IOSTheme.accentBlue, fontWeight: FontWeight.w600)),
                     ),
                   ),
                 ],

@@ -4,6 +4,17 @@
 
 ---
 
+## 2026-12-01（精简 APK 登录页：移除重复服务器地址框、优化按钮文案为「登录」/「OIDC登录」）
+
+### 变更内容
+- `clients/mobile/lib/screens/pre_login_settings_screen.dart` & `main.dart`：在设置页中持久化保存控制面服务器地址（`SharedPreferences`）。
+- `clients/mobile/lib/screens/server_setup_screen.dart`：移除登录页重复的服务器地址输入框（仅保留状态提示条可点击跳转设置），并将登录按钮文案精简为「登录」与「OIDC登录」。
+
+### 验证结果
+- 已推送 `main` 触发 GitHub Actions CI 执行 `flutter test` 与新版 APK 构建发布。
+
+---
+
 ## 2026-12-01（APK 内置全屏 WebView 完成 Logto OIDC 登录，无需跳转外部浏览器）
 
 ### 变更内容

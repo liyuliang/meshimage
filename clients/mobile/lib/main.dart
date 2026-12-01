@@ -86,6 +86,14 @@ class _MeshImageAppState extends State<MeshImageApp> {
     });
   }
 
+  Future<void> _saveServerUrlOnly(String url) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyUrl, url);
+    setState(() {
+      _serverUrl = url.isEmpty ? null : url;
+    });
+  }
+
   Future<void> _resetServer() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_keyToken);
@@ -114,6 +122,7 @@ class _MeshImageAppState extends State<MeshImageApp> {
           initialUsername: _username,
           onConnected: _saveAndConnect,
           onConnectedOIDC: _saveAndConnectOIDC,
+          onServerUrlSaved: _saveServerUrlOnly,
         ),
       );
     }
