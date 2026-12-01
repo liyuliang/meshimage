@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-01（无外部存储/节点配置时自动启动 1GB 默认本地存储节点）
+
+### 变更内容
+- `server/cmd/control-plane/main.go`：启动控制面时若未配置任何存储节点或外部云存储（`len(nodes.List()) == 0`），自动初始化并注册一个上限为 `1 GB` 的内嵌本地存储节点 `default-local-1gb`（基于 `localcache.New`，目录默认 `./data/local-storage-1gb`，可通过 `MESHIMAGE_LOCAL_STORAGE_DIR` 自定义）并纳入 10 秒心跳保活循环，确保开箱即用。
+
+### 验证结果
+- `make test-server` 与 `make build` 全部通过，本地控制面已重启并推送 `main`。
+
+---
+
 ## 2026-12-01（移除 meshimage-admin 本地新建用户表单，普通用户统一由 Logto OIDC 注册登录）
 
 ### 变更内容

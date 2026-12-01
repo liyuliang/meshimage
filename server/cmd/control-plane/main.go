@@ -18,6 +18,7 @@ import (
 	"github.com/liyuliang/meshimage/server/internal/control/scheduler"
 	"github.com/liyuliang/meshimage/server/internal/driver"
 	"github.com/liyuliang/meshimage/server/internal/driver/aliyunoss"
+	"github.com/liyuliang/meshimage/server/internal/driver/localcache"
 	"github.com/liyuliang/meshimage/server/internal/gateway/native"
 	"github.com/liyuliang/meshimage/server/internal/store/pg"
 )
@@ -154,6 +155,32 @@ func main() {
 			svc.RegisterDriver(ossNodeID, ossDrv)
 			cloudDrivers[ossNodeID] = ossDrv
 			log.Printf("registered cloud storage node %s (%s)", ossNodeID, yamlCfg.OSS.Endpoint)
+		}
+	}
+
+	// If no storage nodes or external storages are configured, start an embedded 1GB local fallback storage node.
+	if len(nodes.List()) == 0 {
+		const fallbackQuotaBytes int64 = 1 * 1024 * 1024 * 1024
+		localDir := envOr("MESHIMAGE_LOCAL_STORAGE_DIR", "./data/local-storage-1gb")
+		if localDrv, err := localcache.New(localDir, fallbackQuotaBytes); err != nil {
+			log.Printf("warn: init default 1GB local storage node failed: %v", err)
+		} else {
+			const fallbackID = "default-local-1gb"
+			nodes.Register(node.Node{
+				ID:         fallbackID,
+				Name:       "Default Local Storage (1GB)",
+				RoleMode:   node.RoleStorageOnly,
+				DriverType: "LOCAL_FALLBACK",
+				Region:     envOr("MESHIMAGE_DEFAULT_REGION", "local-default"),
+				Endpoint:   "local://" + localDir,
+				DiskType:   node.DiskSSD,
+				TotalBytes: fallbackQuotaBytes,
+				FreeBytes:  fallbackQuotaBytes,
+				MaxBWMbps:  500,
+			})
+			svc.RegisterDriver(fallbackID, localDrv)
+			cloudDrivers[fallbackID] = localDrv
+			log.Printf("[INIT] no nodes or external storages configured; started default 1GB local storage node (%s, dir=%s)", fallbackID, localDir)
 		}
 	}
 
