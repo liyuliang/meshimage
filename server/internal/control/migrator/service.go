@@ -12,6 +12,7 @@ import (
 	"io"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/liyuliang/meshimage/server/internal/control/evaluator"
 	"github.com/liyuliang/meshimage/server/internal/control/node"
@@ -244,6 +245,111 @@ func (s *Service) putObjectToTargets(ctx context.Context, data []byte, hash stri
 					rec.Hash, nid,
 				)
 			}
+			_ = tx.Commit()
+		}
+	}
+	return rec, nil
+}
+
+// PresignPutForNode returns a presigned direct-upload URL for a storage node if supported by its driver.
+func (s *Service) PresignPutForNode(ctx context.Context, nodeID, key, contentType string, ttl time.Duration) (string, error) {
+	n, err := s.nodes.Get(nodeID)
+	if err != nil {
+		return "", err
+	}
+	drv := s.driverFor(n)
+	return drv.PresignPut(ctx, key, contentType, ttl)
+}
+
+// PresignGetForObject returns a presigned direct-download URL for the first eligible node holding hash.
+func (s *Service) PresignGetForObject(ctx context.Context, hash string, directNodes map[string]bool, ttl time.Duration) (string, string, error) {
+	s.mu.RLock()
+	rec, ok := s.objects[hash]
+	var nodeIDs []string
+	if ok {
+		for nid := range rec.NodeIDs {
+			nodeIDs = append(nodeIDs, nid)
+		}
+	}
+	s.mu.RUnlock()
+	if !ok {
+		return "", "", ErrObjectNotFound
+	}
+	for _, nid := range nodeIDs {
+		if !directNodes[nid] {
+			continue
+		}
+		n, err := s.nodes.Get(nid)
+		if err != nil || n.Status != node.StatusActive {
+			continue
+		}
+		drv := s.driverFor(n)
+		if u, err := drv.PresignGet(ctx, hash, ttl); err == nil && u != "" {
+			return nid, u, nil
+		}
+	}
+	return "", "", driver.ErrUnsupported
+}
+
+// RegisterExternalObject records an object uploaded directly by a client to a storage node.
+func (s *Service) RegisterExternalObject(ctx context.Context, hash string, size int64, contentType, nodeID string) (*ObjectRecord, error) {
+	if hash == "" || nodeID == "" {
+		return nil, errors.New("hash and nodeID are required")
+	}
+	t, err := s.nodes.Get(nodeID)
+	if err != nil {
+		return nil, err
+	}
+	placed := map[string]bool{nodeID: true}
+	decisions := []scheduler.NodeDecision{{
+		NodeID:       t.ID,
+		Region:       t.Region,
+		DiskType:     string(t.DiskType),
+		FreeBytes:    t.FreeBytes,
+		Eligible:     true,
+		Score:        1,
+		Selected:     true,
+		SelectReason: "selected (client direct upload)",
+	}}
+	if size > 0 {
+		_, _ = s.nodes.Heartbeat(t.ID, node.HeartbeatPayload{
+			UsedBytes: t.UsedBytes + size,
+			FreeBytes: max64(0, t.FreeBytes-size),
+		})
+	}
+	rec := &ObjectRecord{
+		Hash:               hash,
+		SizeBytes:          size,
+		ContentType:        contentType,
+		Replicas:           1,
+		NodeIDs:            placed,
+		PlacementDecisions: decisions,
+	}
+	s.mu.Lock()
+	if existing, ok := s.objects[hash]; ok {
+		existing.NodeIDs[nodeID] = true
+		rec = existing
+	} else {
+		s.objects[hash] = rec
+	}
+	s.mu.Unlock()
+
+	if s.db != nil {
+		decJSON, _ := json.Marshal(rec.PlacementDecisions)
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err == nil {
+			_, _ = tx.ExecContext(ctx, `
+				INSERT INTO objects (hash, size_bytes, mime_type, target_replicas, placement_decisions)
+				VALUES ($1,$2,$3,$4,$5)
+				ON CONFLICT (hash) DO UPDATE SET placement_decisions = EXCLUDED.placement_decisions`,
+				rec.Hash, rec.SizeBytes, rec.ContentType, rec.Replicas, decJSON,
+			)
+			_, _ = tx.ExecContext(ctx, `
+				INSERT INTO object_locations (object_hash, node_id, state, verified_at)
+				VALUES ($1,$2,'HEALTHY',NOW())
+				ON CONFLICT (object_hash, node_id) DO UPDATE SET state = 'HEALTHY', verified_at = NOW()`,
+				rec.Hash, nodeID,
+			)
 			_ = tx.Commit()
 		}
 	}

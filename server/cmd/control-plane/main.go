@@ -154,7 +154,10 @@ func main() {
 			})
 			svc.RegisterDriver(ossNodeID, ossDrv)
 			cloudDrivers[ossNodeID] = ossDrv
-			log.Printf("registered cloud storage node %s (%s)", ossNodeID, yamlCfg.OSS.Endpoint)
+			if yamlCfg.OSS.DirectTransfer {
+				cfgMgr.SetConfig("external_storage.direct_transfer."+ossNodeID, "true", "bool", "Client direct upload/download toggle")
+			}
+			log.Printf("registered cloud storage node %s (%s, direct_transfer=%v)", ossNodeID, yamlCfg.OSS.Endpoint, yamlCfg.OSS.DirectTransfer)
 		}
 	}
 

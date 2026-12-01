@@ -4,6 +4,31 @@
 
 ---
 
+## 2026-12-01（修复 Flutter media_cache.dart 缺少 foundation.dart 导入导致的 CI 编译失败）
+
+### 变更内容
+- `clients/mobile/lib/services/media_cache.dart`：补充 `package:flutter/foundation.dart` 导入以提供 `ValueNotifier`，修复 GitHub Actions CI Run #21（`flutter test`）编译失败问题。
+
+### 验证结果
+- 已推送 `dev` 并合入 `main` 重新触发 GitHub Actions CI。
+
+---
+
+## 2026-12-01（外部存储支持按实例切换「服务器中转 / 客户端直传」模式）
+
+### 变更内容
+- `server/internal/control/migrator/service.go` & `control/config/yaml.go` & `cmd/control-plane/main.go`：新增 `PresignPutForNode`、`PresignGetForObject` 与 `RegisterExternalObject`，支持为云存储实例配置 `direct_transfer`（默认 `false` 即服务器中转）。
+- `server/internal/gateway/native/router.go`：
+  - 新增 `PUT /api/v1/external-storages/{id}/transfer-mode`，并在 `POST/GET /api/v1/external-storages` 读写 `direct_transfer` 状态。
+  - 当目标外部存储开启客户端直传时，`POST /app/v1/backup/upload-init` 下发预签名 `upload_url` 与 `direct_upload: true`；`POST /app/v1/backup/commit` 支持登记客户端直传后的 `storage_node_id`；`GET /media/v1/assets/{id}/{variant}` 自动签发 302 重定向直链。
+- `server/internal/gateway/native/ui/index.html`、`myphoto.html` & `clients/mobile/lib/services/api_client.dart`：`meshimage-admin` 外部存储新建与概览页支持切换中转/直传模式，APK 与 `MyPhoto` 上传自动识别并执行客户端直传。
+- `server/internal/gateway/native/router_test.go` & `clients/mobile/test/api_client_test.dart`：新增中转与直传全流程单元测试。
+
+### 验证结果
+- `make test-server`、`make test-web` 与 `make build` 通过，已重启本地控制面并推送至 `dev` 分支。
+
+---
+
 ## 2026-12-01（全项目按钮与描述文案简约化重构）
 
 ### 变更内容
