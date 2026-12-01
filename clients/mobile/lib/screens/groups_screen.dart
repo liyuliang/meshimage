@@ -28,24 +28,24 @@ class _GroupsScreenState extends State<GroupsScreen> {
   @override
   Widget build(BuildContext context) {
     return CupertinoPageScaffold(
-      navigationBar: CupertinoNavigationBar(middle: Text(IOSTheme.tr('共享群组', 'Shared Groups'))),
+      navigationBar: CupertinoNavigationBar(middle: Text(IOSTheme.tr('群组', 'Groups'))),
       child: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
             CupertinoListSection.insetGrouped(
-              header: Text(IOSTheme.tr('创建零拷贝共享群组', 'Create Zero-Copy Shared Group')),
+              header: Text(IOSTheme.tr('新建群组', 'New Group')),
               children: [
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                   child: CupertinoTextField(
                     controller: _groupNameCtrl,
-                    placeholder: IOSTheme.tr('群组名称', 'Group Name'),
+                    placeholder: IOSTheme.tr('群组名称', 'Name'),
                     clearButtonMode: OverlayVisibilityMode.editing,
                   ),
                 ),
                 CupertinoListTile(
-                  title: Text(IOSTheme.tr('创建家庭群组', 'Create Group'), style: const TextStyle(color: CupertinoColors.activeBlue)),
+                  title: Text(IOSTheme.tr('创建群组', 'Create'), style: const TextStyle(color: CupertinoColors.activeBlue)),
                   trailing: const CupertinoListTileChevron(),
                   onTap: _createGroup,
                 ),

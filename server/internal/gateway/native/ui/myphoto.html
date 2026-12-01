@@ -238,9 +238,9 @@
       </div>
       <span id="userBadge" class="badge">未登录</span>
       <input id="uploadInput" type="file" accept="image/*,video/*" multiple class="hidden" onchange="handleWebUpload(this.files)" />
-      <button class="btn primary" onclick="document.getElementById('uploadInput').click()">上传照片/视频</button>
+      <button class="btn primary" onclick="document.getElementById('uploadInput').click()">上传</button>
       <button class="btn" onclick="loadGallery()">刷新</button>
-      <a id="adminLink" href="#" onclick="window.open(location.protocol+'//'+location.hostname+':8080/','_blank');return false;" class="btn ghost hidden">管理后台 (:8080)</a>
+      <a id="adminLink" href="#" onclick="window.open(location.protocol+'//'+location.hostname+':8080/','_blank');return false;" class="btn ghost hidden">管理</a>
       <button id="logoutBtn" class="btn danger hidden" onclick="logout()">退出</button>
     </div>
   </header>
@@ -248,15 +248,15 @@
   <div id="loginGate" class="unlock-gate">
     <div class="unlock-card">
       <div class="unlock-mark"></div>
-      <h1 class="unlock-title">MyPhoto 个人相册</h1>
-      <p class="unlock-sub">仅查看与管理本人在手机 APK 或网页端备份的照片与视频（普通用户默认 5 GB 空间）</p>
+      <h1 class="unlock-title">MyPhoto</h1>
+      <p class="unlock-sub">个人云相册</p>
       <div class="unlock-form">
-        <button class="btn primary" style="width:100%;justify-content:center;padding:10px" onclick="doLogtoLogin()">使用 Logto OIDC 登录</button>
-        <div style="font-size:11px;color:var(--text-faint);margin:4px 0">或使用本地账号密码登录</div>
+        <button class="btn primary" style="width:100%;justify-content:center;padding:10px" onclick="doLogtoLogin()">OIDC 登录</button>
+        <div style="font-size:11px;color:var(--text-faint);margin:4px 0">或</div>
         <input id="loginUser" type="text" placeholder="用户名" />
         <input id="loginPass" type="password" placeholder="密码" onkeydown="if(event.key==='Enter')doPasswordLogin()" />
         <div id="loginErr" class="unlock-err"></div>
-        <button class="btn" style="width:100%;justify-content:center;padding:9px" onclick="doPasswordLogin()">账号密码登录</button>
+        <button class="btn" style="width:100%;justify-content:center;padding:9px" onclick="doPasswordLogin()">登录</button>
       </div>
     </div>
   </div>
@@ -279,8 +279,8 @@
   <main class="gallery-wrap">
     <div id="galleryGrid" class="gallery-grid"></div>
     <div id="emptyState" class="empty-state hidden">
-      <div style="font-size:15px;font-weight:600;margin-bottom:6px">暂无备份的照片或视频</div>
-      <div style="font-size:12px;color:var(--text-faint)">请使用手机 MeshImage APK 自动备份，或点击右上角「上传照片/视频」</div>
+      <div style="font-size:15px;font-weight:600;margin-bottom:6px">暂无媒体</div>
+      <div style="font-size:12px;color:var(--text-faint)">使用 APK 备份或点击上传</div>
     </div>
   </main>
 
@@ -291,7 +291,7 @@
         <span id="lbMeta" style="margin-left:10px;font-size:12px;color:var(--text-dim)"></span>
       </div>
       <div style="display:flex;gap:8px">
-        <a id="lbDownload" class="btn" target="_blank" rel="noopener">下载原文件</a>
+        <a id="lbDownload" class="btn" target="_blank" rel="noopener">下载</a>
         <button class="btn danger" onclick="deleteCurrentLightbox()">删除</button>
         <button class="btn" onclick="closeLightbox()">关闭</button>
       </div>

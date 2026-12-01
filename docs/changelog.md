@@ -4,6 +4,17 @@
 
 ---
 
+## 2026-12-01（全项目按钮与描述文案简约化重构）
+
+### 变更内容
+- `clients/mobile/lib/screens/*`：精简移动客户端所有屏幕的按钮与提示文案（登录页、`MeshImage / 个人云相册`、`设置 / 保存 / 清除缓存 / 检查更新`、备份页 `手动上传 / 增量备份`、图库空态 `暂无备份 / 上传`、群组 `新建群组 / 创建`）。
+- `server/internal/gateway/native/ui/index.html`、`myphoto.html` & `clients/web/index.html`：精简 `meshimage-admin`、`MyPhoto` 与独立 Web 端的顶栏、导航、登录卡片、上传/下载/刷新/退出等按钮与引导文案。
+
+### 验证结果
+- `make test-server`、`make test-web` 与 `make build` 全部通过，本地控制面已重启并推送至 `dev` 分支。
+
+---
+
 ## 2026-12-01（APK 新增本地磁盘图片缓存机制及设置页缓存统计与清除缓存功能）
 
 ### 变更内容

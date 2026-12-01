@@ -254,12 +254,12 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
                             IOSTheme.brandMark(size: 50, radius: 14),
                             const SizedBox(height: 14),
                             Text(
-                              IOSTheme.tr('MeshImage 相册备份', 'MeshImage Cloud Album'),
+                              'MeshImage',
                               style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              IOSTheme.tr('登录你的分布式云相册账号，自动备份与管理照片视频', 'Sign in to back up and browse your cloud photos & videos'),
+                              IOSTheme.tr('个人云相册', 'Cloud Album'),
                               textAlign: TextAlign.center,
                               style: TextStyle(fontSize: 12, color: IOSTheme.textDim, height: 1.4),
                             ),
@@ -285,8 +285,8 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
                                     Expanded(
                                       child: Text(
                                         _serverUrl.isEmpty
-                                            ? IOSTheme.tr('尚未配置服务器（点此或右上角设置）', 'Server not set (tap here or Settings)')
-                                            : '${IOSTheme.tr('服务器', 'Server')}: $_serverUrl',
+                                            ? IOSTheme.tr('未配置服务器', 'No Server')
+                                            : _serverUrl,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(fontSize: 12, color: IOSTheme.textDim),
                                       ),
@@ -300,13 +300,13 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
                             _fieldBox(
                               label: IOSTheme.tr('用户名', 'Username'),
                               controller: _usernameCtrl,
-                              placeholder: IOSTheme.tr('admin 或普通用户名', 'Enter username'),
+                              placeholder: IOSTheme.tr('用户名', 'Username'),
                             ),
                             const SizedBox(height: 14),
                             _fieldBox(
                               label: IOSTheme.tr('密码', 'Password'),
                               controller: _passwordCtrl,
-                              placeholder: IOSTheme.tr('请输入账号密码', 'Enter password'),
+                              placeholder: IOSTheme.tr('密码', 'Password'),
                               obscureText: true,
                             ),
                             if (_error != null) ...[

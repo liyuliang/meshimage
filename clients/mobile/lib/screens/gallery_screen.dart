@@ -116,9 +116,9 @@ class _GalleryScreenState extends State<GalleryScreen> {
                       children: [
                         const Icon(CupertinoIcons.photo_on_rectangle, size: 42, color: IOSTheme.accentBlue),
                         const SizedBox(height: 12),
-                        Text(IOSTheme.tr('云端相册暂无备份', 'No Backed-up Photos Yet'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: IOSTheme.textPrimary)),
+                        Text(IOSTheme.tr('暂无备份', 'No Photos'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: IOSTheme.textPrimary)),
                         const SizedBox(height: 6),
-                        Text(IOSTheme.tr('下拉刷新，或点击下方按钮选择本地照片上传', 'Pull to refresh or select local photos to upload'), style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
+                        Text(IOSTheme.tr('下拉刷新或选择上传', 'Pull to refresh or upload'), style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
                         const SizedBox(height: 16),
                         CupertinoButton(
                           color: IOSTheme.accentBlue,
@@ -132,7 +132,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
                             );
                             if (uploaded != null && uploaded > 0) _sync();
                           },
-                          child: Text(IOSTheme.tr('选择照片 / 视频上传', 'Upload Photos / Videos'), style: const TextStyle(color: CupertinoColors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                          child: Text(IOSTheme.tr('上传', 'Upload'), style: const TextStyle(color: CupertinoColors.white, fontSize: 13, fontWeight: FontWeight.w600)),
                         ),
                       ],
                     ),

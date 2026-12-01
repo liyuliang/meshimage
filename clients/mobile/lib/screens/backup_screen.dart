@@ -90,12 +90,12 @@ class _BackupScreenState extends State<BackupScreen> {
           children: [
             CupertinoListSection.insetGrouped(
               backgroundColor: IOSTheme.bgBase,
-              header: Text(IOSTheme.tr('手机相册备份', 'Mobile Album Backup'), style: TextStyle(color: IOSTheme.textDim)),
+              header: Text(IOSTheme.tr('备份', 'Backup'), style: TextStyle(color: IOSTheme.textDim)),
               children: [
                 CupertinoListTile(
                   backgroundColor: IOSTheme.bgPanel,
-                  title: Text(IOSTheme.tr('手动选择照片 / 视频上传', 'Select Photos / Videos to Upload'), style: TextStyle(color: IOSTheme.textPrimary)),
-                  subtitle: Text(IOSTheme.tr('浏览手机相册并多选指定照片上传', 'Browse local gallery and pick items'), style: TextStyle(color: IOSTheme.textDim, fontSize: 12)),
+                  title: Text(IOSTheme.tr('手动上传', 'Manual Upload'), style: TextStyle(color: IOSTheme.textPrimary)),
+                  subtitle: Text(IOSTheme.tr('选择照片或视频', 'Pick photos or videos'), style: TextStyle(color: IOSTheme.textDim, fontSize: 12)),
                   trailing: const CupertinoListTileChevron(),
                   onTap: () {
                     Navigator.of(context).push(
@@ -107,7 +107,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 ),
                 CupertinoListTile(
                   backgroundColor: IOSTheme.bgPanel,
-                  title: Text(IOSTheme.tr('立即增量备份相册', 'Run Incremental Backup Now'), style: TextStyle(color: IOSTheme.textPrimary)),
+                  title: Text(IOSTheme.tr('增量备份', 'Auto Backup'), style: TextStyle(color: IOSTheme.textPrimary)),
                   subtitle: Text(_status, style: TextStyle(color: IOSTheme.textDim, fontSize: 12)),
                   trailing: _running
                       ? const CupertinoActivityIndicator()

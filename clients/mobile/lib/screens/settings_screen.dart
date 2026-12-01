@@ -140,7 +140,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: [
             CupertinoListSection.insetGrouped(
               backgroundColor: IOSTheme.bgBase,
-              header: Text(IOSTheme.tr('外观与语言', 'Appearance & Language'), style: TextStyle(color: IOSTheme.textDim)),
+              header: Text(IOSTheme.tr('外观与语言', 'Appearance'), style: TextStyle(color: IOSTheme.textDim)),
               children: [
                 CupertinoListTile(
                   backgroundColor: IOSTheme.bgPanel,
@@ -148,7 +148,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     IOSTheme.isDark ? CupertinoIcons.moon_fill : CupertinoIcons.sun_max_fill,
                     color: IOSTheme.accentBlue,
                   ),
-                  title: Text(IOSTheme.tr('主题模式', 'Theme'), style: TextStyle(color: IOSTheme.textPrimary)),
+                  title: Text(IOSTheme.tr('主题', 'Theme'), style: TextStyle(color: IOSTheme.textPrimary)),
                   additionalInfo: Text(
                     IOSTheme.isDark ? IOSTheme.tr('黑夜', 'Dark') : IOSTheme.tr('白天', 'Light'),
                     style: TextStyle(color: IOSTheme.textDim),
@@ -162,9 +162,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 CupertinoListTile(
                   backgroundColor: IOSTheme.bgPanel,
                   leading: const Icon(CupertinoIcons.globe, color: IOSTheme.accentBlue),
-                  title: Text(IOSTheme.tr('语言 / Language', 'Language / 语言'), style: TextStyle(color: IOSTheme.textPrimary)),
+                  title: Text(IOSTheme.tr('语言', 'Language'), style: TextStyle(color: IOSTheme.textPrimary)),
                   additionalInfo: Text(
-                    IOSTheme.isEn ? 'English' : '简体中文',
+                    IOSTheme.isEn ? 'English' : '中文',
                     style: TextStyle(color: IOSTheme.textDim),
                   ),
                   trailing: const CupertinoListTileChevron(),
@@ -174,12 +174,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             CupertinoListSection.insetGrouped(
               backgroundColor: IOSTheme.bgBase,
-              header: Text(IOSTheme.tr('服务器连接', 'Server Connection'), style: TextStyle(color: IOSTheme.textDim)),
+              header: Text(IOSTheme.tr('服务器', 'Server'), style: TextStyle(color: IOSTheme.textDim)),
               children: [
                 CupertinoListTile(
                   backgroundColor: IOSTheme.bgPanel,
                   leading: const Icon(CupertinoIcons.cloud, color: IOSTheme.accentBlue),
-                  title: Text(IOSTheme.tr('当前控制面地址', 'Control Plane URL'), style: TextStyle(color: IOSTheme.textPrimary)),
+                  title: Text(IOSTheme.tr('服务器地址', 'Server URL'), style: TextStyle(color: IOSTheme.textPrimary)),
                   subtitle: Text(widget.api.baseUrl, style: TextStyle(color: IOSTheme.textDim, fontSize: 12)),
                   trailing: const CupertinoListTileChevron(),
                   onTap: widget.onChangeServer,
@@ -188,7 +188,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   backgroundColor: IOSTheme.bgPanel,
                   leading: const Icon(CupertinoIcons.square_arrow_left, color: IOSTheme.dangerRed),
                   title: Text(
-                    IOSTheme.tr('退出登录 / 切换服务器', 'Sign Out / Switch Server'),
+                    IOSTheme.tr('退出 / 切换', 'Sign Out'),
                     style: const TextStyle(color: IOSTheme.dangerRed),
                   ),
                   onTap: widget.onChangeServer,
@@ -197,12 +197,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             CupertinoListSection.insetGrouped(
               backgroundColor: IOSTheme.bgBase,
-              header: Text(IOSTheme.tr('图片缓存', 'Image Cache'), style: TextStyle(color: IOSTheme.textDim)),
+              header: Text(IOSTheme.tr('缓存', 'Cache'), style: TextStyle(color: IOSTheme.textDim)),
               children: [
                 CupertinoListTile(
                   backgroundColor: IOSTheme.bgPanel,
                   leading: const Icon(CupertinoIcons.tray_full, color: IOSTheme.accentBlue),
-                  title: Text(IOSTheme.tr('已缓存图片与缩略图', 'Cached Photos & Thumbnails'), style: TextStyle(color: IOSTheme.textPrimary)),
+                  title: Text(IOSTheme.tr('图片缓存', 'Image Cache'), style: TextStyle(color: IOSTheme.textPrimary)),
                   subtitle: Text(_cacheInfo, style: TextStyle(color: IOSTheme.textDim, fontSize: 12)),
                   trailing: CupertinoButton(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -213,7 +213,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: _clearingCache
                         ? const CupertinoActivityIndicator(radius: 8)
                         : Text(
-                            IOSTheme.tr('清除缓存', 'Clear Cache'),
+                            IOSTheme.tr('清除缓存', 'Clear'),
                             style: const TextStyle(color: IOSTheme.dangerRed, fontSize: 12, fontWeight: FontWeight.w600),
                           ),
                   ),
@@ -222,7 +222,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             CupertinoListSection.insetGrouped(
               backgroundColor: IOSTheme.bgBase,
-              header: Text(IOSTheme.tr('应用更新', 'App Update'), style: TextStyle(color: IOSTheme.textDim)),
+              header: Text(IOSTheme.tr('更新', 'Update'), style: TextStyle(color: IOSTheme.textDim)),
               children: [
                 CupertinoListTile(
                   backgroundColor: IOSTheme.bgPanel,
