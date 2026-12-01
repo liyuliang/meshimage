@@ -36,3 +36,10 @@
    - `bin/downloads/meshimage-android.apk`（及 `bin/downloads/meshimage-android.apk.meta.json`）
    - `bin/meshimage-web.zip`
 3. **安全检查**：严禁将 `config.yaml`、`*.local.yaml`、`.env` 或任何含密钥的文件打入 Release 附件。
+
+## 4. CI 触发规则（“要 ci” 即合并到主分支）
+
+- 当用户明确表示「**要 ci**」（或「ci」/「触发 ci」）时，**必须**执行以下流程：
+  1. 确认当前分支（如 `dev`）已提交并推送；
+  2. 将当前分支合并到主分支（存在 `master` 分支则合并到 `master`，否则合并到 `main`）并推送至远端，以触发 GitHub Actions CI（[`.github/workflows/release.yml`](./.github/workflows/release.yml)）执行全量测试与多端构建发布；
+  3. 推送完成后切回原工作分支，继续开发并汇报结果。

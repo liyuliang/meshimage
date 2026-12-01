@@ -4,6 +4,29 @@
 
 ---
 
+## 2026-12-01（全量同步文档与 AGENTS.md：补齐 Phase 7 路线图、目录结构、架构与变更记录）
+
+### 变更内容
+- `AGENTS.md`：新增第 4 条「CI 触发规则」——当用户说「要 ci」时，自动将当前分支合并到主分支（`master` / `main`）并推送以触发 GitHub Actions CI，随后切回原工作分支。
+- `docs/roadmap.md`：新增 Phase 7 / Task 7，记录默认 1GB 本地存储节点（`default-local-1gb`）、`deploy/k8s/` + `Dockerfile` 容器化与 TLS Ingress 部署、APK 内置 WebView Logto OIDC、登录前设置与更新、白天/黑夜主题与中英文切换、持久化签名等成果。
+- `docs/structure.md`：补充 `Dockerfile`、数据库迁移 `004_user_tier_region_storage.sql` 及 `clients/mobile/` 完整模块树（`oidc_service.dart`、`pre_login_settings_screen.dart`、双主题与双语 `ios_theme.dart`、Android WebView OIDC 与持久化签名）。
+- `docs/architecture.md`：补充默认 1GB 存储节点、用户级别/单一外部存储绑定调度约束及 `:8080`/`meshimage-admin` 与 `:8081`/`MyPhoto` 双端口隔离架构说明。
+
+### 验证结果
+- 已核对近期所有提交记录并完成 `docs/` 全量对齐，提交并推送至 `dev` 分支。
+
+---
+
+## 2026-12-01（AGENTS.md 新增「要 ci」合并主分支触发 CI 规则）
+
+### 变更内容
+- `AGENTS.md`：新增第 4 条规则——当用户说「要 ci」时，自动将当前工作分支合并到主分支（`master` / `main`）并推送以触发 GitHub Actions CI 构建发布，随后切回原工作分支。
+
+### 验证结果
+- 已提交并推送至 `dev` 分支。
+
+---
+
 ## 2026-12-01（APK 首页右上角新增白天/黑夜主题切换与中英文切换按钮）
 
 ### 变更内容

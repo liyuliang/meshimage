@@ -44,7 +44,7 @@ meshimage/
 │   │   │   └── trash/                  # 软删除回收站与避开 OSS 60 天违约金的延迟物理销毁
 │   │   │
 │   │   └── store/                      # [模块] 元数据持久化层 (PostgreSQL / SQLite)
-│   │       ├── migrations/             # 建表迁移脚本（nodes/objects/media_assets/configs/policies 等）
+│   │       ├── migrations/             # 建表迁移脚本（001..004: nodes/objects/media_assets/configs/oidc/tier_region_storage）
 │   │       └── repo/                   # 各模块数据访问实现
 │   │
 │   └── agent/                          # [模块] Storage Agent 专用实现（独立于控制面）
@@ -54,9 +54,14 @@ meshimage/
 │       └── scrubber/                   # 定时本地静默坏块校验 (SHA-256 Scrubbing)
 │
 ├── clients/                            # 【客户端】（多端按平台拆分，共享端侧核心逻辑）
-│   ├── mobile/                         # 移动端相册备份 App（Flutter Cupertino iOS 风格 + 原生桥接）
-│   │   ├── pubspec.yaml                # Flutter 工程配置（cupertino_icons / photo_manager / http / crypto）
-│   │   ├── lib/                        # main.dart、theme/ios_theme.dart、services/api_client.dart、screens/(gallery/asset_viewer/groups/backup)
+│   ├── mobile/                         # 移动端相册备份 App（Flutter 暗/亮双主题 + 中英文切换 + 原生桥接）
+│   │   ├── pubspec.yaml                # Flutter 工程配置（cupertino_icons / photo_manager / http / crypto / shared_preferences）
+│   │   ├── lib/
+│   │   │   ├── main.dart               # 应用入口、主题/语言响应式根容器与会话持久化
+│   │   │   ├── theme/ios_theme.dart    # CloudShelf Design System 黑夜/白天双主题与中英双语(tr)控制
+│   │   │   ├── services/               # api_client.dart / hot_update.dart / oidc_service.dart (PKCE)
+│   │   │   └── screens/                # server_setup / pre_login_settings / gallery / asset_viewer / groups / backup / local_picker
+│   │   ├── android/                    # 内置全屏 WebView OIDC、FileProvider 后台静默更新、持久化 Release 签名
 │   │   ├── test/                       # Flutter 单元测试 (api_client_test.dart)
 │   │   └── native-bridge/              # iOS (PhotoKitBridge.swift) / Android (MediaStoreBridge.kt) 原生相册参考实现
 │   │
@@ -84,6 +89,7 @@ meshimage/
 │   ├── roadmap.md
 │   └── structure.md
 │
-├── AGENTS.md                           # 项目级开发规范（每次对话自动加载）
+├── AGENTS.md                           # 项目级开发规范（每次对话自动加载，含 docs 留痕、Release 与「要 ci」规则）
+├── Dockerfile                          # 控制面多阶段容器构建镜像（内置 Web UI 与默认 1GB 存储节点目录）
 ├── Makefile                            # 统一测试、构建与产出物打包入口（输出至 bin/）
 └── .gitignore

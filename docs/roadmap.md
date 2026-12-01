@@ -99,3 +99,14 @@
   - `MyPhoto`（`:8081` / `GET /`）：独立端口部署的普通用户专属个人云相册端，仅暴露个人相册/媒体接口（管理接口返回 404），支持 5 GB 空间进度条与照片/视频在线管理。
 - [x] **CI/CD 与版本校验**：
   - 禁止本地构建 APK，统一由 GitHub Actions 自动构建并发布至 GitHub Releases；服务端 `/api/v1/app/update` 基于 GitHub Releases `.meta.json` 做 SemVer 版本号大小比较。
+
+---
+
+## 6. Phase 7 开箱即用默认存储、K8s 部署与移动客户端体验升级（✅ 100% Done）
+
+### Task 7：默认 1GB 本地存储节点、Kubernetes 部署与 APK 全流程打磨
+- [x] **默认内置 1GB 本地存储节点**：控制面启动时默认注册 `default-local-1gb`（`1 GB`，基于 `localcache`，目录默认 `./data/local-storage-1gb`），纳入 10s 心跳保活循环，确保未配置外部存储或节点时仍可开箱上传。
+- [x] **Kubernetes 部署体系（`deploy/k8s/` & `Dockerfile`）**：提供 Namespace、ConfigMap/Secret、PostgreSQL 16 StatefulSet、双端口隔离 Service（`meshimage-admin:8080` & `myphoto:8081`）、TLS Ingress 及 `1Gi` `emptyDir` 挂载清单。
+- [x] **移动端 APK 认证、更新与界面体验升级**：
+  - **内置全屏 WebView Logto OIDC**：在 Android `MainActivity` 中通过内置全屏暗色 WebView 完成 Logto Authorization Code + PKCE 登录并拦截自定义 Scheme 回调（`meshimage://oidc-callback` / `ltd.kutu.meshimage://callback`），全程无需跳转外部浏览器。
+  - **登录前设置、前置校验与后台静默更新**：首页右上角提供 **白天/黑夜主题切换**、**中英文切换** 与 **「设置」** 入口（独立配置服务器地址并支持登录前检查/后台下载安装 APK）；点击「登录」先在本地校验用户名/密码非空；CI 使用持久化 GitHub Secrets Keystore 签名确保无缝覆盖更新。
