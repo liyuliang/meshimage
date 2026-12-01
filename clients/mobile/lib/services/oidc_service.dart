@@ -66,9 +66,18 @@ class OidcService {
       resource: resource,
     );
 
-    final callbackRaw = await _channel.invokeMethod<String>('launchOidcAuth', {
-      'url': authUrl.toString(),
-    });
+    String? callbackRaw;
+    try {
+      callbackRaw = await _channel.invokeMethod<String>('launchOidcAuth', {
+        'url': authUrl.toString(),
+        'redirectUri': redirectUri,
+      });
+    } on PlatformException catch (e) {
+      if (e.code == 'CANCELLED') {
+        throw Exception('已取消登录');
+      }
+      throw Exception(e.message ?? e.code);
+    }
     if (callbackRaw == null || callbackRaw.isEmpty) {
       throw Exception('未收到 OIDC 回调');
     }

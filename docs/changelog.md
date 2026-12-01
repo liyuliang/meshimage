@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-01（APK 内置全屏 WebView 完成 Logto OIDC 登录，无需跳转外部浏览器）
+
+### 变更内容
+- `clients/mobile/android/app/src/main/kotlin/com/example/meshimage_mobile/MainActivity.kt` & `lib/services/oidc_service.dart`：将 `launchOidcAuth` 由 `Intent.ACTION_VIEW` 跳转外部浏览器重构为应用内置全屏暗色 WebView 登录弹窗（支持加载进度条、Cookie/DOM Storage 与取消回调），自动拦截 `meshimage://oidc-callback` 授权码并在 APK 内直接完成认证登录。
+
+### 验证结果
+- 已推送 `main` 触发 GitHub Actions CI 执行 `flutter test` 并自动构建发布新版 APK。
+
+---
+
 ## 2026-12-01（APK 登录页右上角增加「设置」入口与登录前更新 APK 功能）
 
 ### 变更内容
