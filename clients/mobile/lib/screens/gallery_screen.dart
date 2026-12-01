@@ -50,7 +50,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
       child: CustomScrollView(
         slivers: [
           CupertinoSliverNavigationBar(
-            largeTitle: const Text('图库'),
+            largeTitle: Text(IOSTheme.tr('图库', 'Photos')),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -115,9 +115,9 @@ class _GalleryScreenState extends State<GalleryScreen> {
                       children: [
                         const Icon(CupertinoIcons.photo_on_rectangle, size: 42, color: IOSTheme.accentBlue),
                         const SizedBox(height: 12),
-                        const Text('云端相册暂无备份', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: IOSTheme.textPrimary)),
+                        Text(IOSTheme.tr('云端相册暂无备份', 'No Backed-up Photos Yet'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: IOSTheme.textPrimary)),
                         const SizedBox(height: 6),
-                        const Text('下拉刷新，或点击下方按钮选择本地照片上传', style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
+                        Text(IOSTheme.tr('下拉刷新，或点击下方按钮选择本地照片上传', 'Pull to refresh or select local photos to upload'), style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
                         const SizedBox(height: 16),
                         CupertinoButton(
                           color: IOSTheme.accentBlue,
@@ -131,7 +131,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
                             );
                             if (uploaded != null && uploaded > 0) _sync();
                           },
-                          child: const Text('选择照片 / 视频上传', style: TextStyle(color: CupertinoColors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                          child: Text(IOSTheme.tr('选择照片 / 视频上传', 'Upload Photos / Videos'), style: const TextStyle(color: CupertinoColors.white, fontSize: 13, fontWeight: FontWeight.w600)),
                         ),
                       ],
                     ),
@@ -174,7 +174,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                   fit: BoxFit.cover,
                                   errorBuilder: (_, __, ___) => Container(
                                     color: IOSTheme.bgElev,
-                                    child: const Icon(CupertinoIcons.photo, color: IOSTheme.textFaint),
+                                    child: Icon(CupertinoIcons.photo, color: IOSTheme.textFaint),
                                   ),
                                 ),
                               ),

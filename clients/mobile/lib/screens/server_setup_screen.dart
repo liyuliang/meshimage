@@ -80,20 +80,20 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
     final uname = _usernameCtrl.text.trim();
     final pwd = _passwordCtrl.text;
     if (uname.isEmpty && pwd.isEmpty) {
-      setState(() => _error = '请输入用户名和密码');
+      setState(() => _error = IOSTheme.tr('请输入用户名和密码', 'Please enter username and password'));
       return;
     }
     if (uname.isEmpty) {
-      setState(() => _error = '请输入用户名');
+      setState(() => _error = IOSTheme.tr('请输入用户名', 'Please enter username'));
       return;
     }
     if (pwd.isEmpty) {
-      setState(() => _error = '请输入密码');
+      setState(() => _error = IOSTheme.tr('请输入密码', 'Please enter password'));
       return;
     }
     final normalized = normalizeServerUrl(_serverUrl);
     if (normalized.isEmpty) {
-      setState(() => _error = '请先点击右上角「设置」配置控制面服务器地址');
+      setState(() => _error = IOSTheme.tr('请先点击右上角「设置」配置控制面服务器地址', 'Please tap Settings above to set the server URL'));
       return;
     }
     setState(() {
@@ -105,11 +105,11 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
           .get(Uri.parse('$normalized/healthz'))
           .timeout(const Duration(seconds: 6));
       if (res.statusCode >= 300) {
-        throw Exception('服务器返回 HTTP ${res.statusCode}');
+        throw Exception('HTTP ${res.statusCode}');
       }
       await widget.onConnected(normalized, uname, pwd);
     } catch (e) {
-      setState(() => _error = '连接失败 ($normalized): $e');
+      setState(() => _error = '${IOSTheme.tr('连接失败', 'Connection failed')} ($normalized): $e');
     } finally {
       if (mounted) setState(() => _checking = false);
     }
@@ -118,7 +118,7 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
   Future<void> _connectOIDC() async {
     final normalized = normalizeServerUrl(_serverUrl);
     if (normalized.isEmpty) {
-      setState(() => _error = '请先点击右上角「设置」配置控制面服务器地址');
+      setState(() => _error = IOSTheme.tr('请先点击右上角「设置」配置控制面服务器地址', 'Please tap Settings above to set the server URL'));
       return;
     }
     if (widget.onConnectedOIDC == null) return;
@@ -131,11 +131,11 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
           .get(Uri.parse('$normalized/healthz'))
           .timeout(const Duration(seconds: 6));
       if (res.statusCode >= 300) {
-        throw Exception('服务器返回 HTTP ${res.statusCode}');
+        throw Exception('HTTP ${res.statusCode}');
       }
       await widget.onConnectedOIDC!(normalized);
     } catch (e) {
-      setState(() => _error = 'Logto OIDC 登录失败 ($normalized): $e');
+      setState(() => _error = '${IOSTheme.tr('Logto OIDC 登录失败', 'Logto OIDC login failed')} ($normalized): $e');
     } finally {
       if (mounted) setState(() => _checking = false);
     }
@@ -151,13 +151,13 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontSize: 12, color: IOSTheme.textDim, fontWeight: FontWeight.w500)),
+        Text(label, style: TextStyle(fontSize: 12, color: IOSTheme.textDim, fontWeight: FontWeight.w500)),
         const SizedBox(height: 6),
         CupertinoTextField(
           controller: controller,
           placeholder: placeholder,
-          placeholderStyle: const TextStyle(color: IOSTheme.textFaint, fontSize: 13),
-          style: const TextStyle(color: IOSTheme.textPrimary, fontSize: 14),
+          placeholderStyle: TextStyle(color: IOSTheme.textFaint, fontSize: 13),
+          style: TextStyle(color: IOSTheme.textPrimary, fontSize: 14),
           obscureText: obscureText,
           keyboardType: keyboardType,
           autocorrect: false,
@@ -169,6 +169,28 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _topActionPill({
+    required IconData icon,
+    required String label,
+    required VoidCallback onPressed,
+  }) {
+    return CupertinoButton(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      minSize: 30,
+      color: IOSTheme.bgElev,
+      borderRadius: BorderRadius.circular(20),
+      onPressed: onPressed,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: IOSTheme.textPrimary),
+          const SizedBox(width: 4),
+          Text(label, style: TextStyle(fontSize: 12, color: IOSTheme.textPrimary, fontWeight: FontWeight.w500)),
+        ],
+      ),
     );
   }
 
@@ -201,152 +223,162 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
                 Positioned(
                   top: 8,
                   right: 12,
-                  child: CupertinoButton(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    color: IOSTheme.bgElev,
-                    borderRadius: BorderRadius.circular(20),
-                    onPressed: _openSettings,
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(CupertinoIcons.gear, size: 17, color: IOSTheme.textPrimary),
-                        SizedBox(width: 5),
-                        Text('设置', style: TextStyle(fontSize: 13, color: IOSTheme.textPrimary)),
-                      ],
-                    ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _topActionPill(
+                        icon: IOSTheme.isDark ? CupertinoIcons.sun_max_fill : CupertinoIcons.moon_fill,
+                        label: IOSTheme.isDark ? IOSTheme.tr('白天', 'Light') : IOSTheme.tr('黑夜', 'Dark'),
+                        onPressed: IOSTheme.toggleDarkMode,
+                      ),
+                      const SizedBox(width: 6),
+                      _topActionPill(
+                        icon: CupertinoIcons.globe,
+                        label: IOSTheme.isEn ? '中文' : 'EN',
+                        onPressed: IOSTheme.toggleLanguage,
+                      ),
+                      const SizedBox(width: 6),
+                      _topActionPill(
+                        icon: CupertinoIcons.gear,
+                        label: IOSTheme.tr('设置', 'Settings'),
+                        onPressed: _openSettings,
+                      ),
+                    ],
                   ),
                 ),
                 Center(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 52, 20, 24),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 400),
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(24, 30, 24, 24),
-                    decoration: BoxDecoration(
-                      color: IOSTheme.bgElev,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: IOSTheme.border, width: 1),
-                      boxShadow: [
-                        BoxShadow(
-                          color: CupertinoColors.black.withOpacity(0.38),
-                          blurRadius: 28,
-                          offset: const Offset(0, 10),
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IOSTheme.brandMark(size: 50, radius: 14),
-                        const SizedBox(height: 14),
-                        const Text(
-                          'MeshImage 相册备份',
-                          style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
-                        ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          '连接你的分布式云相册控制面（支持局域网 IP 与域名）',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 12, color: IOSTheme.textDim, height: 1.4),
-                        ),
-                        const SizedBox(height: 12),
-                        GestureDetector(
-                          onTap: _openSettings,
-                          child: Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: IOSTheme.bgBase,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: IOSTheme.borderStrong, width: 0.8),
+                    padding: const EdgeInsets.fromLTRB(20, 56, 20, 24),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 400),
+                      child: Container(
+                        padding: const EdgeInsets.fromLTRB(24, 30, 24, 24),
+                        decoration: BoxDecoration(
+                          color: IOSTheme.bgElev,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: IOSTheme.border, width: 1),
+                          boxShadow: [
+                            BoxShadow(
+                              color: CupertinoColors.black.withOpacity(IOSTheme.isDark ? 0.38 : 0.1),
+                              blurRadius: 28,
+                              offset: const Offset(0, 10),
                             ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  _serverUrl.isEmpty ? CupertinoIcons.exclamationmark_circle : CupertinoIcons.checkmark_seal_fill,
-                                  size: 14,
-                                  color: _serverUrl.isEmpty ? IOSTheme.archiveAmber : IOSTheme.okGreen,
+                          ],
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IOSTheme.brandMark(size: 50, radius: 14),
+                            const SizedBox(height: 14),
+                            Text(
+                              IOSTheme.tr('MeshImage 相册备份', 'MeshImage Cloud Album'),
+                              style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              IOSTheme.tr('登录你的分布式云相册账号，自动备份与管理照片视频', 'Sign in to back up and browse your cloud photos & videos'),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 12, color: IOSTheme.textDim, height: 1.4),
+                            ),
+                            const SizedBox(height: 12),
+                            GestureDetector(
+                              onTap: _openSettings,
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: IOSTheme.bgBase,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: IOSTheme.borderStrong, width: 0.8),
                                 ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    _serverUrl.isEmpty ? '尚未配置服务器（点此或右上角设置）' : '服务器: $_serverUrl',
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 12, color: IOSTheme.textDim),
-                                  ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      _serverUrl.isEmpty ? CupertinoIcons.exclamationmark_circle : CupertinoIcons.checkmark_seal_fill,
+                                      size: 14,
+                                      color: _serverUrl.isEmpty ? IOSTheme.archiveAmber : IOSTheme.okGreen,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        _serverUrl.isEmpty
+                                            ? IOSTheme.tr('尚未配置服务器（点此或右上角设置）', 'Server not set (tap here or Settings)')
+                                            : '${IOSTheme.tr('服务器', 'Server')}: $_serverUrl',
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(fontSize: 12, color: IOSTheme.textDim),
+                                      ),
+                                    ),
+                                    Icon(CupertinoIcons.chevron_right, size: 13, color: IOSTheme.textFaint),
+                                  ],
                                 ),
-                                const Icon(CupertinoIcons.chevron_right, size: 13, color: IOSTheme.textFaint),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        _fieldBox(
-                          label: '用户名',
-                          controller: _usernameCtrl,
-                          placeholder: 'admin 或普通用户名',
-                        ),
-                        const SizedBox(height: 14),
-                        _fieldBox(
-                          label: '密码',
-                          controller: _passwordCtrl,
-                          placeholder: '请输入账号密码',
-                          obscureText: true,
-                        ),
-                        if (_error != null) ...[
-                          const SizedBox(height: 12),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: IOSTheme.dangerRed.withOpacity(0.12),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: IOSTheme.dangerRed.withOpacity(0.4)),
-                            ),
-                            child: Text(
-                              _error!,
-                              style: const TextStyle(color: IOSTheme.dangerRed, fontSize: 12),
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 20),
-                        SizedBox(
-                          width: double.infinity,
-                          child: CupertinoButton(
-                            color: IOSTheme.accentBlue,
-                            borderRadius: BorderRadius.circular(8),
-                            padding: const EdgeInsets.symmetric(vertical: 13),
-                            onPressed: _checking ? null : _connect,
-                            child: _checking
-                                ? const CupertinoActivityIndicator(color: CupertinoColors.white)
-                                : const Text(
-                                    '登录',
-                                    style: TextStyle(color: CupertinoColors.white, fontWeight: FontWeight.w600, fontSize: 15),
-                                  ),
-                          ),
-                        ),
-                        if (widget.onConnectedOIDC != null) ...[
-                          const SizedBox(height: 10),
-                          SizedBox(
-                            width: double.infinity,
-                            child: CupertinoButton(
-                              color: IOSTheme.bgHover,
-                              borderRadius: BorderRadius.circular(8),
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              onPressed: _checking ? null : _connectOIDC,
-                              child: const Text(
-                                'OIDC登录',
-                                style: TextStyle(color: IOSTheme.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
                               ),
                             ),
-                          ),
-                        ],
-                      ],
+                            const SizedBox(height: 16),
+                            _fieldBox(
+                              label: IOSTheme.tr('用户名', 'Username'),
+                              controller: _usernameCtrl,
+                              placeholder: IOSTheme.tr('admin 或普通用户名', 'Enter username'),
+                            ),
+                            const SizedBox(height: 14),
+                            _fieldBox(
+                              label: IOSTheme.tr('密码', 'Password'),
+                              controller: _passwordCtrl,
+                              placeholder: IOSTheme.tr('请输入账号密码', 'Enter password'),
+                              obscureText: true,
+                            ),
+                            if (_error != null) ...[
+                              const SizedBox(height: 12),
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: IOSTheme.dangerRed.withOpacity(0.12),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: IOSTheme.dangerRed.withOpacity(0.4)),
+                                ),
+                                child: Text(
+                                  _error!,
+                                  style: const TextStyle(color: IOSTheme.dangerRed, fontSize: 12),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 20),
+                            SizedBox(
+                              width: double.infinity,
+                              child: CupertinoButton(
+                                color: IOSTheme.accentBlue,
+                                borderRadius: BorderRadius.circular(8),
+                                padding: const EdgeInsets.symmetric(vertical: 13),
+                                onPressed: _checking ? null : _connect,
+                                child: _checking
+                                    ? const CupertinoActivityIndicator(color: CupertinoColors.white)
+                                    : Text(
+                                        IOSTheme.tr('登录', 'Sign In'),
+                                        style: const TextStyle(color: CupertinoColors.white, fontWeight: FontWeight.w600, fontSize: 15),
+                                      ),
+                              ),
+                            ),
+                            if (widget.onConnectedOIDC != null) ...[
+                              const SizedBox(height: 10),
+                              SizedBox(
+                                width: double.infinity,
+                                child: CupertinoButton(
+                                  color: IOSTheme.bgHover,
+                                  borderRadius: BorderRadius.circular(8),
+                                  padding: const EdgeInsets.symmetric(vertical: 12),
+                                  onPressed: _checking ? null : _connectOIDC,
+                                  child: Text(
+                                    IOSTheme.tr('OIDC登录', 'OIDC Sign In'),
+                                    style: TextStyle(color: IOSTheme.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
                 ),
               ],
             ),

@@ -4,6 +4,19 @@
 
 ---
 
+## 2026-12-01（APK 首页右上角新增白天/黑夜主题切换与中英文切换按钮）
+
+### 变更内容
+- `clients/mobile/lib/theme/ios_theme.dart` & `main.dart`：新增响应式白天/黑夜双主题（Light / Dark）与中英文切换（`IOSTheme.tr`），并通过 `SharedPreferences` 持久化保存用户偏好，全局即时刷新所有页面。
+- `clients/mobile/lib/screens/server_setup_screen.dart`：在首页右上角「设置」按钮旁新增「白天 / 黑夜」主题切换按钮与「中 / EN」语言切换按钮。
+- `clients/mobile/lib/screens/pre_login_settings_screen.dart`、`gallery_screen.dart`、`groups_screen.dart`、`backup_screen.dart`：适配双主题颜色令牌与中英文双语文案。
+- `clients/mobile/test/api_client_test.dart`：新增主题与语言切换持久化单元测试。
+
+### 验证结果
+- 已推送至 `dev` 分支并同步更新变更日志。
+
+---
+
 ## 2026-12-01（调整登录校验顺序：发起请求前优先检查用户名与密码非空）
 
 ### 变更内容

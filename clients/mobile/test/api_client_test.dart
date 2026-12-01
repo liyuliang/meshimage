@@ -7,6 +7,7 @@ import 'package:meshimage_mobile/screens/server_setup_screen.dart';
 import 'package:meshimage_mobile/services/api_client.dart';
 import 'package:meshimage_mobile/services/hot_update.dart';
 import 'package:meshimage_mobile/services/oidc_service.dart';
+import 'package:meshimage_mobile/theme/ios_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -94,5 +95,25 @@ void main() {
     expect(url.toString(), contains('https://iam.kutu.ltd/oidc/auth?'));
     expect(url.queryParameters['redirect_uri'], OidcService.redirectUri);
     expect(url.queryParameters['code_challenge_method'], 'S256');
+  });
+
+  test('IOSTheme toggles light/dark theme and bilingual locale with persistence', () async {
+    SharedPreferences.setMockInitialValues({});
+    await IOSTheme.loadPreferences();
+    expect(IOSTheme.isDark, true);
+    expect(IOSTheme.isEn, false);
+    expect(IOSTheme.tr('设置', 'Settings'), '设置');
+
+    await IOSTheme.toggleDarkMode();
+    await IOSTheme.toggleLanguage();
+    expect(IOSTheme.isDark, false);
+    expect(IOSTheme.isEn, true);
+    expect(IOSTheme.tr('设置', 'Settings'), 'Settings');
+
+    IOSTheme.darkMode.value = true;
+    IOSTheme.isEnglish.value = false;
+    await IOSTheme.loadPreferences();
+    expect(IOSTheme.isDark, false);
+    expect(IOSTheme.isEn, true);
   });
 }

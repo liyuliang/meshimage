@@ -38,6 +38,7 @@ class _MeshImageAppState extends State<MeshImageApp> {
   }
 
   Future<void> _loadSavedServer() async {
+    await IOSTheme.loadPreferences();
     final prefs = await SharedPreferences.getInstance();
     final savedUrl = prefs.getString(_keyUrl);
     final savedUid = prefs.getInt(_keyUserId) ?? 1;
@@ -104,61 +105,75 @@ class _MeshImageAppState extends State<MeshImageApp> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_loaded) {
-      return CupertinoApp(
-        theme: IOSTheme.buildTheme(),
-        home: const CupertinoPageScaffold(
-          child: Center(child: CupertinoActivityIndicator()),
-        ),
-      );
-    }
+    return ListenableBuilder(
+      listenable: Listenable.merge([IOSTheme.darkMode, IOSTheme.isEnglish]),
+      builder: (context, _) {
+        if (!_loaded) {
+          return CupertinoApp(
+            theme: IOSTheme.buildTheme(),
+            home: const CupertinoPageScaffold(
+              child: Center(child: CupertinoActivityIndicator()),
+            ),
+          );
+        }
 
-    if (_api == null) {
-      return CupertinoApp(
-        title: 'MeshImage',
-        theme: IOSTheme.buildTheme(),
-        home: ServerSetupScreen(
-          initialUrl: _serverUrl ?? '',
-          initialUsername: _username,
-          onConnected: _saveAndConnect,
-          onConnectedOIDC: _saveAndConnectOIDC,
-          onServerUrlSaved: _saveServerUrlOnly,
-        ),
-      );
-    }
+        if (_api == null) {
+          return CupertinoApp(
+            title: 'MeshImage',
+            theme: IOSTheme.buildTheme(),
+            home: ServerSetupScreen(
+              initialUrl: _serverUrl ?? '',
+              initialUsername: _username,
+              onConnected: _saveAndConnect,
+              onConnectedOIDC: _saveAndConnectOIDC,
+              onServerUrlSaved: _saveServerUrlOnly,
+            ),
+          );
+        }
 
-    return CupertinoApp(
-      title: 'MeshImage',
-      theme: IOSTheme.buildTheme(),
-      home: CupertinoTabScaffold(
-        tabBar: CupertinoTabBar(
-          backgroundColor: const Color(0xEB151822),
-          activeColor: IOSTheme.accentBlue,
-          inactiveColor: IOSTheme.textFaint,
-          border: const Border(top: BorderSide(color: IOSTheme.border, width: 0.8)),
-          items: const [
-            BottomNavigationBarItem(icon: Icon(CupertinoIcons.photo_on_rectangle), label: '图库'),
-            BottomNavigationBarItem(icon: Icon(CupertinoIcons.person_2_fill), label: '群组'),
-            BottomNavigationBarItem(icon: Icon(CupertinoIcons.cloud_upload), label: '备份与设置'),
-          ],
-        ),
-        tabBuilder: (context, index) {
-          switch (index) {
-            case 0:
-              return CupertinoTabView(builder: (_) => GalleryScreen(api: _api!, userId: _userId));
-            case 1:
-              return CupertinoTabView(builder: (_) => GroupsScreen(api: _api!, userId: _userId));
-            default:
-              return CupertinoTabView(
-                builder: (_) => BackupScreen(
-                  api: _api!,
-                  userId: _userId,
-                  onChangeServer: _resetServer,
+        return CupertinoApp(
+          title: 'MeshImage',
+          theme: IOSTheme.buildTheme(),
+          home: CupertinoTabScaffold(
+            tabBar: CupertinoTabBar(
+              backgroundColor: IOSTheme.barBackground,
+              activeColor: IOSTheme.accentBlue,
+              inactiveColor: IOSTheme.textFaint,
+              border: Border(top: BorderSide(color: IOSTheme.border, width: 0.8)),
+              items: [
+                BottomNavigationBarItem(
+                  icon: const Icon(CupertinoIcons.photo_on_rectangle),
+                  label: IOSTheme.tr('图库', 'Photos'),
                 ),
-              );
-          }
-        },
-      ),
+                BottomNavigationBarItem(
+                  icon: const Icon(CupertinoIcons.person_2_fill),
+                  label: IOSTheme.tr('群组', 'Groups'),
+                ),
+                BottomNavigationBarItem(
+                  icon: const Icon(CupertinoIcons.cloud_upload),
+                  label: IOSTheme.tr('备份与设置', 'Backup'),
+                ),
+              ],
+            ),
+            tabBuilder: (context, index) {
+              switch (index) {
+                case 0:
+                  return CupertinoTabView(builder: (_) => GalleryScreen(api: _api!, userId: _userId));
+                case 1:
+                  return CupertinoTabView(builder: (_) => GroupsScreen(api: _api!, userId: _userId));
+                default:
+                  return CupertinoTabView(
+                    builder: (_) => BackupScreen(
+                      api: _api!,
+                      userId: _userId,
+                      onChangeServer: _resetServer,
+                    ),
+                  );
+              }
+            },
+          ),
+        );
+      },
     );
   }
 }
