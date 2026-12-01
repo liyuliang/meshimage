@@ -330,11 +330,22 @@ void main() {
       'id': 21,
       'original_filename': 'old_photo.jpg',
       'media_type': 'photo',
+      'mime_type': 'image/jpeg',
+      'width': 4032,
+      'height': 3024,
+      'duration_ms': 0,
+      'primary_object_hash': 'abc123def456',
+      'device_id': 'Pixel-9',
       'captured_at': '2021-03-10T12:00:00Z',
       'uploaded_at': '2026-12-02T00:00:00Z',
     });
     expect(asset.hasCapturedTime, isTrue);
     expect(asset.displayTime.toUtc().year, 2021);
     expect(asset.displayTime.toUtc().month, 3);
+    expect(asset.mimeType, 'image/jpeg');
+    expect(asset.width, 4032);
+    expect(asset.height, 3024);
+    expect(asset.primaryObjectHash, 'abc123def456');
+    expect(asset.deviceId, 'Pixel-9');
   });
 }

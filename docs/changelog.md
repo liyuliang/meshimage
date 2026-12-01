@@ -4,6 +4,22 @@
 
 ---
 
+## 2026-12-02（APK 图库移除搜索与编辑，新增详情元信息弹窗）
+
+### 变更内容
+- `clients/mobile/lib/services/api_client.dart`：
+  - `MediaAsset` 补充解析 `asset_category`、`mime_type`、`width`、`height`、`duration_ms`、`primary_object_hash`、`device_id`、`archive_after_at` 元信息字段。
+- `clients/mobile/lib/widgets/asset_metadata_sheet.dart`（新增）：
+  - 新增 `showAssetMetadataSheet` 详情弹窗组件，展示文件名、创建时间、上传时间、媒体类型/MIME、分辨率、视频时长、文件大小、存储层级、设备来源与 SHA-256 哈希。
+- `clients/mobile/lib/screens/gallery_screen.dart` & `asset_viewer_screen.dart`：
+  - 移除图库顶部搜索框及网格/预览页的重命名（编辑）功能；长按菜单与大图预览右上角均改为提供「详情（Info）」入口，同时保留「删除 / 多选批量删除」。
+- `clients/mobile/test/api_client_test.dart`：补充 `MediaAsset.fromJson` 完整元信息字段解析断言。
+
+### 验证结果
+- 已检查 `git grep` 与变更差异并推送 `dev` 分支（Windows 本地未安装 Flutter SDK，`flutter test` 与 APK 编译将在合入 `main` 后由 GitHub Actions CI 执行）。
+
+---
+
 ## 2026-12-02（APK 上传保留图片/视频文件原始创建时间并以创建时间展示）
 
 ### 变更内容

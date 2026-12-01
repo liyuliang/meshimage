@@ -3,6 +3,7 @@ import '../services/api_client.dart';
 import '../services/media_cache.dart';
 import '../services/media_metadata.dart';
 import '../theme/ios_theme.dart';
+import '../widgets/asset_metadata_sheet.dart';
 import '../widgets/cached_media_image.dart';
 
 class AssetViewerScreen extends StatefulWidget {
@@ -46,50 +47,6 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
       setState(() => _statusMsg = '${IOSTheme.tr('解冻失败', 'Restore failed')}: $e');
     } finally {
       setState(() => _restoring = false);
-    }
-  }
-
-  Future<void> _renameAsset() async {
-    final ctrl = TextEditingController(text: _asset.originalFilename);
-    final newName = await showCupertinoDialog<String>(
-      context: context,
-      builder: (dlgCtx) => CupertinoAlertDialog(
-        title: Text(IOSTheme.tr('重命名', 'Rename')),
-        content: Padding(
-          padding: const EdgeInsets.only(top: 10),
-          child: CupertinoTextField(
-            controller: ctrl,
-            autofocus: true,
-            placeholder: IOSTheme.tr('文件名', 'Filename'),
-          ),
-        ),
-        actions: [
-          CupertinoDialogAction(
-            child: Text(IOSTheme.tr('取消', 'Cancel')),
-            onPressed: () => Navigator.of(dlgCtx).pop(),
-          ),
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            child: Text(IOSTheme.tr('保存', 'Save')),
-            onPressed: () => Navigator.of(dlgCtx).pop(ctrl.text.trim()),
-          ),
-        ],
-      ),
-    );
-    if (newName == null || newName.isEmpty || newName == _asset.originalFilename) return;
-    try {
-      final updated = await widget.api.updateAsset(
-        assetId: _asset.id,
-        actorId: widget.userId,
-        originalFilename: newName,
-      );
-      if (!mounted) return;
-      setState(() {
-        _asset = updated;
-        _mutated = true;
-      });
-    } catch (e) {
-      if (mounted) setState(() => _statusMsg = e.toString());
     }
   }
 
@@ -164,8 +121,8 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
               CupertinoButton(
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 minSize: 28,
-                onPressed: _renameAsset,
-                child: const Icon(CupertinoIcons.pencil, color: CupertinoColors.white, size: 20),
+                onPressed: () => showAssetMetadataSheet(context, _asset),
+                child: const Icon(CupertinoIcons.info_circle, color: CupertinoColors.white, size: 20),
               ),
               CupertinoButton(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
