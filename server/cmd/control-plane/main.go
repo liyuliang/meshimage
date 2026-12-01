@@ -158,14 +158,22 @@ func main() {
 		}
 	}
 
-	// If no storage nodes or external storages are configured, start an embedded 1GB local fallback storage node.
-	if len(nodes.List()) == 0 {
+	// Always register a built-in 1GB local storage node on the control plane by default (unless explicitly disabled).
+	if os.Getenv("MESHIMAGE_DISABLE_DEFAULT_LOCAL_NODE") != "true" {
 		const fallbackQuotaBytes int64 = 1 * 1024 * 1024 * 1024
 		localDir := envOr("MESHIMAGE_LOCAL_STORAGE_DIR", "./data/local-storage-1gb")
 		if localDrv, err := localcache.New(localDir, fallbackQuotaBytes); err != nil {
 			log.Printf("warn: init default 1GB local storage node failed: %v", err)
 		} else {
 			const fallbackID = "default-local-1gb"
+			var usedBytes int64
+			if h, hErr := localDrv.ProbeHealth(context.Background()); hErr == nil {
+				usedBytes = h.UsedBytes
+			}
+			freeBytes := fallbackQuotaBytes - usedBytes
+			if freeBytes < 0 {
+				freeBytes = 0
+			}
 			nodes.Register(node.Node{
 				ID:         fallbackID,
 				Name:       "Default Local Storage (1GB)",
@@ -175,12 +183,13 @@ func main() {
 				Endpoint:   "local://" + localDir,
 				DiskType:   node.DiskSSD,
 				TotalBytes: fallbackQuotaBytes,
-				FreeBytes:  fallbackQuotaBytes,
+				UsedBytes:  usedBytes,
+				FreeBytes:  freeBytes,
 				MaxBWMbps:  500,
 			})
 			svc.RegisterDriver(fallbackID, localDrv)
 			cloudDrivers[fallbackID] = localDrv
-			log.Printf("[INIT] no nodes or external storages configured; started default 1GB local storage node (%s, dir=%s)", fallbackID, localDir)
+			log.Printf("[INIT] registered default 1GB local storage node (%s, dir=%s, used=%d)", fallbackID, localDir, usedBytes)
 		}
 	}
 
