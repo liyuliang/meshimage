@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-01（修复 Flutter media_cache.dart 缺少 foundation.dart 导入导致的 CI 编译失败）
+
+### 变更内容
+- `clients/mobile/lib/services/media_cache.dart`：补充 `package:flutter/foundation.dart` 导入以提供 `ValueNotifier`，修复 GitHub Actions CI Run #21（`flutter test`）编译失败问题。
+
+### 验证结果
+- 已推送 `dev` 并合入 `main` 重新触发 GitHub Actions CI。
+
+---
+
 ## 2026-12-01（外部存储支持按实例切换「服务器中转 / 客户端直传」模式）
 
 ### 变更内容
