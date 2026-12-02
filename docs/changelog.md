@@ -4,6 +4,25 @@
 
 ---
 
+## 2026-12-02（APK/Web UI 全面升级、专用传输中心与断点续传、选图时间倒序及点击放大预览勾选）
+
+### 变更内容
+- **服务端断点续传（`HTTP Range` + 分片续传）**：
+  - `server/internal/control/migrator/service.go` & `server/internal/gateway/native/{transfers.go,router.go}`：新增 `GetObjectRange` 与 `serveObjectWithRange`，为 `/media/v1/assets/{id}/{variant}` 与 `/api/v1/objects/{hash}` 提供 `Accept-Ranges: bytes` 及 `206 Partial Content` 分段下载；新增 `/app/v1/backup/chunks/{init,{index},complete}` 服务端分片断点续传接口。
+- **APK 专用传输管理与断点续传**：
+  - `clients/mobile/lib/services/transfer_manager.dart`、`api_client.dart`、`screens/transfers_screen.dart`：新增持久化 `TransferManager` 与底部「传输」页，实时显示上传/下载进度百分比、已传字节、分片进度与速率，支持暂停、分片续传上传及 `Range` 断点续传下载；大图预览与长按菜单均支持加入下载队列。
+- **APK 设备选图倒序与放大预览后再勾选**：
+  - `clients/mobile/lib/screens/local_picker_screen.dart` & `backup_screen.dart`：强制按创建拍摄时间倒序（`OrderOption(type: OrderOptionType.createDate, asc: false)` + 客户端二次排序）显示手机图片与视频；列表保留右上角快捷勾选圆点，同时点击缩略图进入可缩放全屏预览（支持左右滑切换与底部直接勾选）。
+- **APK UI 全面美化 & MyPhoto Web 端同步升级**：
+  - `clients/mobile/lib/theme/ios_theme.dart`、`main.dart`、`gallery_screen.dart`、`albums_screen.dart`、`groups_screen.dart`：统一 CloudShelf + iOS Photos 视觉规范（圆角卡片、浅色阴影、渐变主按钮、叠加蒙层相册封面与共享相册入口），底部导航整合为「图片 / 相册 / 传输 / 备份 / 设置」。
+  - `server/internal/gateway/native/ui/myphoto.html`：将 APK 全部设计同步应用到 MyPhoto Web 端，支持浅色/深色主题切换、「图片」（年月日时间线 + 右侧拖拽游标）、「相册」（8 大分类组 + 地点聚合）、「群组」、「传输中心」（分片上传 & Range 下载断点续传）及「设置」（个人信息 + 配额条 + 架构说明），并内置浏览器端 EXIF/分辨率/时间/GPS 解析与「详情」弹窗。
+- `server/internal/gateway/native/router_test.go` & `clients/mobile/test/api_client_test.dart`：新增 `TestChunkedResumableUploadAndRangeDownload` 及移动端 `TransferManager` 断点续传上传/下载测试。
+
+### 验证结果
+- 已执行 `make test-server && make build`（服务端 Go 测试与二进制/Web 构建通过；Windows 本地无 Flutter SDK，`flutter test` 与 APK 打包待合入 `main` 由 GitHub Actions CI 执行）。
+
+---
+
 ## 2026-12-02（修复 media_metadata.dart 可空 LatLng 编译报错）
 
 ### 变更内容

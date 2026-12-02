@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import '../services/api_client.dart';
 import '../services/media_cache.dart';
 import '../services/media_metadata.dart';
+import '../services/transfer_manager.dart';
 import '../theme/ios_theme.dart';
 import '../widgets/asset_metadata_sheet.dart';
 import '../widgets/cached_media_image.dart';
@@ -118,6 +119,17 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              CupertinoButton(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                minSize: 28,
+                onPressed: () async {
+                  await TransferManager.instance.enqueueDownload(api: widget.api, asset: _asset);
+                  if (mounted) {
+                    setState(() => _statusMsg = IOSTheme.tr('已加入传输队列（支持断点续传）', 'Added to Transfers'));
+                  }
+                },
+                child: const Icon(CupertinoIcons.arrow_down_to_line, color: CupertinoColors.white, size: 19),
+              ),
               CupertinoButton(
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 minSize: 28,

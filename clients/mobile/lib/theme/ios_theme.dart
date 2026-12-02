@@ -107,15 +107,76 @@ class IOSTheme {
     required Widget child,
     EdgeInsets padding = const EdgeInsets.all(16),
     Color? color,
+    double radius = 16,
   }) {
     return Container(
       padding: padding,
       decoration: BoxDecoration(
         color: color ?? bgPanel,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: border, width: 1),
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: border, width: 0.9),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: const Color(0xFF0F172A).withOpacity(0.05),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ],
       ),
       child: child,
+    );
+  }
+
+  static Widget primaryGradientButton({
+    required String label,
+    required VoidCallback? onPressed,
+    IconData? icon,
+    bool busy = false,
+  }) {
+    final disabled = onPressed == null || busy;
+    return GestureDetector(
+      onTap: disabled ? null : onPressed,
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 150),
+        opacity: disabled ? 0.55 : 1.0,
+        child: Container(
+          height: 46,
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [accentBlue, accentPurple],
+            ),
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: [
+              BoxShadow(
+                color: accentBlue.withOpacity(0.32),
+                blurRadius: 14,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (busy)
+                const CupertinoActivityIndicator(color: CupertinoColors.white)
+              else if (icon != null) ...[
+                Icon(icon, color: CupertinoColors.white, size: 17),
+                const SizedBox(width: 8),
+              ],
+              if (!busy)
+                Text(
+                  label,
+                  style: const TextStyle(color: CupertinoColors.white, fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

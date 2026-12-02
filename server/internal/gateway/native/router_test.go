@@ -3,6 +3,8 @@ package native
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -881,5 +883,127 @@ func TestMyPhotoMetadataAndSmartCategories(t *testing.T) {
 	}
 	if counts["selfie"] != 1 || counts["people"] != 1 || counts["location"] != 1 || counts["idcard"] != 1 || counts["document"] != 1 {
 		t.Fatalf("unexpected smart album category counts: %+v", counts)
+	}
+}
+
+func TestChunkedResumableUploadAndRangeDownload(t *testing.T) {
+	t.Setenv("MESHIMAGE_CHUNK_DIR", t.TempDir())
+	appSvc := album.NewService()
+	_, alice, _ := appSvc.EnsureInitialAdmin("alice-chunk", "pass-chunk", album.DefaultUserQuotaBytes)
+	nodes := node.NewManager()
+	lc, err := localcache.New(t.TempDir(), 50*1024*1024)
+	if err != nil {
+		t.Fatalf("localcache: %v", err)
+	}
+	nodes.Register(node.Node{
+		ID: "local-chunk-1", RoleMode: node.RoleStorageOnly, DriverType: "LOCAL_CACHE",
+		Region: "local", DiskType: node.DiskSSD,
+		TotalBytes: 50 * 1024 * 1024, FreeBytes: 50 * 1024 * 1024, MaxBWMbps: 1000,
+	})
+	mig := migrator.NewService(nodes, scheduler.Config{})
+	mig.RegisterDriver("local-chunk-1", lc)
+
+	srv := httptest.NewServer(NewRouterWithOptions(RouterOptions{
+		Nodes:       nodes,
+		Migrator:    mig,
+		App:         appSvc,
+		RequireAuth: true,
+	}))
+	defer srv.Close()
+
+	b, _ := json.Marshal(map[string]string{"username": "alice-chunk", "password": "pass-chunk"})
+	lResp, _ := http.Post(srv.URL+"/app/v1/auth/login", "application/json", bytes.NewReader(b))
+	var lOut struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(lResp.Body).Decode(&lOut)
+	_ = lResp.Body.Close()
+
+	// Payload slightly > 64KB (min chunk size = 64KB) so we test 2 chunks cleanly
+	payload := bytes.Repeat([]byte("MESHIMAGE_CHUNK_TEST_"), 4000) // 84,000 bytes
+	sum := sha256.Sum256(payload)
+	objHash := hex.EncodeToString(sum[:])
+
+	initBody, _ := json.Marshal(map[string]any{
+		"owner_id":     alice.ID,
+		"object_hash":  objHash,
+		"content_type": "image/jpeg",
+		"size_bytes":   len(payload),
+		"chunk_size":   65536,
+	})
+	initReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/app/v1/backup/chunks/init", bytes.NewReader(initBody))
+	initReq.Header.Set("Authorization", "Bearer "+lOut.Token)
+	initResp, err := http.DefaultClient.Do(initReq)
+	if err != nil || initResp.StatusCode != http.StatusOK {
+		t.Fatalf("chunks/init failed: err=%v resp=%v", err, initResp)
+	}
+	var cInit struct {
+		UploadID    string `json:"upload_id"`
+		ChunkSize   int    `json:"chunk_size"`
+		TotalChunks int    `json:"total_chunks"`
+	}
+	_ = json.NewDecoder(initResp.Body).Decode(&cInit)
+	_ = initResp.Body.Close()
+	if cInit.TotalChunks != 2 || cInit.UploadID == "" {
+		t.Fatalf("expected 2 chunks, got %+v", cInit)
+	}
+
+	// Upload chunk 0 only, then simulate client resume by calling chunks/init again
+	put0, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/app/v1/backup/chunks/%s/0", srv.URL, cInit.UploadID), bytes.NewReader(payload[:cInit.ChunkSize]))
+	put0.Header.Set("Authorization", "Bearer "+lOut.Token)
+	r0, _ := http.DefaultClient.Do(put0)
+	if r0.StatusCode != http.StatusOK {
+		t.Fatalf("put chunk 0 failed: %d", r0.StatusCode)
+	}
+	_ = r0.Body.Close()
+
+	// Resume init must report chunk 0 already uploaded
+	resReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/app/v1/backup/chunks/init", bytes.NewReader(initBody))
+	resReq.Header.Set("Authorization", "Bearer "+lOut.Token)
+	resResp, _ := http.DefaultClient.Do(resReq)
+	var cRes struct {
+		UploadedChunks []int `json:"uploaded_chunks"`
+	}
+	_ = json.NewDecoder(resResp.Body).Decode(&cRes)
+	_ = resResp.Body.Close()
+	if len(cRes.UploadedChunks) != 1 || cRes.UploadedChunks[0] != 0 {
+		t.Fatalf("expected resumed chunk [0], got %+v", cRes.UploadedChunks)
+	}
+
+	// Upload remaining chunk 1 and complete
+	put1, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/app/v1/backup/chunks/%s/1", srv.URL, cInit.UploadID), bytes.NewReader(payload[cInit.ChunkSize:]))
+	put1.Header.Set("Authorization", "Bearer "+lOut.Token)
+	r1, _ := http.DefaultClient.Do(put1)
+	_ = r1.Body.Close()
+
+	compReq, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/app/v1/backup/chunks/%s/complete", srv.URL, cInit.UploadID), nil)
+	compReq.Header.Set("Authorization", "Bearer "+lOut.Token)
+	compResp, err := http.DefaultClient.Do(compReq)
+	if err != nil || compResp.StatusCode != http.StatusCreated {
+		t.Fatalf("complete failed: err=%v resp=%v", err, compResp)
+	}
+	_ = compResp.Body.Close()
+
+	// Commit asset and test HTTP 206 Range download on /media/v1/assets/1/original
+	cmBody, _ := json.Marshal(map[string]any{
+		"owner_id": alice.ID, "media_type": "photo", "mime_type": "image/jpeg",
+		"original_filename": "resumable.jpg", "primary_object_hash": objHash, "size_bytes": len(payload),
+	})
+	cmReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/app/v1/backup/commit", bytes.NewReader(cmBody))
+	cmReq.Header.Set("Authorization", "Bearer "+lOut.Token)
+	cmResp, _ := http.DefaultClient.Do(cmReq)
+	_ = cmResp.Body.Close()
+
+	rngReq, _ := http.NewRequest(http.MethodGet, srv.URL+"/media/v1/assets/1/original", nil)
+	rngReq.Header.Set("Authorization", "Bearer "+lOut.Token)
+	rngReq.Header.Set("Range", "bytes=100-199")
+	rngResp, err := http.DefaultClient.Do(rngReq)
+	if err != nil || rngResp.StatusCode != http.StatusPartialContent {
+		t.Fatalf("expected 206 Partial Content, got err=%v resp=%v", err, rngResp)
+	}
+	part, _ := io.ReadAll(rngResp.Body)
+	_ = rngResp.Body.Close()
+	if !bytes.Equal(part, payload[100:200]) {
+		t.Fatalf("range slice mismatch: len=%d", len(part))
 	}
 }

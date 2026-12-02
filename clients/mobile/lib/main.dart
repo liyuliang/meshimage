@@ -3,11 +3,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/albums_screen.dart';
 import 'screens/backup_screen.dart';
 import 'screens/gallery_screen.dart';
-import 'screens/groups_screen.dart';
 import 'screens/server_setup_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/transfers_screen.dart';
 import 'services/api_client.dart';
 import 'services/oidc_service.dart';
+import 'services/transfer_manager.dart';
 import 'theme/ios_theme.dart';
 
 void main() {
@@ -52,6 +53,7 @@ class _MeshImageAppState extends State<MeshImageApp> {
       _username = savedName;
       if (_serverUrl != null && savedToken.isNotEmpty) {
         _api = MeshImageApiClient(baseUrl: _serverUrl!, token: savedToken);
+        TransferManager.instance.ensureInitialized(_api);
       }
       _loaded = true;
     });
@@ -136,53 +138,80 @@ class _MeshImageAppState extends State<MeshImageApp> {
         return CupertinoApp(
           title: 'MyPhoto',
           theme: IOSTheme.buildTheme(),
-          home: CupertinoTabScaffold(
-            tabBar: CupertinoTabBar(
-              backgroundColor: IOSTheme.barBackground,
-              activeColor: IOSTheme.accentBlue,
-              inactiveColor: IOSTheme.textFaint,
-              border: Border(top: BorderSide(color: IOSTheme.border, width: 0.8)),
-              items: [
-                BottomNavigationBarItem(
-                  icon: const Icon(CupertinoIcons.photo_on_rectangle),
-                  label: IOSTheme.tr('图片', 'Photos'),
-                ),
-                BottomNavigationBarItem(
-                  icon: const Icon(CupertinoIcons.rectangle_stack_fill),
-                  label: IOSTheme.tr('相册', 'Albums'),
-                ),
-                BottomNavigationBarItem(
-                  icon: const Icon(CupertinoIcons.person_2_fill),
-                  label: IOSTheme.tr('群组', 'Groups'),
-                ),
-                BottomNavigationBarItem(
-                  icon: const Icon(CupertinoIcons.cloud_upload),
-                  label: IOSTheme.tr('备份', 'Backup'),
-                ),
-                BottomNavigationBarItem(
-                  icon: const Icon(CupertinoIcons.gear),
-                  label: IOSTheme.tr('设置', 'Settings'),
-                ),
-              ],
-            ),
-            tabBuilder: (context, index) {
-              switch (index) {
-                case 0:
-                  return CupertinoTabView(builder: (_) => GalleryScreen(api: _api!, userId: _userId));
-                case 1:
-                  return CupertinoTabView(builder: (_) => AlbumsScreen(api: _api!, userId: _userId));
-                case 2:
-                  return CupertinoTabView(builder: (_) => GroupsScreen(api: _api!, userId: _userId));
-                case 3:
-                  return CupertinoTabView(builder: (_) => BackupScreen(api: _api!, userId: _userId));
-                default:
-                  return CupertinoTabView(
-                    builder: (_) => SettingsScreen(
-                      api: _api!,
-                      onChangeServer: _resetServer,
+          home: ListenableBuilder(
+            listenable: TransferManager.instance,
+            builder: (context, _) {
+              final activeTransfers = TransferManager.instance.activeCount;
+              return CupertinoTabScaffold(
+                tabBar: CupertinoTabBar(
+                  backgroundColor: IOSTheme.barBackground,
+                  activeColor: IOSTheme.accentBlue,
+                  inactiveColor: IOSTheme.textFaint,
+                  border: Border(top: BorderSide(color: IOSTheme.border, width: 0.8)),
+                  items: [
+                    BottomNavigationBarItem(
+                      icon: const Icon(CupertinoIcons.photo_on_rectangle),
+                      label: IOSTheme.tr('图片', 'Photos'),
                     ),
-                  );
-              }
+                    BottomNavigationBarItem(
+                      icon: const Icon(CupertinoIcons.rectangle_stack_fill),
+                      label: IOSTheme.tr('相册', 'Albums'),
+                    ),
+                    BottomNavigationBarItem(
+                      icon: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          const Icon(CupertinoIcons.arrow_up_arrow_down_circle),
+                          if (activeTransfers > 0)
+                            Positioned(
+                              right: -8,
+                              top: -3,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: IOSTheme.accentBlue,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  '$activeTransfers',
+                                  style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: CupertinoColors.white),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      label: IOSTheme.tr('传输', 'Transfers'),
+                    ),
+                    BottomNavigationBarItem(
+                      icon: const Icon(CupertinoIcons.cloud_upload),
+                      label: IOSTheme.tr('备份', 'Backup'),
+                    ),
+                    BottomNavigationBarItem(
+                      icon: const Icon(CupertinoIcons.gear),
+                      label: IOSTheme.tr('设置', 'Settings'),
+                    ),
+                  ],
+                ),
+                tabBuilder: (context, index) {
+                  switch (index) {
+                    case 0:
+                      return CupertinoTabView(builder: (_) => GalleryScreen(api: _api!, userId: _userId));
+                    case 1:
+                      return CupertinoTabView(builder: (_) => AlbumsScreen(api: _api!, userId: _userId));
+                    case 2:
+                      return CupertinoTabView(builder: (_) => TransfersScreen(api: _api!));
+                    case 3:
+                      return CupertinoTabView(builder: (_) => BackupScreen(api: _api!, userId: _userId));
+                    default:
+                      return CupertinoTabView(
+                        builder: (_) => SettingsScreen(
+                          api: _api!,
+                          onChangeServer: _resetServer,
+                        ),
+                      );
+                  }
+                },
+              );
             },
           ),
         );

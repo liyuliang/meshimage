@@ -3,6 +3,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import '../services/api_client.dart';
 import '../services/media_cache.dart';
+import '../services/transfer_manager.dart';
 import '../theme/ios_theme.dart';
 import '../widgets/asset_metadata_sheet.dart';
 import '../widgets/cached_media_image.dart';
@@ -49,14 +50,17 @@ class _GalleryScreenState extends State<GalleryScreen> {
   String _activeTimeLabel = '';
   Timer? _bubbleHideTimer;
 
-  static const double _gridPadding = 6.0;
-  static const double _gridSpacing = 3.0;
-  static const double _headerHeight = 36.0;
+  static const double _gridPadding = 4.0;
+  static const double _gridSpacing = 2.0;
+  static const double _headerHeight = 40.0;
 
   @override
   void initState() {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
+    TransferManager.instance.onAnyUploadCompleted = () {
+      if (mounted) _sync();
+    };
     _sync();
   }
 
@@ -245,6 +249,13 @@ class _GalleryScreenState extends State<GalleryScreen> {
       builder: (sheetCtx) => CupertinoActionSheet(
         title: Text(asset.originalFilename),
         actions: [
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(sheetCtx).pop();
+              TransferManager.instance.enqueueDownload(api: widget.api, asset: asset);
+            },
+            child: Text(IOSTheme.tr('下载原图', 'Download')),
+          ),
           CupertinoActionSheetAction(
             onPressed: () {
               Navigator.of(sheetCtx).pop();
