@@ -367,17 +367,17 @@ void main() {
     expect(pngMeta.albumGroup, 'document');
 
     // 2. Smart album category matching across all 8 MyPhoto groups
-    expect(
-      MediaAsset.fromJson({
-        'id': 1,
-        'original_filename': 'IMG_1.JPG',
-        'media_type': 'photo',
-        'album_group': 'selfie',
-        'latitude': 31.2304,
-        'longitude': 121.4737,
-      }).matchesAlbumCategory('location'),
-      isTrue,
-    );
+    final locAsset = MediaAsset.fromJson({
+      'id': 1,
+      'original_filename': 'IMG_1.JPG',
+      'media_type': 'photo',
+      'album_group': 'selfie',
+      'location': '上海市',
+      'exif_json': jsonEncode({'latitude': 31.2304, 'longitude': 121.4737}),
+    });
+    expect(locAsset.matchesAlbumCategory('location'), isTrue);
+    expect(locAsset.hasCoordinates, isTrue);
+    expect(locAsset.displayCoordinates, contains('31.230400, 121.473700'));
     expect(
       MediaAsset.fromJson({
         'id': 2,

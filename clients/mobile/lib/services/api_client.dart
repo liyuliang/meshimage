@@ -129,8 +129,22 @@ class MediaAsset {
     final arch = (json['archive_after_at'] ?? json['ArchiveAfterAt'] ?? '') as String;
     final latRaw = json['latitude'] ?? json['Latitude'];
     final lngRaw = json['longitude'] ?? json['Longitude'];
-    final lat = latRaw is num ? latRaw.toDouble() : null;
-    final lng = lngRaw is num ? lngRaw.toDouble() : null;
+    var lat = latRaw is num ? latRaw.toDouble() : null;
+    var lng = lngRaw is num ? lngRaw.toDouble() : null;
+    final exifStr = (json['exif_json'] ?? json['ExifJSON'] ?? '') as String;
+    if ((lat == null || lng == null) && exifStr.isNotEmpty && exifStr != '{}') {
+      try {
+        final decoded = jsonDecode(exifStr);
+        if (decoded is Map) {
+          final eLat = decoded['latitude'];
+          final eLng = decoded['longitude'];
+          if (eLat is num && eLng is num) {
+            lat ??= eLat.toDouble();
+            lng ??= eLng.toDouble();
+          }
+        }
+      } catch (_) {}
+    }
     return MediaAsset(
       id: (json['id'] ?? json['ID'] ?? 0) as int,
       originalFilename: (json['original_filename'] ?? json['OriginalFilename'] ?? '') as String,
@@ -147,7 +161,7 @@ class MediaAsset {
       location: (json['location'] ?? json['Location'] ?? '') as String,
       latitude: lat,
       longitude: lng,
-      exifJson: (json['exif_json'] ?? json['ExifJSON'] ?? '') as String,
+      exifJson: exifStr,
       albumGroup: (json['album_group'] ?? json['AlbumGroup'] ?? 'camera') as String,
       isScreenshot: (json['is_screenshot'] ?? json['IsScreenshot'] ?? false) as bool,
       pairedVideoHash: (json['paired_video_hash'] ?? json['PairedVideoHash'] ?? '') as String,
@@ -160,13 +174,19 @@ class MediaAsset {
     );
   }
 
-  bool get hasLocation =>
-      location.trim().isNotEmpty ||
-      (latitude != null && longitude != null && (latitude!.abs() > 0.0001 || longitude!.abs() > 0.0001));
+  bool get hasCoordinates =>
+      latitude != null && longitude != null && (latitude!.abs() > 0.0001 || longitude!.abs() > 0.0001);
+
+  bool get hasLocation => location.trim().isNotEmpty || hasCoordinates;
+
+  String get displayCoordinates {
+    if (!hasCoordinates) return '';
+    return '${latitude!.toStringAsFixed(6)}, ${longitude!.toStringAsFixed(6)} (${formatCoordinates(latitude!, longitude!)})';
+  }
 
   String get displayLocation {
     if (location.trim().isNotEmpty) return location.trim();
-    if (latitude != null && longitude != null && (latitude!.abs() > 0.0001 || longitude!.abs() > 0.0001)) {
+    if (hasCoordinates) {
       return formatCoordinates(latitude!, longitude!);
     }
     return '';

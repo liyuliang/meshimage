@@ -4,6 +4,20 @@
 
 ---
 
+## 2026-12-02（APK 图片详情增加地理坐标展示）
+
+### 变更内容
+- `clients/mobile/lib/services/api_client.dart`：
+  - `MediaAsset.fromJson` 支持从顶层 `latitude` / `longitude` 及 `exif_json` 兜底提取经纬度，并新增 `hasCoordinates` 与 `displayCoordinates`（展示十进制度数与 `°N/°S, °E/°W` 经纬度格式）。
+- `clients/mobile/lib/widgets/asset_metadata_sheet.dart`：
+  - 详情弹窗在「地点」下方新增「地理坐标（Coordinates）」展示行，清晰呈现媒体文件的经纬度坐标。
+- `clients/mobile/test/api_client_test.dart`：补充 `displayCoordinates` 与 `exif_json` 坐标兜底解析单元测试。
+
+### 验证结果
+- 已提交并推送至 `dev` 分支（Windows 本地未安装 Flutter SDK，`flutter test` 与 APK 编译将在合入 `main` 后由 GitHub Actions CI 执行）。
+
+---
+
 ## 2026-12-02（MeshImage 基座与 MyPhoto 应用解耦、全量媒体选择、全元信息解析及「图片/相册」双栏拆分）
 
 ### 变更内容

@@ -92,6 +92,10 @@ Future<void> showAssetMetadataSheet(BuildContext context, MediaAsset asset) {
       IOSTheme.tr('地点', 'Location'),
       asset.displayLocation.isNotEmpty ? asset.displayLocation : '-',
     ),
+    MapEntry(
+      IOSTheme.tr('地理坐标', 'Coordinates'),
+      asset.displayCoordinates.isNotEmpty ? asset.displayCoordinates : '-',
+    ),
     MapEntry(IOSTheme.tr('相册分类', 'Album'), _albumGroupLabel(asset.albumGroup)),
     if (cameraText.isNotEmpty)
       MapEntry(IOSTheme.tr('拍摄设备', 'Camera'), cameraText),
