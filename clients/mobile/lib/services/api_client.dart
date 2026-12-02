@@ -487,10 +487,115 @@ class MeshImageApiClient {
   }
 
   Map<String, String> authHeaders() => _headers(json: false);
+  Map<String, String> jsonHeaders() => _headers(json: true);
+  http.Client get rawClient => _http;
+  String get cleanBaseUrl => _cleanBase;
+
+  Future<Map<String, dynamic>> uploadInit({
+    required String hash,
+    required String contentType,
+    required int sizeBytes,
+    String region = '',
+    int replicas = 2,
+  }) async {
+    final initRes = await _http.post(
+      Uri.parse('$_cleanBase/app/v1/backup/upload-init'),
+      headers: _headers(),
+      body: jsonEncode({
+        'region': region,
+        'replicas': replicas,
+        'object_hash': hash,
+        'content_type': contentType,
+        'size_bytes': sizeBytes,
+      }),
+    );
+    if (initRes.statusCode >= 300) throw Exception('uploadInit failed: ${initRes.statusCode}');
+    return jsonDecode(initRes.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> initChunkUpload({
+    required int userId,
+    required String objectHash,
+    required String contentType,
+    required int sizeBytes,
+    int chunkSize = 512 * 1024,
+  }) async {
+    final res = await _http.post(
+      Uri.parse('$_cleanBase/app/v1/backup/chunks/init'),
+      headers: _headers(),
+      body: jsonEncode({
+        'owner_id': userId,
+        'object_hash': objectHash,
+        'content_type': contentType,
+        'size_bytes': sizeBytes,
+        'chunk_size': chunkSize,
+      }),
+    );
+    if (res.statusCode >= 300) throw Exception('initChunkUpload failed: ${res.statusCode}');
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> putChunk({
+    required String uploadId,
+    required int index,
+    required Uint8List chunk,
+  }) async {
+    final res = await _http.put(
+      Uri.parse('$_cleanBase/app/v1/backup/chunks/$uploadId/$index'),
+      headers: _headers(json: false)..['Content-Type'] = 'application/octet-stream',
+      body: chunk,
+    );
+    if (res.statusCode >= 300) throw Exception('putChunk failed: ${res.statusCode}');
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> completeChunkUpload({required String uploadId}) async {
+    final res = await _http.post(
+      Uri.parse('$_cleanBase/app/v1/backup/chunks/$uploadId/complete'),
+      headers: _headers(),
+    );
+    if (res.statusCode >= 300) throw Exception('completeChunkUpload failed: ${res.statusCode}');
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  }
+
+  Future<void> commitBackupAsset(Map<String, dynamic> payload) async {
+    final commitRes = await _http.post(
+      Uri.parse('$_cleanBase/app/v1/backup/commit'),
+      headers: _headers(),
+      body: jsonEncode(payload),
+    );
+    if (commitRes.statusCode >= 300) {
+      throw Exception('commit failed: ${commitRes.statusCode} ${commitRes.body}');
+    }
+  }
 
   String mediaUrl(int assetId, {String variant = 'thumb_sm'}) {
     final base = '$_cleanBase/media/v1/assets/$assetId/$variant';
     if (token.isEmpty) return base;
     return '$base?token=${Uri.encodeQueryComponent(token)}';
+  }
+
+  Future<List<SimilarGroup>> getSimilarGroups({required int userId}) async {
+    final uri = Uri.parse('$_cleanBase/app/v1/albums/similar-groups').replace(queryParameters: {'user_id': '$userId'});
+    final res = await _http.get(uri, headers: _headers(json: false));
+    if (res.statusCode >= 300) throw Exception('getSimilarGroups failed: ${res.statusCode}');
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final raw = (data['groups'] as List<dynamic>? ?? []);
+    return raw.map((e) => SimilarGroup.fromJson(e as Map<String, dynamic>)).toList();
+  }
+}
+
+class SimilarGroup {
+  final int recommendedKeepId;
+  final List<MediaAsset> assets;
+
+  const SimilarGroup({required this.recommendedKeepId, required this.assets});
+
+  factory SimilarGroup.fromJson(Map<String, dynamic> json) {
+    final rawAssets = (json['assets'] as List<dynamic>? ?? []);
+    return SimilarGroup(
+      recommendedKeepId: (json['recommended_keep_id'] ?? 0) as int,
+      assets: rawAssets.map((e) => MediaAsset.fromJson(e as Map<String, dynamic>)).toList(),
+    );
   }
 }

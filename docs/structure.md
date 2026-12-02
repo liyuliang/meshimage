@@ -84,8 +84,9 @@ meshimage/
 │   └── systemd/                        # 异构节点 Storage Agent 安装与守护进程脚本
 │
 ├── docs/                               # 【设计文档与变更记录】
-│   ├── architecture.md
-│   ├── app.md
+│   ├── architecture.md                 # MeshImage 存储基座与分层架构规范
+│   ├── app.md                          # MyPhoto 上层云相册业务设计
+│   ├── ios18-icloud-photos-design.md   # iOS 18 相册 & iCloud Web 界面设计分析与 MyPhoto 映射规范
 │   ├── changelog.md
 │   ├── cost.md
 │   ├── node-test-report.md

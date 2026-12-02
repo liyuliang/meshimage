@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import '../services/api_client.dart';
 import '../services/media_cache.dart';
 import '../services/media_metadata.dart';
+import '../services/transfer_manager.dart';
 import '../theme/ios_theme.dart';
 import '../widgets/asset_metadata_sheet.dart';
 import '../widgets/cached_media_image.dart';
@@ -26,6 +27,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
   late MediaAsset _asset;
   bool _restoring = false;
   bool _mutated = false;
+  bool _chromeVisible = true;
   String? _statusMsg;
 
   @override
@@ -92,123 +94,176 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
       },
       child: CupertinoPageScaffold(
         backgroundColor: CupertinoColors.black,
-        navigationBar: CupertinoNavigationBar(
-          backgroundColor: CupertinoColors.black.withOpacity(0.55),
-          border: null,
-          leading: CupertinoButton(
-            padding: EdgeInsets.zero,
-            onPressed: () => Navigator.of(context).pop(_mutated),
-            child: const Icon(CupertinoIcons.back, color: CupertinoColors.white),
-          ),
-          middle: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                _asset.originalFilename,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: CupertinoColors.white, fontSize: 14, fontWeight: FontWeight.w600),
-              ),
-              if (_asset.displayTime.millisecondsSinceEpoch > 0)
-                Text(
-                  formatAssetTimestamp(_asset.displayTime),
-                  style: const TextStyle(color: CupertinoColors.systemGrey, fontSize: 11),
+        navigationBar: _chromeVisible
+            ? CupertinoNavigationBar(
+                backgroundColor: CupertinoColors.black.withOpacity(0.55),
+                border: null,
+                leading: CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  onPressed: () => Navigator.of(context).pop(_mutated),
+                  child: const Icon(CupertinoIcons.back, color: CupertinoColors.white),
                 ),
-            ],
-          ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
+                middle: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _asset.originalFilename,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: CupertinoColors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                    if (_asset.displayTime.millisecondsSinceEpoch > 0)
+                      Text(
+                        formatAssetTimestamp(_asset.displayTime),
+                        style: const TextStyle(color: CupertinoColors.systemGrey, fontSize: 11),
+                      ),
+                  ],
+                ),
+              )
+            : null,
+        child: GestureDetector(
+          onTap: () => setState(() => _chromeVisible = !_chromeVisible),
+          onVerticalDragEnd: (details) {
+            if ((details.primaryVelocity ?? 0) < -300) {
+              showAssetMetadataSheet(context, _asset);
+            }
+          },
+          child: Stack(
+            fit: StackFit.expand,
             children: [
-              CupertinoButton(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                minSize: 28,
-                onPressed: () => showAssetMetadataSheet(context, _asset),
-                child: const Icon(CupertinoIcons.info_circle, color: CupertinoColors.white, size: 20),
-              ),
-              CupertinoButton(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                minSize: 28,
-                onPressed: _deleteAsset,
-                child: const Icon(CupertinoIcons.delete, color: IOSTheme.dangerRed, size: 20),
-              ),
-            ],
-          ),
-        ),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Center(
-              child: Hero(
-                tag: 'asset-${_asset.id}',
-                child: InteractiveViewer(
-                  minScale: 1.0,
-                  maxScale: 4.0,
-                  child: CachedMediaImage(
-                    cacheKey: '${widget.api.baseUrl}_asset_${_asset.id}_$variant',
-                    url: widget.api.mediaUrl(_asset.id, variant: variant),
-                    headers: widget.api.authHeaders(),
-                    fit: BoxFit.contain,
-                    errorBuilder: (_) => const Icon(
-                      CupertinoIcons.photo,
-                      color: CupertinoColors.systemGrey,
-                      size: 64,
+              Center(
+                child: Hero(
+                  tag: 'asset-${_asset.id}',
+                  child: InteractiveViewer(
+                    minScale: 1.0,
+                    maxScale: 5.0,
+                    child: CachedMediaImage(
+                      cacheKey: '${widget.api.baseUrl}_asset_${_asset.id}_$variant',
+                      url: widget.api.mediaUrl(_asset.id, variant: variant),
+                      headers: widget.api.authHeaders(),
+                      fit: BoxFit.contain,
+                      errorBuilder: (_) => const Icon(
+                        CupertinoIcons.photo,
+                        color: CupertinoColors.systemGrey,
+                        size: 64,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            if (_asset.isLivePhoto)
-              Positioned(
-                top: 108,
-                left: 16,
-                child: IOSTheme.frostedPill(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(CupertinoIcons.circle_grid_hex, color: CupertinoColors.white, size: 14),
-                      const SizedBox(width: 6),
-                      Text(IOSTheme.tr('实况', 'LIVE'), style: const TextStyle(color: CupertinoColors.white, fontSize: 12)),
-                    ],
-                  ),
-                ),
-              ),
-            if (_asset.isArchivePendingRestore)
-              Positioned(
-                left: 20,
-                right: 20,
-                bottom: 42,
-                child: IOSTheme.frostedPill(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        IOSTheme.tr('原图已归档', 'Archived (Preview)'),
-                        style: const TextStyle(color: CupertinoColors.white, fontSize: 13),
-                      ),
-                      const SizedBox(height: 10),
-                      CupertinoButton.filled(
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                        onPressed: _restoring ? null : _triggerRestore,
-                        child: _restoring
-                            ? const CupertinoActivityIndicator(color: CupertinoColors.white)
-                            : Text(IOSTheme.tr('解冻原图', 'Restore')),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            if (_statusMsg != null)
-              Positioned(
-                left: 20,
-                right: 20,
-                bottom: 18,
-                child: Center(
+              if (_chromeVisible && _asset.isLivePhoto)
+                Positioned(
+                  top: 108,
+                  left: 16,
                   child: IOSTheme.frostedPill(
-                    child: Text(_statusMsg!, style: const TextStyle(color: CupertinoColors.systemYellow, fontSize: 12)),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(CupertinoIcons.circle_grid_hex, color: CupertinoColors.white, size: 14),
+                        const SizedBox(width: 6),
+                        Text(IOSTheme.tr('实况', 'LIVE'), style: const TextStyle(color: CupertinoColors.white, fontSize: 12)),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-          ],
+              if (_chromeVisible && _asset.isArchivePendingRestore)
+                Positioned(
+                  left: 20,
+                  right: 20,
+                  bottom: 92,
+                  child: IOSTheme.frostedPill(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          IOSTheme.tr('原图已归档', 'Archived (Preview)'),
+                          style: const TextStyle(color: CupertinoColors.white, fontSize: 13),
+                        ),
+                        const SizedBox(height: 10),
+                        CupertinoButton.filled(
+                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                          onPressed: _restoring ? null : _triggerRestore,
+                          child: _restoring
+                              ? const CupertinoActivityIndicator(color: CupertinoColors.white)
+                              : Text(IOSTheme.tr('解冻原图', 'Restore')),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (_chromeVisible)
+                Positioned(
+                  left: 24,
+                  right: 24,
+                  bottom: 24,
+                  child: Center(
+                    child: IOSTheme.frostedPill(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CupertinoButton(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            minSize: 32,
+                            onPressed: () => showAssetMetadataSheet(context, _asset),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(CupertinoIcons.info_circle, color: CupertinoColors.white, size: 20),
+                                const SizedBox(height: 2),
+                                Text(IOSTheme.tr('详情', 'Info'), style: const TextStyle(color: CupertinoColors.white, fontSize: 10)),
+                              ],
+                            ),
+                          ),
+                          CupertinoButton(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            minSize: 32,
+                            onPressed: () async {
+                              await TransferManager.instance.enqueueDownload(api: widget.api, asset: _asset);
+                              if (mounted) {
+                                setState(() => _statusMsg = IOSTheme.tr('已加入传输队列（支持断点续传）', 'Added to Transfers'));
+                              }
+                            },
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(CupertinoIcons.arrow_down_to_line, color: CupertinoColors.white, size: 20),
+                                const SizedBox(height: 2),
+                                Text(IOSTheme.tr('下载', 'Save'), style: const TextStyle(color: CupertinoColors.white, fontSize: 10)),
+                              ],
+                            ),
+                          ),
+                          CupertinoButton(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            minSize: 32,
+                            onPressed: _deleteAsset,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(CupertinoIcons.delete, color: IOSTheme.dangerRed, size: 20),
+                                const SizedBox(height: 2),
+                                Text(IOSTheme.tr('删除', 'Delete'), style: const TextStyle(color: IOSTheme.dangerRed, fontSize: 10)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              if (_statusMsg != null)
+                Positioned(
+                  left: 20,
+                  right: 20,
+                  bottom: 84,
+                  child: Center(
+                    child: IOSTheme.frostedPill(
+                      child: Text(_statusMsg!, style: const TextStyle(color: CupertinoColors.systemYellow, fontSize: 12)),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

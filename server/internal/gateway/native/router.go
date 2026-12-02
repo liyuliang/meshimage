@@ -380,22 +380,7 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 	})
 
 	mux.HandleFunc("GET /api/v1/objects/{hash}", func(w http.ResponseWriter, r *http.Request) {
-		rc, meta, err := svc.GetObject(r.Context(), r.PathValue("hash"), r.URL.Query().Get("region"))
-		if err != nil {
-			status := http.StatusInternalServerError
-			if errors.Is(err, migrator.ErrObjectNotFound) {
-				status = http.StatusNotFound
-			}
-			writeJSON(w, status, map[string]string{"error": err.Error()})
-			return
-		}
-		defer rc.Close()
-
-		if meta.ContentType != "" {
-			w.Header().Set("Content-Type", meta.ContentType)
-		}
-		w.Header().Set("Content-Length", strconv.FormatInt(meta.SizeBytes, 10))
-		_, _ = writeStream(w, rc)
+		serveObjectWithRange(w, r, svc, r.PathValue("hash"), r.URL.Query().Get("region"))
 	})
 
 	// App plane: users, groups, backup, delta sync, similar clustering, delete & archive restore
@@ -712,8 +697,15 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"groups": appSvc.FindSimilarGroups(uid)})
 	})
 
-	// Upper-layer MyPhoto smart albums & architecture boundary metadata
+	// Upper-layer MyPhoto smart albums, architecture boundary & resumable chunked transfers
 	registerMyPhotoAppExtensions(mux, appSvc, resolveActorID)
+	registerChunkedTransferRoutes(
+		mux,
+		svc,
+		resolveActorID,
+		nil,
+		func(r *http.Request) (*album.User, bool) { return authUserFromCtx(r.Context()) },
+	)
 
 	mux.HandleFunc("POST /app/v1/assets/batch-delete", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -1082,17 +1074,7 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			}
 		}
 
-		rc, meta, err := svc.GetObject(r.Context(), targetHash, r.URL.Query().Get("region"))
-		if err != nil {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
-			return
-		}
-		defer rc.Close()
-		if meta.ContentType != "" {
-			w.Header().Set("Content-Type", meta.ContentType)
-		}
-		w.Header().Set("Content-Length", strconv.FormatInt(meta.SizeBytes, 10))
-		_, _ = writeStream(w, rc)
+		serveObjectWithRange(w, r, svc, targetHash, r.URL.Query().Get("region"))
 	})
 
 	// External cloud storage management (Aliyun OSS, AWS S3, MinIO, Cloudflare R2)

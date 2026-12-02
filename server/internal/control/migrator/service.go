@@ -382,6 +382,22 @@ func (s *Service) ListObjects() []*ObjectRecord {
 
 // GetObject reads an object from the healthiest/preferred-region replica with failover.
 func (s *Service) GetObject(ctx context.Context, hash string, preferredRegion string) (io.ReadCloser, driver.ObjectMeta, error) {
+	return s.GetObjectRange(ctx, hash, preferredRegion, nil)
+}
+
+// GetObjectMeta returns metadata for a stored object hash.
+func (s *Service) GetObjectMeta(hash string) (ObjectRecord, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rec, ok := s.objects[hash]
+	if !ok || rec == nil {
+		return ObjectRecord{}, false
+	}
+	return *rec, true
+}
+
+// GetObjectRange reads an optional byte range of an object from the healthiest/preferred-region replica.
+func (s *Service) GetObjectRange(ctx context.Context, hash string, preferredRegion string, rangeOpt *driver.ByteRange) (io.ReadCloser, driver.ObjectMeta, error) {
 	s.mu.RLock()
 	rec, ok := s.objects[hash]
 	if !ok {
@@ -408,8 +424,14 @@ func (s *Service) GetObject(ctx context.Context, hash string, preferredRegion st
 	}
 
 	for _, n := range ordered {
-		rc, meta, err := s.driverFor(n).Get(ctx, hash, nil)
+		rc, meta, err := s.driverFor(n).Get(ctx, hash, rangeOpt)
 		if err == nil {
+			if meta.SizeBytes <= 0 && rec.SizeBytes > 0 {
+				meta.SizeBytes = rec.SizeBytes
+			}
+			if meta.ContentType == "" {
+				meta.ContentType = rec.ContentType
+			}
 			return rc, meta, nil
 		}
 	}

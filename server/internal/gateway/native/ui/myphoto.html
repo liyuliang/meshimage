@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MyPhoto · 个人云端相册</title>
+  <title>MyPhoto · 智能云相册</title>
   <style>
     :root {
       --bg-base: #0F1117;
@@ -17,298 +17,613 @@
       --text-dim: #99A1B7;
       --text-faint: #6B7389;
       --accent: #5B8CFF;
-      --accent-hover: #7AA0FF;
+      --accent-purple: #8B6BFF;
       --accent-soft: rgba(91, 140, 255, 0.14);
       --success: #3FB950;
       --danger: #F85149;
       --warn: #D29922;
-      --radius: 10px;
-      --radius-sm: 6px;
-      --shadow: 0 8px 28px rgba(0, 0, 0, 0.38);
+      --shadow: 0 10px 30px rgba(0, 0, 0, 0.38);
+    }
+    html[data-theme="light"] {
+      --bg-base: #F4F6FB;
+      --bg-panel: #FFFFFF;
+      --bg-elev: #FFFFFF;
+      --bg-hover: #EBF0FA;
+      --bg-active: #E0E7F7;
+      --border: #E2E8F0;
+      --border-strong: #CBD5E1;
+      --text: #0F172A;
+      --text-dim: #475569;
+      --text-faint: #94A3B8;
+      --shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: "Inter", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+      font-family: "Inter", "SF Pro Display", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
       background: var(--bg-base);
       color: var(--text);
       min-height: 100vh;
       display: flex;
       flex-direction: column;
     }
-    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: #333A4E; border-radius: 6px; border: 2px solid var(--bg-base); }
-    ::-webkit-scrollbar-thumb:hover { background: #454D66; }
+    ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 6px; }
 
-    .topbar {
-      height: 48px;
+    /* iCloud Photos Desktop App Shell */
+    .app-shell { display: flex; flex: 1; min-height: 0; }
+    .sidebar {
+      width: 236px; flex-shrink: 0;
       background: var(--bg-panel);
-      border-bottom: 1px solid var(--border);
-      padding: 0 14px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      position: sticky;
-      top: 0;
-      z-index: 40;
+      border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; justify-content: space-between;
+      padding: 14px 10px; position: sticky; top: 0; height: 100vh; overflow-y: auto;
     }
-    .brand { display: flex; align-items: center; gap: 10px; }
+    .side-brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 14px; }
     .brand-mark {
-      width: 22px; height: 22px; border-radius: 7px;
+      width: 30px; height: 30px; border-radius: 9px;
       background: linear-gradient(135deg, #5B8CFF, #8B6BFF);
-      box-shadow: 0 0 16px rgba(91, 140, 255, 0.4);
-      flex-shrink: 0;
+      box-shadow: 0 0 18px rgba(91, 140, 255, 0.36);
+      display: flex; align-items: center; justify-content: center;
+      color: #fff; font-size: 15px; font-weight: 700; flex-shrink: 0;
     }
-    .brand-title { font-size: 14px; font-weight: 700; letter-spacing: 0.2px; }
+    .side-group-title {
+      font-size: 11px; font-weight: 700; color: var(--text-faint);
+      padding: 12px 10px 5px; letter-spacing: 0.4px;
+    }
+    .side-item {
+      width: 100%; border: none; background: transparent; color: var(--text-dim);
+      padding: 8px 10px; border-radius: 9px; font-size: 13px; font-weight: 500;
+      cursor: pointer; display: flex; align-items: center; justify-content: space-between;
+      transition: background 0.14s, color 0.14s; text-align: left;
+    }
+    .side-item:hover { background: var(--bg-hover); color: var(--text); }
+    .side-item.active {
+      background: var(--accent-soft); color: var(--accent); font-weight: 600;
+    }
+    .side-item-left { display: flex; align-items: center; gap: 8px; }
+    .side-count { font-size: 11px; color: var(--text-faint); }
+
+    .side-quota {
+      margin-top: 12px; padding: 12px; border-radius: 12px;
+      background: var(--bg-base); border: 1px solid var(--border);
+    }
+
+    .main-col { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    .topbar {
+      height: 54px;
+      background: color-mix(in srgb, var(--bg-panel) 84%, transparent);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border);
+      padding: 0 18px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      position: sticky; top: 0; z-index: 40;
+    }
+    .segmented {
+      display: inline-flex; align-items: center; gap: 3px;
+      background: var(--bg-base); border: 1px solid var(--border);
+      padding: 3px; border-radius: 999px;
+    }
+    .seg-btn {
+      border: none; background: transparent; color: var(--text-dim);
+      padding: 5px 13px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      cursor: pointer; transition: all 0.15s;
+    }
+    .seg-btn.active {
+      background: linear-gradient(135deg, #5B8CFF, #8B6BFF); color: #fff;
+      box-shadow: 0 2px 10px rgba(91, 140, 255, 0.35);
+    }
+    .avatar-pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 4px 10px 4px 4px; border-radius: 999px;
+      background: var(--bg-elev); border: 1px solid var(--border);
+      cursor: pointer; font-size: 12px; font-weight: 600; color: var(--text);
+    }
+    .avatar-circle {
+      width: 26px; height: 26px; border-radius: 50%;
+      background: linear-gradient(135deg, #5B8CFF, #8B6BFF);
+      color: #fff; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700;
+    }
+
     .badge {
-      display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px;
+      display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
       font-size: 11px; background: var(--bg-active); color: var(--text-dim); border: 1px solid var(--border);
     }
-    .badge.ok { color: var(--success); border-color: rgba(63,185,80,0.35); }
-    .badge.warn { color: var(--warn); border-color: rgba(210,153,34,0.35); }
-    .badge.danger { color: var(--danger); border-color: rgba(248,81,73,0.35); }
-
-    .topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .quota-pill {
-      display: flex; align-items: center; gap: 8px;
-      background: var(--bg-elev); border: 1px solid var(--border);
-      border-radius: 999px; padding: 4px 10px; font-size: 12px; color: var(--text-dim);
-    }
-    .quota-bar { width: 88px; height: 6px; background: var(--bg-base); border-radius: 999px; overflow: hidden; }
-    .quota-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.25s; }
-    .quota-fill.warn { background: var(--warn); }
-    .quota-fill.danger { background: var(--danger); }
-
+    .badge.accent { background: var(--accent); color: #fff; border-color: transparent; }
     .btn {
-      border-radius: var(--radius-sm);
-      padding: 6px 12px;
-      font-size: 13px;
-      cursor: pointer;
-      border: 1px solid var(--border-strong);
-      background: var(--bg-elev);
-      color: var(--text);
-      transition: background 0.15s, border-color 0.15s;
-      text-decoration: none;
-      display: inline-flex; align-items: center; gap: 6px;
+      border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer;
+      border: 1px solid var(--border-strong); background: var(--bg-elev); color: var(--text);
+      display: inline-flex; align-items: center; gap: 6px; transition: background 0.14s; text-decoration: none;
     }
-    .btn:hover { background: var(--bg-hover); border-color: #4A5270; }
-    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-    .btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn:hover { background: var(--bg-hover); }
+    .btn.primary {
+      background: linear-gradient(135deg, #5B8CFF, #8B6BFF); border-color: transparent;
+      color: #fff; font-weight: 600; box-shadow: 0 4px 12px rgba(91, 140, 255, 0.28);
+    }
     .btn.ghost { background: transparent; border-color: transparent; color: var(--text-dim); }
     .btn.ghost:hover { background: var(--bg-hover); color: var(--text); }
     .btn.danger { color: var(--danger); border-color: rgba(248,81,73,0.4); }
     .btn.danger:hover { background: rgba(248,81,73,0.14); }
-
-    input[type="text"], input[type="password"] {
-      background: var(--bg-base);
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius-sm);
-      color: var(--text);
-      padding: 8px 10px;
-      font-size: 13px;
-      outline: none;
+    select, input[type="text"], input[type="password"] {
+      background: var(--bg-base); border: 1px solid var(--border-strong);
+      border-radius: 8px; color: var(--text); padding: 7px 11px; font-size: 13px; outline: none;
     }
-    input:focus { border-color: var(--accent); }
+    input:focus, select:focus { border-color: var(--accent); }
 
     .unlock-gate {
       position: fixed; inset: 0; z-index: 200;
-      background: radial-gradient(circle at 50% 15%, rgba(91,140,255,0.16), transparent 45%), var(--bg-base);
+      background: radial-gradient(circle at 50% 12%, rgba(91,140,255,0.18), transparent 45%), var(--bg-base);
       display: flex; align-items: center; justify-content: center; padding: 16px;
     }
     .unlock-card {
-      width: 380px; max-width: 100%;
-      background: var(--bg-elev);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 34px 30px 24px;
-      box-shadow: var(--shadow);
-      display: flex; flex-direction: column; align-items: center; text-align: center;
+      width: 390px; max-width: 100%; background: var(--bg-elev);
+      border: 1px solid var(--border); border-radius: 18px; padding: 34px 30px 26px;
+      box-shadow: var(--shadow); display: flex; flex-direction: column; align-items: center; text-align: center;
     }
     .unlock-mark {
-      width: 46px; height: 46px; border-radius: 14px;
+      width: 52px; height: 52px; border-radius: 16px;
       background: linear-gradient(135deg, #5B8CFF, #8B6BFF);
-      box-shadow: 0 0 20px rgba(91, 140, 255, 0.45);
-      margin-bottom: 14px;
+      box-shadow: 0 0 24px rgba(91, 140, 255, 0.45);
+      margin-bottom: 14px; display: flex; align-items: center; justify-content: center;
+      color: #fff; font-size: 22px; font-weight: 700;
     }
-    .unlock-title { font-size: 20px; font-weight: 700; margin: 0 0 6px; }
-    .unlock-sub { font-size: 12px; color: var(--text-dim); margin: 0 0 18px; line-height: 1.5; }
     .unlock-form { width: 100%; display: flex; flex-direction: column; gap: 10px; }
     .unlock-err { font-size: 12px; color: var(--danger); min-height: 18px; }
 
-    .toolbar {
+    .page-wrap { padding: 12px 24px 72px; flex: 1; position: relative; }
+    .sticky-date {
+      position: sticky; top: 54px; z-index: 25;
+      padding: 10px 4px 6px;
+      background: color-mix(in srgb, var(--bg-base) 86%, transparent);
+      backdrop-filter: blur(10px);
       display: flex; align-items: center; justify-content: space-between;
-      gap: 12px; padding: 14px 20px; flex-wrap: wrap;
-      border-bottom: 1px solid var(--border);
-      background: var(--bg-panel);
     }
-    .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
-    .tab {
-      padding: 6px 12px; border-radius: 999px; font-size: 12px; cursor: pointer;
-      border: 1px solid var(--border); background: var(--bg-elev); color: var(--text-dim);
-    }
-    .tab.active { background: var(--accent-soft); color: var(--accent-hover); border-color: rgba(91,140,255,0.45); font-weight: 600; }
+    .section-title { font-size: 15px; font-weight: 700; color: var(--text); }
+    .section-count { font-size: 12px; color: var(--text-faint); }
 
-    .gallery-wrap { padding: 18px 20px; flex: 1; }
+    /* iOS 18 Edge-to-Edge Micro-Gap Grid */
     .gallery-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
-      gap: 12px;
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(164px, 1fr)); gap: 3px;
+    }
+    .gallery-grid.month-grid {
+      grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 2px;
+    }
+    .year-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; padding-top: 8px;
+    }
+    .year-card {
+      position: relative; height: 220px; border-radius: 18px; overflow: hidden; cursor: pointer;
+      background: var(--bg-elev); box-shadow: var(--shadow);
+    }
+    .year-card img { width: 100%; height: 100%; object-fit: cover; }
+    .year-overlay {
+      position: absolute; inset: 0;
+      background: linear-gradient(transparent 35%, rgba(0,0,0,0.78));
+      display: flex; align-items: flex-end; justify-content: space-between; padding: 18px; color: #fff;
     }
     .media-card {
-      position: relative;
-      aspect-ratio: 1 / 1;
-      border-radius: var(--radius);
-      overflow: hidden;
-      background: var(--bg-elev);
-      border: 1px solid var(--border);
-      cursor: pointer;
-      transition: transform 0.15s, border-color 0.15s;
+      position: relative; aspect-ratio: 1 / 1; border-radius: 3px; overflow: hidden;
+      background: var(--bg-elev); cursor: pointer;
     }
-    .media-card:hover { transform: translateY(-2px); border-color: var(--accent); }
-    .media-card.selected { border: 2px solid var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-    .media-card img { width: 100%; height: 100%; object-fit: cover; display: block; background: #0b0d13; }
-    .media-badge {
-      position: absolute; top: 8px; right: 8px;
-      background: rgba(15,17,23,0.78); color: var(--text);
-      font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
-      border: 1px solid rgba(255,255,255,0.12);
+    .media-card img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.2s; }
+    .media-card:hover img { transform: scale(1.03); }
+    .media-card.selected { outline: 3px solid var(--accent); outline-offset: -3px; }
+    .media-pill {
+      position: absolute; left: 6px; bottom: 6px;
+      background: rgba(15,17,23,0.72); backdrop-filter: blur(8px); color: #fff;
+      font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 999px;
     }
+    .media-info-btn {
+      position: absolute; right: 6px; bottom: 6px;
+      background: rgba(15,17,23,0.72); backdrop-filter: blur(8px); color: #fff;
+      font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.16);
+      opacity: 0; transition: opacity 0.15s; cursor: pointer;
+    }
+    .media-card:hover .media-info-btn { opacity: 1; }
     .media-check {
-      position: absolute; top: 8px; left: 8px;
-      width: 20px; height: 20px; border-radius: 6px;
-      background: rgba(15,17,23,0.75); border: 1px solid var(--border-strong);
-      display: flex; align-items: center; justify-content: center;
-      font-size: 12px; color: #fff;
+      position: absolute; top: 6px; right: 6px;
+      width: 22px; height: 22px; border-radius: 50%;
+      background: rgba(0,0,0,0.45); border: 1.5px solid #fff;
+      display: flex; align-items: center; justify-content: center; font-size: 12px; color: #fff;
     }
     .media-card.selected .media-check { background: var(--accent); border-color: var(--accent); }
-    .media-meta {
-      position: absolute; left: 0; right: 0; bottom: 0;
-      padding: 18px 8px 6px;
-      background: linear-gradient(transparent, rgba(15,17,23,0.9));
-      font-size: 11px; color: var(--text-dim);
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+
+    /* Right-edge Timeline Scrubber */
+    .timeline-rail {
+      position: fixed; right: 8px; top: 76px; bottom: 24px; width: 22px; z-index: 35;
+      display: flex; align-items: center; justify-content: flex-end; cursor: ns-resize; user-select: none;
     }
-    .empty-state {
-      text-align: center; padding: 64px 16px; color: var(--text-dim);
-      border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--bg-panel);
+    .timeline-track {
+      width: 4px; height: 100%; border-radius: 999px;
+      background: color-mix(in srgb, var(--border-strong) 55%, transparent); position: relative;
+    }
+    .timeline-thumb {
+      position: absolute; right: -1px; width: 7px; height: 34px; border-radius: 999px;
+      background: linear-gradient(135deg, #5B8CFF, #8B6BFF); box-shadow: 0 2px 10px rgba(91,140,255,0.45);
+    }
+    .timeline-bubble {
+      position: fixed; right: 34px; z-index: 36;
+      background: color-mix(in srgb, var(--bg-panel) 84%, transparent);
+      backdrop-filter: blur(14px); border: 1px solid var(--border-strong); color: var(--text);
+      padding: 6px 14px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      box-shadow: var(--shadow); pointer-events: none; display: none;
     }
 
+    /* Albums Collections Cards */
+    .albums-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+    .album-card {
+      position: relative; aspect-ratio: 1 / 1; border-radius: 18px; overflow: hidden;
+      background: var(--bg-panel); cursor: pointer; box-shadow: var(--shadow);
+      transition: transform 0.16s;
+    }
+    .album-card:hover { transform: translateY(-3px); }
+    .album-card img { width: 100%; height: 100%; object-fit: cover; }
+    .album-empty {
+      width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+      font-size: 38px; background: linear-gradient(135deg, rgba(91,140,255,0.16), var(--bg-elev));
+    }
+    .album-overlay {
+      position: absolute; left: 0; right: 0; bottom: 0; padding: 28px 14px 12px;
+      background: linear-gradient(transparent, rgba(0,0,0,0.8));
+      color: #fff; display: flex; align-items: center; justify-content: space-between;
+    }
+
+    .panel-card {
+      background: var(--bg-panel); border: 1px solid var(--border);
+      border-radius: 16px; padding: 18px; box-shadow: var(--shadow);
+    }
+    .transfer-list { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
+    .transfer-item {
+      background: var(--bg-panel); border: 1px solid var(--border); border-radius: 16px;
+      padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .progress-track { height: 7px; border-radius: 999px; background: var(--bg-base); overflow: hidden; }
+    .progress-fill {
+      height: 100%; border-radius: 999px;
+      background: linear-gradient(90deg, #5B8CFF, #8B6BFF); transition: width 0.2s;
+    }
+    .progress-fill.done { background: var(--success); }
+    .progress-fill.fail { background: var(--danger); }
+
+    /* iCloud-style Split Lightbox + Right Inspector Drawer */
     .lightbox {
-      position: fixed; inset: 0; z-index: 180;
-      background: rgba(0,0,0,0.85);
-      display: none; flex-direction: column;
+      position: fixed; inset: 0; z-index: 180; background: #090B10;
+      display: none; flex-direction: column; color: #fff;
     }
     .lightbox.open { display: flex; }
     .lightbox-top {
-      height: 52px; padding: 0 18px; display: flex; align-items: center; justify-content: space-between;
-      background: var(--bg-panel); border-bottom: 1px solid var(--border);
+      height: 54px; padding: 0 18px; display: flex; align-items: center; justify-content: space-between;
+      background: rgba(21,24,34,0.82); backdrop-filter: blur(14px);
+      border-bottom: 1px solid rgba(255,255,255,0.08);
     }
+    .lightbox-main { flex: 1; display: flex; min-height: 0; }
     .lightbox-body {
-      flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px; min-height: 0;
+      flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px; min-width: 0; min-height: 0;
     }
     .lightbox-body img, .lightbox-body video {
-      max-width: 100%; max-height: 100%; border-radius: var(--radius); box-shadow: var(--shadow);
+      max-width: 100%; max-height: 100%; border-radius: 10px; box-shadow: 0 12px 36px rgba(0,0,0,0.6);
+    }
+    .inspector-drawer {
+      width: 320px; background: var(--bg-panel); color: var(--text);
+      border-left: 1px solid var(--border); padding: 18px; overflow-y: auto; flex-shrink: 0;
+    }
+    .meta-table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    .meta-table tr { border-bottom: 1px solid var(--border); }
+    .meta-table td { padding: 9px 4px; font-size: 12px; }
+    .meta-table td:first-child { color: var(--text-faint); width: 88px; }
+    .meta-table td:last-child { text-align: right; font-weight: 500; word-break: break-all; }
+
+    .mobile-tabbar { display: none; }
+    .empty-state {
+      text-align: center; padding: 64px 16px; color: var(--text-dim);
+      border: 1px dashed var(--border-strong); border-radius: 16px; background: var(--bg-panel);
     }
     .toast {
-      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
       background: var(--bg-elev); border: 1px solid var(--border-strong);
-      color: var(--text); padding: 8px 16px; border-radius: 999px;
+      color: var(--text); padding: 9px 18px; border-radius: 999px;
       font-size: 12px; box-shadow: var(--shadow); z-index: 300; display: none;
     }
     .hidden { display: none !important; }
-    @media (max-width: 720px) {
-      .topbar { height: auto; padding: 8px 12px; flex-wrap: wrap; }
-      .gallery-grid { grid-template-columns: repeat(auto-fill, minmax(125px, 1fr)); gap: 8px; }
+
+    @media (max-width: 900px) {
+      .sidebar { display: none; }
+      .page-wrap { padding: 8px 6px 76px; }
+      .gallery-grid { grid-template-columns: repeat(3, 1fr); gap: 2px; }
+      .inspector-drawer { position: fixed; inset: auto 0 0 0; width: 100%; max-height: 62vh; border-left: none; border-top: 1px solid var(--border-strong); border-radius: 18px 18px 0 0; z-index: 190; }
+      .mobile-tabbar {
+        display: flex; position: fixed; left: 0; right: 0; bottom: 0; height: 56px; z-index: 60;
+        background: color-mix(in srgb, var(--bg-panel) 92%, transparent); backdrop-filter: blur(14px);
+        border-top: 1px solid var(--border); justify-content: space-around; align-items: center;
+      }
+      .mob-tab {
+        border: none; background: transparent; color: var(--text-faint); font-size: 11px;
+        display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer;
+      }
+      .mob-tab.active { color: var(--accent); font-weight: 700; }
     }
   </style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark"></div>
-      <span class="brand-title">MyPhoto</span>
-      <span id="countBadge" class="badge">0 项</span>
-    </div>
-    <div class="topbar-actions">
-      <div class="quota-pill" title="个人存储空间使用情况">
-        <span id="quotaText">0 B / 5 GB</span>
-        <div class="quota-bar"><div id="quotaFill" class="quota-fill" style="width:0%"></div></div>
-      </div>
-      <span id="userBadge" class="badge">未登录</span>
-      <input id="uploadInput" type="file" accept="image/*,video/*" multiple class="hidden" onchange="handleWebUpload(this.files)" />
-      <button class="btn primary" onclick="document.getElementById('uploadInput').click()">上传</button>
-      <button class="btn" onclick="loadGallery()">刷新</button>
-      <a id="adminLink" href="#" onclick="window.open(location.protocol+'//'+location.hostname+':8080/','_blank');return false;" class="btn ghost hidden">管理</a>
-      <button id="logoutBtn" class="btn danger hidden" onclick="logout()">退出</button>
-    </div>
-  </header>
-
   <div id="loginGate" class="unlock-gate">
     <div class="unlock-card">
-      <div class="unlock-mark"></div>
-      <h1 class="unlock-title">MyPhoto</h1>
-      <p class="unlock-sub">个人云相册</p>
+      <div class="unlock-mark">M</div>
+      <h1 style="font-size:22px;font-weight:700;margin:0 0 6px">MyPhoto</h1>
+      <p style="font-size:12px;color:var(--text-dim);margin:0 0 20px">智能云相册 · 基于 MeshImage 存储基座</p>
       <div class="unlock-form">
-        <button class="btn primary" style="width:100%;justify-content:center;padding:10px" onclick="doLogtoLogin()">OIDC 登录</button>
-        <div style="font-size:11px;color:var(--text-faint);margin:4px 0">或</div>
+        <button class="btn primary" style="width:100%;justify-content:center;padding:11px" onclick="doLogtoLogin()">OIDC 登录</button>
+        <div style="font-size:11px;color:var(--text-faint);margin:4px 0">或账号密码登录</div>
         <input id="loginUser" type="text" placeholder="用户名" />
         <input id="loginPass" type="password" placeholder="密码" onkeydown="if(event.key==='Enter')doPasswordLogin()" />
         <div id="loginErr" class="unlock-err"></div>
-        <button class="btn" style="width:100%;justify-content:center;padding:9px" onclick="doPasswordLogin()">登录</button>
+        <button class="btn" style="width:100%;justify-content:center;padding:10px" onclick="doPasswordLogin()">登录</button>
       </div>
     </div>
   </div>
 
-  <div class="toolbar">
-    <div class="tabs">
-      <button class="tab active" data-filter="all" onclick="setFilter('all', this)">全部</button>
-      <button class="tab" data-filter="photo" onclick="setFilter('photo', this)">照片</button>
-      <button class="tab" data-filter="video" onclick="setFilter('video', this)">视频</button>
-      <button class="tab" data-filter="live" onclick="setFilter('live', this)">实况 / 动图</button>
-      <button class="tab" data-filter="screenshot" onclick="setFilter('screenshot', this)">截屏</button>
-    </div>
-    <div style="display:flex;align-items:center;gap:8px">
-      <input id="searchInput" type="text" placeholder="按文件名搜索..." oninput="renderGallery()" style="width:190px" />
-      <button id="selectModeBtn" class="btn" onclick="toggleSelectMode()">多选</button>
-      <button id="batchDelBtn" class="btn danger hidden" onclick="deleteSelected()">删除选中 (<span id="selCount">0</span>)</button>
+  <div class="app-shell">
+    <!-- iCloud.com Photos Left Sidebar -->
+    <aside class="sidebar">
+      <div>
+        <div class="side-brand">
+          <div class="brand-mark">M</div>
+          <div>
+            <div style="font-size:15px;font-weight:700">MyPhoto</div>
+            <div style="font-size:11px;color:var(--text-faint)">MeshImage Core</div>
+          </div>
+        </div>
+
+        <div class="side-group-title">图库</div>
+        <button class="side-item active" data-nav="photos" onclick="navigate('photos')">
+          <span class="side-item-left">🖼 图片</span>
+          <span class="side-count" id="sidePhotosCount">0</span>
+        </button>
+        <button class="side-item" data-nav="albums" onclick="navigate('albums')">
+          <span class="side-item-left">🗂 全部相册</span>
+        </button>
+
+        <div class="side-group-title">智能分类</div>
+        <div id="sidebarCategories"></div>
+
+        <div class="side-group-title">协作与云端</div>
+        <button class="side-item" data-nav="similar" onclick="navigate('similar')">
+          <span class="side-item-left">✨ 相似整理</span>
+        </button>
+        <button class="side-item" data-nav="groups" onclick="navigate('groups')">
+          <span class="side-item-left">👨‍👩‍👧‍👦 共享群组</span>
+        </button>
+        <button class="side-item" data-nav="transfers" onclick="navigate('transfers')">
+          <span class="side-item-left">⇅ 传输中心</span>
+          <span class="badge accent hidden" id="sideTxBadge">0</span>
+        </button>
+        <button class="side-item" data-nav="settings" onclick="navigate('settings')">
+          <span class="side-item-left">⚙ 账号与设置</span>
+        </button>
+      </div>
+
+      <div class="side-quota">
+        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px">
+          <span style="font-weight:600">云端空间</span>
+          <span id="sideQuotaPct" style="color:var(--accent);font-weight:700">0%</span>
+        </div>
+        <div class="progress-track"><div id="sideQuotaFill" class="progress-fill" style="width:0%"></div></div>
+        <div id="sideQuotaText" style="font-size:11px;color:var(--text-faint);margin-top:6px">0 B / 5 GB</div>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div style="display:flex;align-items:center;gap:10px">
+          <strong id="viewTitle" style="font-size:17px">图片</strong>
+          <span id="photosCount" class="badge">0</span>
+        </div>
+
+        <div id="photosControls" style="display:flex;align-items:center;gap:8px">
+          <div class="segmented">
+            <button class="seg-btn" data-scale="year" onclick="setScale('year', this)">年</button>
+            <button class="seg-btn" data-scale="month" onclick="setScale('month', this)">月</button>
+            <button class="seg-btn active" data-scale="day" onclick="setScale('day', this)">日</button>
+          </div>
+          <select id="filterSelect" onchange="setMediaFilter(this.value)">
+            <option value="all">全部</option>
+            <option value="photo">仅照片</option>
+            <option value="video">仅视频</option>
+            <option value="no_shot">隐藏截图</option>
+          </select>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:8px">
+          <input id="uploadInput" type="file" accept="image/*,video/*" multiple class="hidden" onchange="queueWebUploads(this.files)" />
+          <button class="btn primary" onclick="document.getElementById('uploadInput').click()">+ 上传</button>
+          <button id="selectModeBtn" class="btn" onclick="toggleSelectMode()">选择</button>
+          <button id="batchDelBtn" class="btn danger hidden" onclick="deleteSelected()">删除 (<span id="selCount">0</span>)</button>
+          <button class="btn ghost" onclick="toggleTheme()" id="themeBtn" title="切换深浅主题">🌙</button>
+          <a id="adminLink" href="#" onclick="window.open(location.protocol+'//'+location.hostname+':8080/','_blank');return false;" class="btn ghost hidden">基座</a>
+          <div class="avatar-pill" onclick="navigate('settings')" title="个人信息与空间">
+            <div class="avatar-circle" id="topAvatar">U</div>
+            <span id="topUsername">-</span>
+          </div>
+        </div>
+      </header>
+
+      <main class="page-wrap">
+        <!-- 1. 图片视图（年/月/日 + 吸顶日期 + 无边框窄缝网格） -->
+        <section id="viewPhotos">
+          <div id="photosTimelineContainer"></div>
+          <div id="photosEmpty" class="empty-state hidden">
+            <div style="font-size:16px;font-weight:600;margin-bottom:6px">暂无照片或视频</div>
+            <div style="font-size:12px;color:var(--text-faint)">点击右上角「+ 上传」，上传前将自动提取原图拍摄时间、分辨率、地理坐标与格式</div>
+          </div>
+        </section>
+
+        <!-- 2. 相册分类视图 -->
+        <section id="viewAlbums" class="hidden">
+          <div id="albumsOverview">
+            <div id="albumsGrid" class="albums-grid"></div>
+          </div>
+          <div id="albumDetail" class="hidden">
+            <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+              <button class="btn" onclick="closeAlbumDetail()">← 返回</button>
+              <span id="albumDetailTitle" style="font-size:18px;font-weight:700">-</span>
+            </div>
+            <div id="albumDetailContent"></div>
+          </div>
+        </section>
+
+        <!-- 3. 相似照片整理视图 -->
+        <section id="viewSimilar" class="hidden">
+          <div id="similarList" style="display:flex;flex-direction:column;gap:14px"></div>
+          <div id="similarEmpty" class="empty-state hidden">太棒了，暂未发现相似或重复照片</div>
+        </section>
+
+        <!-- 4. 群组视图 -->
+        <section id="viewGroups" class="hidden">
+          <div class="panel-card" style="max-width:520px">
+            <h3 style="margin:0 0 12px">共享相册群组</h3>
+            <div style="display:flex;gap:8px">
+              <input id="newGroupName" type="text" placeholder="输入群组名称（如：家庭相册）" style="flex:1" />
+              <button class="btn primary" onclick="createGroup()">创建</button>
+            </div>
+            <div id="groupResult" style="margin-top:12px;font-size:13px;color:var(--text-dim)"></div>
+          </div>
+        </section>
+
+        <!-- 5. 传输中心视图 -->
+        <section id="viewTransfers" class="hidden">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+            <span class="badge">512KB 分片断点续传 · HTTP Range 续传下载</span>
+            <div style="display:flex;gap:8px">
+              <button class="btn" onclick="setTransferFilter('all')">全部</button>
+              <button class="btn" onclick="setTransferFilter('upload')">上传</button>
+              <button class="btn" onclick="setTransferFilter('download')">下载</button>
+              <button class="btn" onclick="clearCompletedTransfers()">清理已完成</button>
+            </div>
+          </div>
+          <div id="transferList" class="transfer-list"></div>
+          <div id="transferEmpty" class="empty-state" style="margin-top:14px">暂无传输任务</div>
+        </section>
+
+        <!-- 6. 设置页（个人资料 + 空间进度 + 架构说明） -->
+        <section id="viewSettings" class="hidden">
+          <div style="display:flex;flex-direction:column;gap:16px;max-width:680px">
+            <div class="panel-card">
+              <div style="display:flex;align-items:center;gap:14px">
+                <div class="avatar-circle" style="width:52px;height:52px;font-size:20px" id="profileAvatar">U</div>
+                <div style="flex:1">
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <strong id="profileName" style="font-size:17px">-</strong>
+                    <span id="profileTier" class="badge">FREE</span>
+                    <span id="profileRole" class="badge">USER</span>
+                  </div>
+                  <div id="profileSub" style="font-size:12px;color:var(--text-dim);margin-top:4px">-</div>
+                </div>
+                <button class="btn danger" onclick="logout()">退出登录</button>
+              </div>
+              <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border)">
+                <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:8px">
+                  <span>存储空间</span>
+                  <span id="quotaDetail" style="color:var(--text-dim)">0 B / 5 GB</span>
+                </div>
+                <div class="progress-track" style="height:9px"><div id="settingsQuotaFill" class="progress-fill" style="width:0%"></div></div>
+                <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-faint);margin-top:6px">
+                  <span id="quotaUsed">已用 0 B</span>
+                  <span id="quotaFree">可用 5 GB</span>
+                </div>
+              </div>
+            </div>
+            <div class="panel-card">
+              <div style="font-weight:600;font-size:14px;margin-bottom:6px">分层架构：MeshImage 基座 vs MyPhoto 应用</div>
+              <div style="font-size:12px;color:var(--text-dim);line-height:1.6">
+                · <strong>MeshImage 基座</strong>：纯底层内容寻址对象存储（SHA-256）、节点调度与云存储驱动。<br/>
+                · <strong>MyPhoto 上层应用</strong>：基于 iOS 18 & iCloud 设计语言构建个人云相册，独立管理时间线、8 大分类、EXIF 地理坐标与传输队列。
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
     </div>
   </div>
 
-  <main class="gallery-wrap">
-    <div id="galleryGrid" class="gallery-grid"></div>
-    <div id="emptyState" class="empty-state hidden">
-      <div style="font-size:15px;font-weight:600;margin-bottom:6px">暂无媒体</div>
-      <div style="font-size:12px;color:var(--text-faint)">使用 APK 备份或点击上传</div>
-    </div>
-  </main>
+  <!-- Mobile Bottom Navigation -->
+  <nav class="mobile-tabbar">
+    <button class="mob-tab active" onclick="navigate('photos')">🖼<span>图片</span></button>
+    <button class="mob-tab" onclick="navigate('albums')">🗂<span>相册</span></button>
+    <button class="mob-tab" onclick="navigate('transfers')">⇅<span>传输</span></button>
+    <button class="mob-tab" onclick="navigate('groups')">👥<span>群组</span></button>
+    <button class="mob-tab" onclick="navigate('settings')">⚙<span>设置</span></button>
+  </nav>
 
+  <!-- Right-edge timeline scrubber -->
+  <div id="timelineRail" class="timeline-rail hidden">
+    <div class="timeline-track"><div id="timelineThumb" class="timeline-thumb" style="top:0px"></div></div>
+  </div>
+  <div id="timelineBubble" class="timeline-bubble"></div>
+
+  <!-- Split Cinema Lightbox + Right Inspector Drawer -->
   <div id="lightbox" class="lightbox" onclick="if(event.target===this)closeLightbox()">
     <div class="lightbox-top">
       <div>
-        <strong id="lbTitle">-</strong>
-        <span id="lbMeta" style="margin-left:10px;font-size:12px;color:var(--text-dim)"></span>
+        <div id="lbTitle" style="font-weight:700;font-size:14px">-</div>
+        <div id="lbSub" style="font-size:11px;color:#99A1B7"></div>
       </div>
       <div style="display:flex;gap:8px">
-        <a id="lbDownload" class="btn" target="_blank" rel="noopener">下载</a>
+        <button class="btn" onclick="toggleInspector()">ⓘ 详情</button>
+        <button class="btn primary" onclick="startResumableDownload(lightboxAsset)">⬇ 下载</button>
         <button class="btn danger" onclick="deleteCurrentLightbox()">删除</button>
         <button class="btn" onclick="closeLightbox()">关闭</button>
       </div>
     </div>
-    <div id="lbBody" class="lightbox-body"></div>
+    <div class="lightbox-main">
+      <div id="lbBody" class="lightbox-body"></div>
+      <aside id="inspectorDrawer" class="inspector-drawer hidden">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong style="font-size:15px">元信息详情</strong>
+          <button class="btn ghost" onclick="toggleInspector()">✕</button>
+        </div>
+        <table id="metaTable" class="meta-table"></table>
+      </aside>
+    </div>
   </div>
 
   <div id="toast" class="toast"></div>
 
   <script>
+    const ALBUM_CATEGORIES = [
+      { key: 'camera', title: '相机', icon: '📷' },
+      { key: 'video', title: '视频', icon: '🎬' },
+      { key: 'people', title: '人物', icon: '🧑' },
+      { key: 'location', title: '地点', icon: '📍' },
+      { key: 'screenshot', title: '截图', icon: '📱' },
+      { key: 'selfie', title: '自拍', icon: '🤳' },
+      { key: 'document', title: '文档', icon: '📄' },
+      { key: 'idcard', title: '卡证', icon: '🪪' },
+    ];
+    const ALBUM_TITLE_MAP = Object.fromEntries(ALBUM_CATEGORIES.map(c => [c.key, c.title]));
+
     let authToken = localStorage.getItem('myphoto_jwt') || localStorage.getItem('meshimage_jwt') || '';
     let currentUser = null;
     let allAssets = [];
-    let currentFilter = 'all';
+    let currentView = 'photos';
+    let timelineScale = 'day';
+    let mediaFilter = 'all';
     let selectMode = false;
     let selectedIds = new Set();
     let lightboxAsset = null;
+    let timelineSections = [];
+    let transferFilter = 'all';
+    const transferTasks = [];
+
+    function applyTheme(t) {
+      document.documentElement.setAttribute('data-theme', t);
+      localStorage.setItem('myphoto_theme', t);
+      document.getElementById('themeBtn').textContent = t === 'light' ? '🌞' : '🌙';
+    }
+    function toggleTheme() {
+      const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+      applyTheme(cur === 'dark' ? 'light' : 'dark');
+    }
+    applyTheme(localStorage.getItem('myphoto_theme') || 'dark');
 
     function fmtBytes(b) {
       if (!b || b <= 0) return '0 B';
@@ -316,61 +631,135 @@
       const i = Math.floor(Math.log(b) / Math.log(1024));
       return (b / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 2) + ' ' + u[i];
     }
+    function fmtFullDate(iso) {
+      if (!iso) return '-';
+      const d = new Date(iso);
+      if (isNaN(d.getTime()) || d.getFullYear() < 1971) return '-';
+      const p = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    }
+    function assetDisplayDate(a) {
+      for (const raw of [a.captured_at, a.uploaded_at, a.created_at]) {
+        if (raw) {
+          const d = new Date(raw);
+          if (!isNaN(d.getTime()) && d.getFullYear() >= 1971) return d;
+        }
+      }
+      return new Date(0);
+    }
     function toast(msg) {
       const el = document.getElementById('toast');
-      el.textContent = msg;
-      el.style.display = 'block';
-      clearTimeout(toast._t);
-      toast._t = setTimeout(() => { el.style.display = 'none'; }, 2800);
+      el.textContent = msg; el.style.display = 'block';
+      clearTimeout(toast._t); toast._t = setTimeout(() => { el.style.display = 'none'; }, 2800);
     }
     async function api(url, opts = {}) {
       const headers = new Headers(opts.headers || {});
       if (authToken) headers.set('Authorization', 'Bearer ' + authToken);
       const res = await fetch(url, { ...opts, headers });
       const text = await res.text();
-      let data = {};
-      try { data = text ? JSON.parse(text) : {}; } catch {}
+      let data = {}; try { data = text ? JSON.parse(text) : {}; } catch {}
       if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
       return data;
     }
-
-    function sha256FallbackBytes(bytes) {
-      const K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
-      const H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
-      const bitLen = bytes.length * 8;
-      const padded = new Uint8Array(((bytes.length + 9 + 63) >> 6) << 6);
-      padded.set(bytes); padded[bytes.length] = 0x80;
-      const dv = new DataView(padded.buffer);
-      dv.setUint32(padded.length - 4, bitLen >>> 0, false);
-      dv.setUint32(padded.length - 8, Math.floor(bitLen / 0x100000000), false);
-      const w = new Int32Array(64), r = (x,n) => (x>>>n)|(x<<(32-n));
-      for (let i = 0; i < padded.length; i += 64) {
-        for (let j = 0; j < 16; j++) w[j] = dv.getInt32(i + j * 4, false);
-        for (let j = 16; j < 64; j++) {
-          const s0 = r(w[j-15],7)^r(w[j-15],18)^(w[j-15]>>>3), s1 = r(w[j-2],17)^r(w[j-2],19)^(w[j-2]>>>10);
-          w[j] = (w[j-16] + s0 + w[j-7] + s1) | 0;
-        }
-        let [a,b,c,d,e,f,g,h] = H;
-        for (let j = 0; j < 64; j++) {
-          const S1 = r(e,6)^r(e,11)^r(e,25), ch = (e&f)^(~e&g), t1 = (h+S1+ch+K[j]+w[j])|0;
-          const S0 = r(a,2)^r(a,13)^r(a,22), maj = (a&b)^(a&c)^(b&c), t2 = (S0+maj)|0;
-          h=g; g=f; f=e; e=(d+t1)|0; d=c; c=b; b=a; a=(t1+t2)|0;
-        }
-        H[0]=(H[0]+a)|0; H[1]=(H[1]+b)|0; H[2]=(H[2]+c)|0; H[3]=(H[3]+d)|0;
-        H[4]=(H[4]+e)|0; H[5]=(H[5]+f)|0; H[6]=(H[6]+g)|0; H[7]=(H[7]+h)|0;
-      }
-      const out = new Uint8Array(32), od = new DataView(out.buffer);
-      H.forEach((v, idx) => od.setUint32(idx * 4, v, false));
-      return out;
-    }
     async function sha256Digest(bytes) {
-      if (window.crypto && window.crypto.subtle) {
-        return new Uint8Array(await window.crypto.subtle.digest('SHA-256', bytes));
-      }
-      return sha256FallbackBytes(bytes);
+      const buf = await crypto.subtle.digest('SHA-256', bytes);
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
     }
-    function toHex(bytes) {
-      return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+
+    async function extractBrowserMediaMetadata(file, u8) {
+      const meta = {
+        capturedAt: file.lastModified ? new Date(file.lastModified).toISOString() : null,
+        width: 0, height: 0, latitude: null, longitude: null, location: '',
+        format: (file.name.split('.').pop() || '').toUpperCase() || 'RAW',
+        mimeType: file.type || 'application/octet-stream',
+        albumGroup: (file.type || '').startsWith('video/') ? 'video' : 'camera',
+      };
+      const lower = (file.name || '').toLowerCase();
+      if (lower.includes('screenshot')) meta.albumGroup = 'screenshot';
+      else if (['idcard', 'passport', 'license', '身份证', '护照', '驾驶证', '卡证'].some(k => lower.includes(k))) meta.albumGroup = 'idcard';
+      else if (['doc', 'scan', 'receipt', 'invoice', '文档', '扫描'].some(k => lower.includes(k))) meta.albumGroup = 'document';
+      else if (['selfie', '自拍'].some(k => lower.includes(k))) meta.albumGroup = 'selfie';
+
+      if ((file.type || '').startsWith('image/')) {
+        await new Promise(resolve => {
+          const url = URL.createObjectURL(file); const img = new Image();
+          img.onload = () => { meta.width = img.naturalWidth; meta.height = img.naturalHeight; URL.revokeObjectURL(url); resolve(); };
+          img.onerror = () => { URL.revokeObjectURL(url); resolve(); };
+          img.src = url;
+        });
+      } else if ((file.type || '').startsWith('video/')) {
+        await new Promise(resolve => {
+          const url = URL.createObjectURL(file); const v = document.createElement('video');
+          v.preload = 'metadata';
+          v.onloadedmetadata = () => { meta.width = v.videoWidth || 0; meta.height = v.videoHeight || 0; URL.revokeObjectURL(url); resolve(); };
+          v.onerror = () => { URL.revokeObjectURL(url); resolve(); };
+          v.src = url;
+        });
+      }
+      if (u8.length > 16 && u8[0] === 0xFF && u8[1] === 0xD8) {
+        meta.format = 'JPEG';
+        const parsed = parseJpegExifQuick(u8);
+        if (parsed.capturedAt) meta.capturedAt = parsed.capturedAt;
+        if (parsed.lat != null && parsed.lng != null) {
+          meta.latitude = parsed.lat; meta.longitude = parsed.lng;
+          meta.location = `${Math.abs(parsed.lat).toFixed(4)}°${parsed.lat >= 0 ? 'N' : 'S'}, ${Math.abs(parsed.lng).toFixed(4)}°${parsed.lng >= 0 ? 'E' : 'W'}`;
+        }
+      }
+      return meta;
+    }
+
+    function parseJpegExifQuick(u8) {
+      const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+      let pos = 2;
+      while (pos + 4 < u8.length) {
+        if (u8[pos] !== 0xFF) { pos++; continue; }
+        const marker = u8[pos + 1];
+        if (marker === 0xDA || marker === 0xD9) break;
+        const len = dv.getUint16(pos + 2, false);
+        if (marker === 0xE1 && len > 16 && u8[pos+4] === 0x45 && u8[pos+5] === 0x78 && u8[pos+6] === 0x69 && u8[pos+7] === 0x66) {
+          const t0 = pos + 10, le = u8[t0] === 0x49 && u8[t0+1] === 0x49;
+          const readIfd = (off) => {
+            const tags = {}; if (off < t0 || off + 2 > pos + 2 + len) return tags;
+            const cnt = dv.getUint16(off, le);
+            for (let i = 0; i < cnt; i++) {
+              const e = off + 2 + i * 12; if (e + 12 > pos + 2 + len) break;
+              const tag = dv.getUint16(e, le), type = dv.getUint16(e + 2, le), valCnt = dv.getUint32(e + 4, le);
+              if (type === 4 && valCnt === 1) tags[tag] = dv.getUint32(e + 8, le);
+              else if (type === 2 && valCnt > 0 && valCnt <= 32) {
+                const so = valCnt <= 4 ? e + 8 : t0 + dv.getUint32(e + 8, le);
+                tags[tag] = new TextDecoder().decode(u8.slice(so, so + valCnt)).replace(/\0/g, '').trim();
+              } else if (type === 5 && valCnt >= 3) {
+                const ro = t0 + dv.getUint32(e + 8, le), rats = [];
+                for (let r = 0; r < 3; r++) { const n = dv.getUint32(ro + r*8, le), d = dv.getUint32(ro + r*8 + 4, le); rats.push(d ? n / d : 0); }
+                tags[tag] = rats;
+              }
+            }
+            return tags;
+          };
+          const ifd0 = readIfd(t0 + dv.getUint32(t0 + 4, le));
+          let capturedAt = null, lat = null, lng = null;
+          if (ifd0[0x8769]) {
+            const ex = readIfd(t0 + ifd0[0x8769]);
+            const rawDt = ex[0x9003] || ex[0x9004] || ifd0[0x0132];
+            if (rawDt && /^\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}/.test(rawDt)) {
+              const dt = new Date(rawDt.slice(0,10).replace(/:/g,'-') + 'T' + rawDt.slice(11,19));
+              if (!isNaN(dt.getTime())) capturedAt = dt.toISOString();
+            }
+          }
+          if (ifd0[0x8825]) {
+            const gps = readIfd(t0 + ifd0[0x8825]);
+            if (Array.isArray(gps[2]) && Array.isArray(gps[4])) {
+              lat = gps[2][0] + gps[2][1]/60 + gps[2][2]/3600;
+              lng = gps[4][0] + gps[4][1]/60 + gps[4][2]/3600;
+              if ((gps[1] || '').toUpperCase() === 'S') lat = -lat;
+              if ((gps[3] || '').toUpperCase() === 'W') lng = -lng;
+            }
+          }
+          return { capturedAt, lat, lng };
+        }
+        pos += 2 + len;
+      }
+      return {};
     }
 
     async function doLogtoLogin() {
@@ -379,8 +768,8 @@
         if (!cfg.enabled) { document.getElementById('loginErr').textContent = '服务端尚未配置 Logto OIDC'; return; }
         const arr = new Uint8Array(32); crypto.getRandomValues(arr);
         const verifier = btoa(String.fromCharCode(...arr)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
-        const dig = await sha256Digest(new TextEncoder().encode(verifier));
-        const challenge = btoa(String.fromCharCode(...dig)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+        const dig = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+        const challenge = btoa(String.fromCharCode(...new Uint8Array(dig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
         sessionStorage.setItem('myphoto_pkce_verifier', verifier);
         const redirectUri = window.location.origin + window.location.pathname;
         const q = new URLSearchParams({ client_id:cfg.app_id, redirect_uri:redirectUri, response_type:'code', scope:'openid profile email', code_challenge:challenge, code_challenge_method:'S256' });
@@ -394,102 +783,284 @@
       if (!username) { document.getElementById('loginErr').textContent = '请输入用户名'; return; }
       try {
         const res = await api('/app/v1/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username, password, device_id: 'myphoto-web' })
         });
-        authToken = res.token;
-        localStorage.setItem('myphoto_jwt', authToken);
+        authToken = res.token; localStorage.setItem('myphoto_jwt', authToken);
         await enterApp();
-      } catch (e) {
-        document.getElementById('loginErr').textContent = '登录失败: ' + e.message;
+      } catch (e) { document.getElementById('loginErr').textContent = '登录失败: ' + e.message; }
+    }
+    function logout() { authToken = ''; localStorage.removeItem('myphoto_jwt'); localStorage.removeItem('meshimage_jwt'); location.reload(); }
+
+    function navigate(view, catKey = '') {
+      currentView = view;
+      document.querySelectorAll('.side-item').forEach(el => {
+        el.classList.toggle('active', catKey ? el.dataset.cat === catKey : el.dataset.nav === view);
+      });
+      ['viewPhotos', 'viewAlbums', 'viewSimilar', 'viewGroups', 'viewTransfers', 'viewSettings'].forEach(id => {
+        document.getElementById(id).classList.add('hidden');
+      });
+      document.getElementById('photosControls').classList.toggle('hidden', view !== 'photos');
+      document.getElementById('timelineRail').classList.add('hidden');
+
+      const titles = { photos: '图片', albums: '相册分类', similar: '相似照片整理', groups: '共享群组', transfers: '传输中心', settings: '账号与设置' };
+      document.getElementById('viewTitle').textContent = catKey ? (ALBUM_TITLE_MAP[catKey] || catKey) : (titles[view] || 'MyPhoto');
+
+      if (view === 'photos') {
+        document.getElementById('viewPhotos').classList.remove('hidden');
+        renderPhotosTimeline();
+      } else if (view === 'albums') {
+        document.getElementById('viewAlbums').classList.remove('hidden');
+        if (catKey) openAlbumDetail(catKey);
+        else { closeAlbumDetail(); renderAlbums(); }
+      } else if (view === 'similar') {
+        document.getElementById('viewSimilar').classList.remove('hidden');
+        loadSimilarGroups();
+      } else if (view === 'groups') {
+        document.getElementById('viewGroups').classList.remove('hidden');
+      } else if (view === 'transfers') {
+        document.getElementById('viewTransfers').classList.remove('hidden');
+        renderTransfers();
+      } else if (view === 'settings') {
+        document.getElementById('viewSettings').classList.remove('hidden');
       }
     }
 
-    function logout() {
-      authToken = '';
-      localStorage.removeItem('myphoto_jwt');
-      localStorage.removeItem('meshimage_jwt');
-      location.reload();
+    function setScale(scale, btn) {
+      timelineScale = scale;
+      document.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      renderPhotosTimeline();
     }
+    function setMediaFilter(v) { mediaFilter = v; renderPhotosTimeline(); }
 
-    function updateQuotaUI(u) {
+    function updateProfileUI(u) {
       currentUser = u;
-      const used = u.used_bytes || 0;
-      const quota = u.quota_bytes || (5 * 1024 * 1024 * 1024);
+      const used = u.used_bytes || 0, quota = u.quota_bytes || (5 * 1024 * 1024 * 1024);
+      const free = Math.max(0, quota - used);
       const pct = quota > 0 ? Math.min(100, Math.round(used * 100 / quota)) : 0;
-      document.getElementById('quotaText').textContent = `${fmtBytes(used)} / ${fmtBytes(quota)}`;
-      const fill = document.getElementById('quotaFill');
-      fill.style.width = pct + '%';
-      fill.className = 'quota-fill' + (pct >= 95 ? ' danger' : pct >= 80 ? ' warn' : '');
-      document.getElementById('userBadge').textContent = `${u.username} (${u.role === 'admin' ? '管理员' : '普通用户'})`;
+      const initial = (u.username || 'U')[0].toUpperCase();
+      document.getElementById('topAvatar').textContent = initial;
+      document.getElementById('topUsername').textContent = u.username || '-';
+      document.getElementById('profileAvatar').textContent = initial;
+      document.getElementById('profileName').textContent = u.username || '-';
+      document.getElementById('profileTier').textContent = (u.tier || 'free').toUpperCase();
+      document.getElementById('profileRole').textContent = u.role === 'admin' ? 'ADMIN' : 'USER';
+      document.getElementById('profileSub').textContent = [u.email, u.last_login_region].filter(Boolean).join(' · ') || '个人云端账号';
+      document.getElementById('quotaDetail').textContent = `${fmtBytes(used)} / ${fmtBytes(quota)} (${pct}%)`;
+      document.getElementById('quotaUsed').textContent = `已用 ${fmtBytes(used)}`;
+      document.getElementById('quotaFree').textContent = `可用 ${fmtBytes(free)}`;
+      document.getElementById('settingsQuotaFill').style.width = pct + '%';
+      document.getElementById('sideQuotaPct').textContent = pct + '%';
+      document.getElementById('sideQuotaFill').style.width = pct + '%';
+      document.getElementById('sideQuotaText').textContent = `${fmtBytes(used)} / ${fmtBytes(quota)}`;
       document.getElementById('adminLink').classList.toggle('hidden', u.role !== 'admin');
     }
 
     async function enterApp() {
       const me = await api('/app/v1/auth/me');
       document.getElementById('loginGate').classList.add('hidden');
-      document.getElementById('logoutBtn').classList.remove('hidden');
-      updateQuotaUI(me);
+      updateProfileUI(me);
       await loadGallery();
     }
 
     async function loadGallery() {
       if (!currentUser) return;
       const me = await api('/app/v1/auth/me');
-      updateQuotaUI(me);
+      updateProfileUI(me);
       const res = await api(`/app/v1/albums/sync?user_id=${me.id}&cursor=0`);
-      allAssets = (res.assets || []).slice().sort((a, b) => (b.id || 0) - (a.id || 0));
-      renderGallery();
+      allAssets = (res.assets || []).slice().sort((a, b) => {
+        const cmp = assetDisplayDate(b).getTime() - assetDisplayDate(a).getTime();
+        return cmp !== 0 ? cmp : (b.id || 0) - (a.id || 0);
+      });
+      renderSidebarCategories();
+      renderPhotosTimeline();
+      if (currentView === 'albums') renderAlbums();
     }
 
-    function setFilter(f, btn) {
-      currentFilter = f;
-      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-      if (btn) btn.classList.add('active');
-      renderGallery();
+    function renderSidebarCategories() {
+      document.getElementById('sidePhotosCount').textContent = String(allAssets.length);
+      document.getElementById('sidebarCategories').innerHTML = ALBUM_CATEGORIES.map(c => {
+        const cnt = allAssets.filter(a => matchesCategory(a, c.key)).length;
+        return `<button class="side-item" data-cat="${c.key}" onclick="navigate('albums','${c.key}')">
+          <span class="side-item-left">${c.icon} ${c.title}</span>
+          <span class="side-count">${cnt}</span>
+        </button>`;
+      }).join('');
     }
 
     function toggleSelectMode() {
       selectMode = !selectMode;
       selectedIds.clear();
-      document.getElementById('selectModeBtn').textContent = selectMode ? '取消多选' : '多选';
+      document.getElementById('selectModeBtn').textContent = selectMode ? '完成' : '选择';
       document.getElementById('batchDelBtn').classList.toggle('hidden', !selectMode);
       document.getElementById('selCount').textContent = '0';
-      renderGallery();
+      renderPhotosTimeline();
     }
 
-    function renderGallery() {
-      const q = (document.getElementById('searchInput').value || '').trim().toLowerCase();
+    function renderCardHtml(a) {
+      const isSel = selectedIds.has(a.id);
+      const thumbUrl = `/media/v1/assets/${a.id}/thumb_sm?token=${encodeURIComponent(authToken)}`;
+      const fallbackUrl = `/media/v1/assets/${a.id}/original?token=${encodeURIComponent(authToken)}`;
+      const badge = a.media_type === 'video' ? '▶ VIDEO' : '';
+      return `<div class="media-card ${isSel ? 'selected' : ''}" onclick="onCardClick(${a.id})">
+        ${selectMode ? `<div class="media-check">${isSel ? '✓' : ''}</div>` : ''}
+        ${badge && timelineScale === 'day' ? `<div class="media-pill">${badge}</div>` : ''}
+        ${timelineScale === 'day' ? `<button class="media-info-btn" onclick="event.stopPropagation();openInspectorForId(${a.id})">详情</button>` : ''}
+        <img loading="lazy" src="${thumbUrl}" onerror="if(this.src!=='${fallbackUrl}')this.src='${fallbackUrl}'" alt="${a.original_filename || ''}" />
+      </div>`;
+    }
+
+    function renderPhotosTimeline() {
       const filtered = allAssets.filter(a => {
-        if (currentFilter === 'photo' && a.media_type !== 'photo') return false;
-        if (currentFilter === 'video' && a.media_type !== 'video') return false;
-        if (currentFilter === 'live' && a.media_type !== 'live_photo' && a.media_type !== 'animated' && !a.is_animated) return false;
-        if (currentFilter === 'screenshot' && !a.is_screenshot && a.asset_category !== 'screenshot') return false;
-        if (q && !(a.original_filename || '').toLowerCase().includes(q)) return false;
+        if (mediaFilter === 'photo' && a.media_type === 'video') return false;
+        if (mediaFilter === 'video' && a.media_type !== 'video') return false;
+        if (mediaFilter === 'no_shot' && a.is_screenshot) return false;
         return true;
       });
-      document.getElementById('countBadge').textContent = `${filtered.length} 项`;
-      const grid = document.getElementById('galleryGrid');
-      const empty = document.getElementById('emptyState');
+      document.getElementById('photosCount').textContent = String(filtered.length);
+      const wrap = document.getElementById('photosTimelineContainer');
+      const empty = document.getElementById('photosEmpty');
+      const rail = document.getElementById('timelineRail');
       if (!filtered.length) {
-        grid.innerHTML = '';
-        empty.classList.remove('hidden');
-        return;
+        wrap.innerHTML = ''; timelineSections = []; empty.classList.remove('hidden'); rail.classList.add('hidden'); return;
       }
       empty.classList.add('hidden');
-      grid.innerHTML = filtered.map(a => {
-        const isSel = selectedIds.has(a.id);
-        const thumbUrl = `/media/v1/assets/${a.id}/thumb_md?token=${encodeURIComponent(authToken)}`;
-        const fallbackUrl = `/media/v1/assets/${a.id}/original?token=${encodeURIComponent(authToken)}`;
-        const badge = a.media_type === 'video' ? 'VIDEO' : (a.media_type === 'live_photo' ? 'LIVE' : (a.is_animated ? 'GIF' : ''));
-        return `<div class="media-card ${isSel ? 'selected' : ''}" onclick="onCardClick(${a.id})">
-          ${selectMode ? `<div class="media-check">${isSel ? '✓' : ''}</div>` : ''}
-          ${badge ? `<div class="media-badge">${badge}</div>` : ''}
-          <img loading="lazy" src="${thumbUrl}" onerror="if(this.src!=='${fallbackUrl}')this.src='${fallbackUrl}'" alt="${a.original_filename || ''}" />
-          <div class="media-meta">${a.original_filename || ('#' + a.id)} · ${fmtBytes(a.size_bytes)}</div>
+      const groups = new Map();
+      const now = new Date(), todayKey = `${now.getFullYear()}-${now.getMonth()+1}-${now.getDate()}`;
+      for (const a of filtered) {
+        const dt = assetDisplayDate(a);
+        let key = '0000-00-00', label = '更早';
+        if (dt.getTime() > 0) {
+          if (timelineScale === 'year') {
+            key = `${dt.getFullYear()}`;
+            label = `${dt.getFullYear()}年`;
+          } else if (timelineScale === 'month') {
+            key = `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}`;
+            label = `${dt.getFullYear()}年${dt.getMonth()+1}月`;
+          } else {
+            key = `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
+            const ymd = `${dt.getFullYear()}年${dt.getMonth()+1}月${dt.getDate()}日`;
+            label = `${dt.getFullYear()}-${dt.getMonth()+1}-${dt.getDate()}` === todayKey ? `${ymd} · 今天` : ymd;
+          }
+        }
+        if (!groups.has(key)) groups.set(key, { key, label, items: [] });
+        groups.get(key).items.push(a);
+      }
+      timelineSections = Array.from(groups.values());
+
+      if (timelineScale === 'year') {
+        wrap.innerHTML = `<div class="year-grid">${timelineSections.map(s => {
+          const c = s.items[0];
+          const url = `/media/v1/assets/${c.id}/thumb_md?token=${encodeURIComponent(authToken)}`;
+          return `<div class="year-card" onclick="setScale('month', document.querySelector('[data-scale=month]'))">
+            <img src="${url}" />
+            <div class="year-overlay">
+              <div><div style="font-size:26px;font-weight:800">${s.label}</div><div style="font-size:12px;opacity:0.8">${s.items.length} 项</div></div>
+              <span>查看 →</span>
+            </div>
+          </div>`;
+        }).join('')}</div>`;
+      } else {
+        const cls = timelineScale === 'month' ? 'gallery-grid month-grid' : 'gallery-grid';
+        wrap.innerHTML = timelineSections.map(s => `
+          <div id="sec-${s.key}" class="sticky-date">
+            <span class="section-title">${s.label}</span>
+            <span class="section-count">${s.items.length} 项</span>
+          </div>
+          <div class="${cls}">${s.items.map(renderCardHtml).join('')}</div>
+        `).join('');
+      }
+      if (currentView === 'photos') rail.classList.remove('hidden');
+    }
+
+    function matchesCategory(a, key) {
+      const grp = (a.album_group || '').toLowerCase(), mt = (a.media_type || '').toLowerCase();
+      switch (key) {
+        case 'camera': return mt !== 'video' && !a.is_screenshot && (!grp || grp === 'camera');
+        case 'video': return mt === 'video' || grp === 'video';
+        case 'screenshot': return !!a.is_screenshot || grp === 'screenshot';
+        case 'people': return grp === 'people' || grp === 'selfie';
+        case 'location': return !!(a.location || (a.latitude && a.longitude)) || grp === 'location';
+        case 'document': return grp === 'document';
+        case 'idcard': return grp === 'idcard';
+        case 'selfie': return grp === 'selfie';
+        default: return false;
+      }
+    }
+
+    function renderAlbums() {
+      document.getElementById('albumsGrid').innerHTML = ALBUM_CATEGORIES.map(c => {
+        const items = allAssets.filter(a => matchesCategory(a, c.key));
+        const cover = items[0];
+        const coverHtml = cover
+          ? `<img src="/media/v1/assets/${cover.id}/thumb_md?token=${encodeURIComponent(authToken)}" alt="${c.title}" />`
+          : `<div class="album-empty">${c.icon}</div>`;
+        return `<div class="album-card" onclick="navigate('albums','${c.key}')">
+          ${coverHtml}
+          <div class="album-overlay"><span style="font-size:15px;font-weight:700">${c.icon} ${c.title}</span><span class="badge accent">${items.length}</span></div>
         </div>`;
       }).join('');
+    }
+
+    function openAlbumDetail(key) {
+      document.getElementById('albumsOverview').classList.add('hidden');
+      document.getElementById('albumDetail').classList.remove('hidden');
+      const items = allAssets.filter(a => matchesCategory(a, key));
+      document.getElementById('albumDetailTitle').textContent = `${ALBUM_TITLE_MAP[key] || key} (${items.length})`;
+      const content = document.getElementById('albumDetailContent');
+      if (!items.length) { content.innerHTML = `<div class="empty-state">${ALBUM_TITLE_MAP[key]}相册暂无内容</div>`; return; }
+      if (key === 'location') {
+        const byLoc = new Map();
+        for (const a of items) {
+          const lk = a.location || (a.latitude != null && a.longitude != null ? `${a.latitude.toFixed(4)}, ${a.longitude.toFixed(4)}` : '未标记坐标');
+          if (!byLoc.has(lk)) byLoc.set(lk, []);
+          byLoc.get(lk).push(a);
+        }
+        content.innerHTML = Array.from(byLoc.entries()).map(([loc, arr]) => `
+          <div class="sticky-date"><span class="section-title">📍 ${loc}</span><span class="section-count">${arr.length}</span></div>
+          <div class="gallery-grid">${arr.map(renderCardHtml).join('')}</div>
+        `).join('');
+      } else {
+        content.innerHTML = `<div class="gallery-grid">${items.map(renderCardHtml).join('')}</div>`;
+      }
+    }
+    function closeAlbumDetail() {
+      document.getElementById('albumDetail').classList.add('hidden');
+      document.getElementById('albumsOverview').classList.remove('hidden');
+    }
+
+    async function loadSimilarGroups() {
+      if (!currentUser) return;
+      const res = await api(`/app/v1/albums/similar-groups?user_id=${currentUser.id}`);
+      const groups = res.groups || [];
+      const wrap = document.getElementById('similarList'), empty = document.getElementById('similarEmpty');
+      empty.classList.toggle('hidden', groups.length > 0);
+      wrap.innerHTML = groups.map((g, idx) => {
+        const delIds = (g.assets || []).filter(a => a.id !== g.recommended_keep_id).map(a => a.id);
+        return `<div class="panel-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+            <strong>相似组 #${idx+1}（${(g.assets||[]).length} 张）</strong>
+            <button class="btn danger" onclick="cleanSimilarGroup([${delIds.join(',')}])">清理冗余（仅留最佳）</button>
+          </div>
+          <div style="display:flex;gap:8px;overflow-x:auto">
+            ${(g.assets||[]).map(a => `<div style="position:relative;width:110px;height:110px;flex-shrink:0;border-radius:8px;overflow:hidden">
+              <img style="width:100%;height:100%;object-fit:cover" src="/media/v1/assets/${a.id}/thumb_sm?token=${encodeURIComponent(authToken)}" />
+              ${a.id === g.recommended_keep_id ? `<span class="media-pill" style="background:var(--success)">保留</span>` : ''}
+            </div>`).join('')}
+          </div>
+        </div>`;
+      }).join('');
+    }
+    async function cleanSimilarGroup(ids) {
+      if (!ids.length) return;
+      await api('/app/v1/assets/batch-delete', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor_id: currentUser.id, asset_ids: ids })
+      });
+      toast('已清理冗余相似照片');
+      await loadGallery();
+      await loadSimilarGroups();
     }
 
     function onCardClick(id) {
@@ -499,25 +1070,50 @@
         if (selectedIds.has(id)) selectedIds.delete(id);
         else selectedIds.add(id);
         document.getElementById('selCount').textContent = String(selectedIds.size);
-        renderGallery();
+        renderPhotosTimeline();
         return;
       }
       openLightbox(a);
     }
 
-    function openLightbox(a) {
+    function openLightbox(a, showInspector = false) {
       lightboxAsset = a;
       const origUrl = `/media/v1/assets/${a.id}/original?token=${encodeURIComponent(authToken)}`;
-      document.getElementById('lbTitle').textContent = a.original_filename || ('Asset #' + a.id);
-      document.getElementById('lbMeta').textContent = `${fmtBytes(a.size_bytes)} · ${a.storage_tier || 'STANDARD'}`;
-      document.getElementById('lbDownload').href = origUrl;
-      const body = document.getElementById('lbBody');
-      if (a.media_type === 'video') {
-        body.innerHTML = `<video controls autoplay playsinline src="${origUrl}"></video>`;
-      } else {
-        body.innerHTML = `<img src="${origUrl}" alt="${a.original_filename || ''}" />`;
-      }
+      document.getElementById('lbTitle').textContent = a.original_filename || ('#' + a.id);
+      const dt = assetDisplayDate(a);
+      document.getElementById('lbSub').textContent = `${fmtFullDate(dt.toISOString())}${a.width ? ` · ${a.width}×${a.height}` : ''}${a.location ? ` · ${a.location}` : ''}`;
+      document.getElementById('lbBody').innerHTML = a.media_type === 'video'
+        ? `<video controls autoplay playsinline src="${origUrl}"></video>`
+        : `<img src="${origUrl}" alt="${a.original_filename || ''}" />`;
+      fillInspector(a);
+      document.getElementById('inspectorDrawer').classList.toggle('hidden', !showInspector);
       document.getElementById('lightbox').classList.add('open');
+    }
+    function openInspectorForId(id) {
+      const a = allAssets.find(x => x.id === id);
+      if (a) openLightbox(a, true);
+    }
+    function toggleInspector() {
+      document.getElementById('inspectorDrawer').classList.toggle('hidden');
+    }
+    function fillInspector(a) {
+      const coords = (a.latitude != null && a.longitude != null && (Math.abs(a.latitude) > 0.0001 || Math.abs(a.longitude) > 0.0001))
+        ? `${Number(a.latitude).toFixed(6)}, ${Number(a.longitude).toFixed(6)}`
+        : '-';
+      const rows = [
+        ['文件名', a.original_filename || '-'],
+        ['原图时间', fmtFullDate(a.captured_at)],
+        ['格式', [a.format || a.media_type?.toUpperCase(), a.mime_type].filter(Boolean).join(' · ')],
+        ['分辨率', (a.width && a.height) ? `${a.width} × ${a.height}` : '-'],
+        ['地点', a.location || '-'],
+        ['地理坐标', coords],
+        ['相册分类', ALBUM_TITLE_MAP[a.album_group] || a.album_group || '相机'],
+        ['大小', fmtBytes(a.size_bytes)],
+        ['上传时间', fmtFullDate(a.uploaded_at)],
+        ['存储层级', `${a.storage_tier || 'STANDARD'} (${a.restore_status || 'NONE'})`],
+        ['SHA-256', a.primary_object_hash || '-'],
+      ];
+      document.getElementById('metaTable').innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
     }
     function closeLightbox() {
       document.getElementById('lightbox').classList.remove('open');
@@ -525,111 +1121,227 @@
       lightboxAsset = null;
     }
 
-    async function deleteSelected() {
-      if (!selectedIds.size) return;
-      await api('/app/v1/assets/batch-delete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actor_id: currentUser.id, asset_ids: Array.from(selectedIds) })
-      });
-      toast(`已删除 ${selectedIds.size} 项`);
-      toggleSelectMode();
-      await loadGallery();
+    async function createGroup() {
+      const name = document.getElementById('newGroupName').value.trim();
+      if (!name || !currentUser) return;
+      try {
+        const res = await api('/app/v1/groups', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ creator_id: currentUser.id, name })
+        });
+        document.getElementById('groupResult').textContent = `群组创建成功：${res.name || name} (ID=${res.id})`;
+      } catch (e) { document.getElementById('groupResult').textContent = '创建失败：' + e.message; }
     }
 
-    async function deleteCurrentLightbox() {
-      if (!lightboxAsset) return;
-      await api('/app/v1/assets/batch-delete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actor_id: currentUser.id, asset_ids: [lightboxAsset.id] })
-      });
-      closeLightbox();
-      toast('已删除');
-      await loadGallery();
+    function updateTransferBadge() {
+      const active = transferTasks.filter(t => t.status === 'running' || t.status === 'queued').length;
+      const b = document.getElementById('sideTxBadge');
+      b.textContent = String(active); b.classList.toggle('hidden', active === 0);
+    }
+    function setTransferFilter(f) { transferFilter = f; renderTransfers(); }
+    function clearCompletedTransfers() {
+      for (let i = transferTasks.length - 1; i >= 0; i--) {
+        if (transferTasks[i].status === 'completed') transferTasks.splice(i, 1);
+      }
+      renderTransfers();
+    }
+    function renderTransfers() {
+      updateTransferBadge();
+      const list = transferTasks.filter(t => transferFilter === 'all' || t.direction === transferFilter);
+      const wrap = document.getElementById('transferList'), empty = document.getElementById('transferEmpty');
+      empty.classList.toggle('hidden', list.length > 0);
+      wrap.innerHTML = list.map(t => {
+        const pct = t.total > 0 ? Math.min(100, Math.round(t.done * 100 / t.total)) : (t.status === 'completed' ? 100 : 0);
+        const cls = t.status === 'completed' ? 'done' : (t.status === 'failed' ? 'fail' : '');
+        const label = t.status === 'running' ? `${pct}%` : (t.status === 'paused' ? '已暂停' : (t.status === 'completed' ? '已完成' : '失败'));
+        return `<div class="transfer-item">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+            <div>
+              <strong>${t.direction === 'upload' ? '⬆ ' : '⬇ '}${t.name}</strong>
+              <div style="font-size:11px;color:var(--text-faint);margin-top:2px">
+                ${fmtBytes(t.done)} / ${fmtBytes(t.total)}${t.totalChunks > 1 ? ` · 分片 ${t.uploadedChunks.size}/${t.totalChunks}` : ''}
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px">
+              <span class="badge">${label}</span>
+              ${t.status === 'running' ? `<button class="btn" onclick="pauseTransfer('${t.id}')">暂停</button>` : ''}
+              ${(t.status === 'paused' || t.status === 'failed') ? `<button class="btn primary" onclick="resumeTransfer('${t.id}')">续传</button>` : ''}
+            </div>
+          </div>
+          <div class="progress-track"><div class="progress-fill ${cls}" style="width:${pct}%"></div></div>
+          ${t.error ? `<div style="font-size:11px;color:var(--danger)">${t.error}</div>` : ''}
+        </div>`;
+      }).join('');
     }
 
-    async function handleWebUpload(files) {
+    async function queueWebUploads(files) {
       if (!files || !files.length || !currentUser) return;
       for (const f of files) {
-        try {
-          const buf = new Uint8Array(await f.arrayBuffer());
-          const hash = toHex(await sha256Digest(buf));
-          const ct = f.type || 'application/octet-stream';
-          let objHash = hash;
-          let storageNodeId = '';
+        const task = {
+          id: 'up_' + Date.now() + '_' + Math.random().toString(16).slice(2, 6),
+          direction: 'upload', name: f.name, file: f, done: 0, total: f.size,
+          status: 'queued', paused: false, uploadedChunks: new Set(), totalChunks: 1, error: ''
+        };
+        transferTasks.unshift(task); renderTransfers(); runWebUploadTask(task);
+      }
+      document.getElementById('uploadInput').value = '';
+      toast(`已加入 ${files.length} 个文件到传输队列`);
+    }
+
+    async function runWebUploadTask(task) {
+      task.paused = false; task.status = 'running'; task.error = ''; renderTransfers();
+      try {
+        const f = task.file, buf = new Uint8Array(await f.arrayBuffer());
+        const meta = await extractBrowserMediaMetadata(f, buf);
+        const hash = await sha256Digest(buf);
+        const existing = await api('/app/v1/backup/batch-check', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hashes: [hash] })
+        });
+        let storageNodeId = '';
+        if (!(existing.existing || []).includes(hash)) {
           const initRes = await api('/app/v1/backup/upload-init', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ object_hash: hash, content_type: ct, size_bytes: f.size, replicas: 2 })
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ object_hash: hash, content_type: meta.mimeType, size_bytes: f.size, replicas: 2 })
           });
           if (initRes.direct_upload && initRes.upload_url) {
             const directRes = await fetch(initRes.upload_url, {
-              method: 'PUT',
-              headers: initRes.upload_headers || { 'Content-Type': ct },
-              body: buf
+              method: 'PUT', headers: initRes.upload_headers || { 'Content-Type': meta.mimeType }, body: buf
             });
             if (!directRes.ok) throw new Error('直传存储失败 HTTP ' + directRes.status);
-            storageNodeId = initRes.target_node_id || '';
+            storageNodeId = initRes.target_node_id || ''; task.done = f.size;
           } else {
-            const putRes = await api(initRes.upload_path || '/api/v1/objects?replicas=2', {
-              method: 'PUT',
-              headers: { 'Content-Type': ct },
-              body: buf
+            const chunkSize = 512 * 1024;
+            const cInit = await api('/app/v1/backup/chunks/init', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ owner_id: currentUser.id, object_hash: hash, content_type: meta.mimeType, size_bytes: f.size, chunk_size: chunkSize })
             });
-            objHash = putRes.hash || hash;
+            task.uploadId = cInit.upload_id; task.totalChunks = cInit.total_chunks || 1;
+            (cInit.uploaded_chunks || []).forEach(idx => task.uploadedChunks.add(idx));
+            for (let i = 0; i < task.totalChunks; i++) {
+              if (task.paused) { task.status = 'paused'; renderTransfers(); return; }
+              if (task.uploadedChunks.has(i)) continue;
+              const start = i * chunkSize, end = Math.min(buf.length, start + chunkSize);
+              await api(`/app/v1/backup/chunks/${task.uploadId}/${i}`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: buf.slice(start, end)
+              });
+              task.uploadedChunks.add(i); task.done = Math.min(f.size, task.uploadedChunks.size * chunkSize); renderTransfers();
+            }
+            if (task.paused) { task.status = 'paused'; renderTransfers(); return; }
+            await api(`/app/v1/backup/chunks/${task.uploadId}/complete`, { method: 'POST' });
           }
-          const mediaType = (f.type || '').startsWith('video/') ? 'video' : 'photo';
-          await api('/app/v1/backup/commit', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              owner_id: currentUser.id,
-              device_id: 'myphoto-web',
-              media_type: mediaType,
-              mime_type: ct,
-              original_filename: f.name,
-              primary_object_hash: objHash,
-              size_bytes: f.size,
-              storage_node_id: storageNodeId || undefined
-            })
-          });
-          toast('上传成功: ' + f.name);
-        } catch (e) {
-          toast('上传失败 (' + f.name + '): ' + e.message);
         }
+        await api('/app/v1/backup/commit', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            owner_id: currentUser.id, device_id: 'myphoto-web',
+            media_type: (f.type || '').startsWith('video/') ? 'video' : 'photo',
+            mime_type: meta.mimeType, format: meta.format, original_filename: f.name,
+            primary_object_hash: hash, size_bytes: f.size,
+            width: meta.width || undefined, height: meta.height || undefined,
+            location: meta.location || undefined, latitude: meta.latitude, longitude: meta.longitude,
+            album_group: meta.albumGroup, captured_at: meta.capturedAt,
+            storage_node_id: storageNodeId || undefined
+          })
+        });
+        task.done = task.total; task.status = 'completed'; renderTransfers(); await loadGallery();
+      } catch (e) {
+        if (!task.paused) { task.status = 'failed'; task.error = e.message; }
+        renderTransfers();
       }
-      document.getElementById('uploadInput').value = '';
-      await loadGallery();
     }
 
+    function startResumableDownload(a) {
+      if (!a) return;
+      const task = {
+        id: 'dl_' + Date.now() + '_' + a.id, direction: 'download',
+        name: a.original_filename || ('asset_' + a.id), asset: a, done: 0, total: a.size_bytes || 0,
+        parts: [], status: 'queued', paused: false, uploadedChunks: new Set(), totalChunks: 1, error: ''
+      };
+      transferTasks.unshift(task); renderTransfers(); runWebDownloadTask(task);
+      toast('已加入断点续传下载队列');
+    }
+    async function runWebDownloadTask(task) {
+      task.paused = false; task.status = 'running'; task.error = ''; renderTransfers();
+      const chunkLen = 512 * 1024;
+      try {
+        const url = `/media/v1/assets/${task.asset.id}/original?token=${encodeURIComponent(authToken)}`;
+        while (task.total === 0 || task.done < task.total) {
+          if (task.paused) { task.status = 'paused'; renderTransfers(); return; }
+          const res = await fetch(url, { headers: { 'Range': `bytes=${task.done}-${task.done + chunkLen - 1}` } });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const cr = res.headers.get('Content-Range');
+          if (cr && /\/(\d+)$/.test(cr)) task.total = Number(cr.match(/\/(\d+)$/)[1]);
+          const ab = await res.arrayBuffer(); task.parts.push(ab); task.done += ab.byteLength; renderTransfers();
+          if (res.status === 200 || ab.byteLength < chunkLen) { if (task.total === 0) task.total = task.done; break; }
+        }
+        const blob = new Blob(task.parts, { type: task.asset.mime_type || 'application/octet-stream' });
+        const aEl = document.createElement('a'); aEl.href = URL.createObjectURL(blob); aEl.download = task.name; aEl.click();
+        setTimeout(() => URL.revokeObjectURL(aEl.href), 5000);
+        task.status = 'completed'; renderTransfers();
+      } catch (e) {
+        if (!task.paused) { task.status = 'failed'; task.error = e.message; }
+        renderTransfers();
+      }
+    }
+    function pauseTransfer(id) { const t = transferTasks.find(x => x.id === id); if (t) { t.paused = true; t.status = 'paused'; renderTransfers(); } }
+    function resumeTransfer(id) { const t = transferTasks.find(x => x.id === id); if (!t) return; if (t.direction === 'upload') runWebUploadTask(t); else runWebDownloadTask(t); }
+
+    async function deleteSelected() {
+      if (!selectedIds.size) return;
+      await api('/app/v1/assets/batch-delete', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor_id: currentUser.id, asset_ids: Array.from(selectedIds) })
+      });
+      toast(`已删除 ${selectedIds.size} 项`); toggleSelectMode(); await loadGallery();
+    }
+    async function deleteCurrentLightbox() {
+      if (!lightboxAsset) return;
+      await api('/app/v1/assets/batch-delete', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actor_id: currentUser.id, asset_ids: [lightboxAsset.id] })
+      });
+      closeLightbox(); toast('已删除'); await loadGallery();
+    }
+
+    (function setupTimelineScrubber() {
+      const rail = document.getElementById('timelineRail'), thumb = document.getElementById('timelineThumb'), bubble = document.getElementById('timelineBubble');
+      let dragging = false;
+      function scrub(clientY) {
+        if (!timelineSections.length) return;
+        const rect = rail.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+        thumb.style.top = (frac * Math.max(1, rect.height - 34)) + 'px';
+        window.scrollTo(0, frac * Math.max(1, document.documentElement.scrollHeight - window.innerHeight));
+        const idx = Math.min(timelineSections.length - 1, Math.floor(frac * timelineSections.length));
+        bubble.textContent = timelineSections[idx].label; bubble.style.display = 'block';
+        bubble.style.top = Math.max(70, Math.min(window.innerHeight - 60, clientY - 16)) + 'px';
+      }
+      rail.addEventListener('pointerdown', e => { dragging = true; rail.setPointerCapture(e.pointerId); scrub(e.clientY); });
+      rail.addEventListener('pointermove', e => { if (dragging) scrub(e.clientY); });
+      rail.addEventListener('pointerup', () => { dragging = false; setTimeout(() => { if (!dragging) bubble.style.display = 'none'; }, 700); });
+      window.addEventListener('scroll', () => {
+        if (dragging || currentView !== 'photos' || !timelineSections.length) return;
+        const rect = rail.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1, window.scrollY / Math.max(1, document.documentElement.scrollHeight - window.innerHeight)));
+        thumb.style.top = (frac * Math.max(1, rect.height - 34)) + 'px';
+      });
+    })();
+
     async function init() {
-      const q = new URLSearchParams(window.location.search);
-      const code = q.get('code');
+      const q = new URLSearchParams(window.location.search), code = q.get('code');
       if (code) {
         try {
           const verifier = sessionStorage.getItem('myphoto_pkce_verifier') || '';
-          const redirectUri = window.location.origin + window.location.pathname;
           const res = await api('/app/v1/auth/oidc/callback', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ code, redirect_uri: redirectUri, code_verifier: verifier })
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code, redirect_uri: window.location.origin + window.location.pathname, code_verifier: verifier })
           });
-          authToken = res.token;
-          localStorage.setItem('myphoto_jwt', authToken);
+          authToken = res.token; localStorage.setItem('myphoto_jwt', authToken);
           window.history.replaceState({}, document.title, window.location.pathname);
-        } catch (e) {
-          document.getElementById('loginErr').textContent = 'OIDC 登录失败: ' + e.message;
-          return;
-        }
+        } catch (e) { document.getElementById('loginErr').textContent = 'OIDC 登录失败: ' + e.message; return; }
       }
       if (!authToken) return;
-      try {
-        await enterApp();
-      } catch {
-        authToken = '';
-        localStorage.removeItem('myphoto_jwt');
-      }
+      try { await enterApp(); } catch { authToken = ''; localStorage.removeItem('myphoto_jwt'); }
     }
     init();
   </script>

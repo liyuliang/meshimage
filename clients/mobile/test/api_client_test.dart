@@ -10,6 +10,7 @@ import 'package:meshimage_mobile/services/hot_update.dart';
 import 'package:meshimage_mobile/services/media_cache.dart';
 import 'package:meshimage_mobile/services/media_metadata.dart';
 import 'package:meshimage_mobile/services/oidc_service.dart';
+import 'package:meshimage_mobile/services/transfer_manager.dart';
 import 'package:meshimage_mobile/theme/ios_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -387,5 +388,103 @@ void main() {
       }).matchesAlbumCategory('idcard'),
       isTrue,
     );
+  });
+
+  test('TransferManager supports resumable chunked upload skipping uploaded chunks & Range download', () async {
+    SharedPreferences.setMockInitialValues({});
+    final tmpDl = await Directory.systemTemp.createTemp('meshimage_dl_test_');
+    final uploadedChunkIndexes = <int>[];
+    var sawRangeHeader = '';
+    final fullPayload = Uint8List.fromList(List.generate(12, (i) => i + 65)); // ABCDEFGHIJKL
+
+    final mock = MockClient((req) async {
+      if (req.url.path == '/app/v1/backup/batch-check') {
+        return http.Response(jsonEncode({'existing': []}), 200);
+      }
+      if (req.url.path == '/app/v1/backup/upload-init') {
+        return http.Response(jsonEncode({'direct_upload': false, 'upload_path': '/api/v1/objects'}), 200);
+      }
+      if (req.url.path == '/app/v1/backup/chunks/init') {
+        // Simulate chunk 0 already uploaded on server so resume skips chunk 0
+        return http.Response(
+          jsonEncode({'upload_id': 'u-chunk-1', 'chunk_size': 6, 'total_chunks': 2, 'uploaded_chunks': [0]}),
+          200,
+        );
+      }
+      if (req.url.path.startsWith('/app/v1/backup/chunks/u-chunk-1/') && req.method == 'PUT') {
+        final idx = int.parse(req.url.pathSegments.last);
+        uploadedChunkIndexes.add(idx);
+        return http.Response(jsonEncode({'index': idx}), 200);
+      }
+      if (req.url.path == '/app/v1/backup/chunks/u-chunk-1/complete') {
+        return http.Response(jsonEncode({'hash': 'ok'}), 201);
+      }
+      if (req.url.path == '/app/v1/backup/commit') {
+        return http.Response(jsonEncode({'id': 99}), 201);
+      }
+      if (req.url.path == '/media/v1/assets/99/original') {
+        sawRangeHeader = req.headers['Range'] ?? '';
+        if (sawRangeHeader == 'bytes=4-') {
+          return http.Response.bytes(fullPayload.sublist(4), 206);
+        }
+        return http.Response.bytes(fullPayload, 200);
+      }
+      return http.Response('not found', 404);
+    });
+
+    final api = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', token: 'jwt-abc', client: mock);
+    final mgr = TransferManager.createForTest(downloadDir: tmpDl);
+
+    // Chunked upload skipping already-uploaded chunk 0
+    final upTask = await mgr.enqueueUpload(
+      api: api,
+      userId: 1,
+      filename: 'resumable.jpg',
+      bytes: fullPayload,
+      chunkSize: 6,
+      autoStart: false,
+    );
+    await mgr.resumeTask(upTask.id, api);
+    expect(upTask.status, TransferStatus.completed);
+    expect(uploadedChunkIndexes, [1]);
+
+    // Resumable download with pre-existing .part file of 4 bytes -> sends Range: bytes=4-
+    final partFile = File('${tmpDl.path}/resumable_dl.jpg.part');
+    await partFile.writeAsBytes(fullPayload.sublist(0, 4));
+    final asset = MediaAsset.fromJson({'id': 99, 'original_filename': 'resumable_dl.jpg', 'media_type': 'photo', 'size_bytes': 12});
+    final dlTask = await mgr.enqueueDownload(api: api, asset: asset, autoStart: false);
+    await mgr.resumeTask(dlTask.id, api);
+    expect(sawRangeHeader, 'bytes=4-');
+    expect(dlTask.status, TransferStatus.completed);
+    expect(await File('${tmpDl.path}/resumable_dl.jpg').readAsBytes(), fullPayload);
+
+    await tmpDl.delete(recursive: true);
+  });
+
+  test('MeshImageApiClient.getSimilarGroups parses duplicate cluster groups', () async {
+    final mock = MockClient((req) async {
+      if (req.url.path == '/app/v1/albums/similar-groups') {
+        return http.Response(
+          jsonEncode({
+            'groups': [
+              {
+                'recommended_keep_id': 102,
+                'assets': [
+                  {'id': 101, 'original_filename': 'burst1.jpg', 'media_type': 'photo', 'size_bytes': 1000},
+                  {'id': 102, 'original_filename': 'burst2.jpg', 'media_type': 'photo', 'size_bytes': 4000},
+                ],
+              }
+            ],
+          }),
+          200,
+        );
+      }
+      return http.Response('not found', 404);
+    });
+    final api = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', token: 'jwt-abc', client: mock);
+    final groups = await api.getSimilarGroups(userId: 1);
+    expect(groups.length, 1);
+    expect(groups.first.recommendedKeepId, 102);
+    expect(groups.first.assets.length, 2);
   });
 }

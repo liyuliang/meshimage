@@ -3,6 +3,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../services/api_client.dart';
 import '../services/media_metadata.dart';
+import '../services/transfer_manager.dart';
 import '../theme/ios_theme.dart';
 
 class LocalPickerScreen extends StatefulWidget {
@@ -56,6 +57,14 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
     }
   }
 
+  void _sortDescending(List<AssetEntity> list) {
+    list.sort((a, b) {
+      final ad = a.createDateTime.year >= 1980 ? a.createDateTime : a.modifiedDateTime;
+      final bd = b.createDateTime.year >= 1980 ? b.createDateTime : b.modifiedDateTime;
+      return bd.compareTo(ad);
+    });
+  }
+
   Future<void> _loadLocalAssets() async {
     setState(() {
       _loading = true;
@@ -81,9 +90,15 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
       }
       _limitedAccess = perm == PermissionState.limited;
 
+      final filterOption = FilterOptionGroup(
+        orders: [
+          const OrderOption(type: OrderOptionType.createDate, asc: false),
+        ],
+      );
       final paths = await PhotoManager.getAssetPathList(
         type: RequestType.common,
         onlyAll: false,
+        filterOption: filterOption,
       );
       if (paths.isEmpty) {
         setState(() {
@@ -107,6 +122,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
   Future<void> _selectAlbum(AssetPathEntity path) async {
     final total = await path.assetCountAsync;
     final firstBatch = total > 0 ? await path.getAssetListPaged(page: 0, size: _pageSize) : <AssetEntity>[];
+    _sortDescending(firstBatch);
     if (!mounted) return;
     setState(() {
       _activeAlbum = path;
@@ -126,6 +142,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
       if (!mounted) return;
       setState(() {
         _items.addAll(batch);
+        _sortDescending(_items);
         _nextPage++;
         _hasMore = batch.isNotEmpty && _items.length < _totalCount;
       });
@@ -142,9 +159,33 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
 
   Future<Uint8List?> _getThumb(AssetEntity asset) async {
     if (_thumbCache.containsKey(asset.id)) return _thumbCache[asset.id];
-    final data = await asset.thumbnailDataWithSize(const ThumbnailSize.square(240));
+    final data = await asset.thumbnailDataWithSize(const ThumbnailSize.square(260));
     _thumbCache[asset.id] = data;
     return data;
+  }
+
+  void _toggleSelection(String id) {
+    setState(() {
+      if (_selectedIds.contains(id)) {
+        _selectedIds.remove(id);
+      } else {
+        _selectedIds.add(id);
+      }
+    });
+  }
+
+  Future<void> _openPreview(int index) async {
+    await Navigator.of(context).push(
+      CupertinoPageRoute(
+        builder: (_) => _LocalAssetPreviewScreen(
+          items: _items,
+          initialIndex: index,
+          selectedIds: _selectedIds,
+          onToggle: _toggleSelection,
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
   }
 
   Future<void> _uploadSelected() async {
@@ -152,33 +193,32 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
     final chosen = _items.where((e) => _selectedIds.contains(e.id)).toList();
     setState(() {
       _uploading = true;
-      _status = '${IOSTheme.tr('准备解析并上传', 'Preparing')} ${chosen.length}...';
+      _status = '${IOSTheme.tr('正在解析元信息并加入传输队列', 'Queueing')} ${chosen.length}...';
     });
     try {
-      var done = 0;
+      var queued = 0;
       for (final item in chosen) {
+        final origFile = await item.originFile;
         Uint8List? bytes = await item.originBytes;
-        if (bytes == null) {
-          final f = await item.originFile;
-          if (f != null) {
-            bytes = await f.readAsBytes();
-          }
+        if (bytes == null && origFile != null) {
+          bytes = await origFile.readAsBytes();
         }
         if (bytes == null) continue;
-        done++;
+        queued++;
         final meta = await resolveAssetMetadata(item, bytes);
         final fname = item.title ?? (item.type == AssetType.video ? 'video_${item.id}.mp4' : 'photo_${item.id}.jpg');
         if (mounted) {
-          setState(() => _status = '${IOSTheme.tr('正在上传', 'Uploading')} $done / ${chosen.length}: $fname');
+          setState(() => _status = '${IOSTheme.tr('已加入队列', 'Queued')} $queued / ${chosen.length}');
         }
         final isShot = meta.albumGroup == 'screenshot' ||
             fname.toLowerCase().contains('screenshot') ||
             (item.relativePath?.toLowerCase().contains('screenshot') ?? false);
-        await widget.api.uploadBytesAndCommit(
+        await TransferManager.instance.enqueueUpload(
+          api: widget.api,
           userId: widget.userId,
           filename: fname,
           bytes: bytes,
-          mediaType: item.type == AssetType.video ? 'video' : 'photo',
+          mediaType: item.type == AssetType.video ? 'VIDEO' : 'IMAGE',
           isScreenshot: isShot,
           capturedAt: meta.capturedAt,
           width: meta.width,
@@ -191,13 +231,14 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
           location: meta.location,
           exif: meta.exif,
           albumGroup: meta.albumGroup,
+          localPath: origFile?.path ?? '',
         );
       }
       if (mounted) {
-        Navigator.of(context).pop(done);
+        Navigator.of(context).pop(queued);
       }
     } catch (e) {
-      if (mounted) setState(() => _status = '${IOSTheme.tr('上传失败', 'Upload failed')}: $e');
+      if (mounted) setState(() => _status = '${IOSTheme.tr('加入传输失败', 'Queue failed')}: $e');
     } finally {
       if (mounted) setState(() => _uploading = false);
     }
@@ -237,8 +278,8 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
   @override
   Widget build(BuildContext context) {
     final albumTitle = _activeAlbum == null
-        ? IOSTheme.tr('全部照片与视频', 'All Media')
-        : (_activeAlbum!.isAll ? IOSTheme.tr('全部照片与视频', 'All Media') : _activeAlbum!.name);
+        ? IOSTheme.tr('全部图片与视频', 'All Media')
+        : (_activeAlbum!.isAll ? IOSTheme.tr('全部图片与视频', 'All Media') : _activeAlbum!.name);
 
     return CupertinoPageScaffold(
       backgroundColor: IOSTheme.bgBase,
@@ -253,11 +294,14 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
                 child: Text(
                   '$albumTitle (${_items.length}/$_totalCount)',
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 14, color: IOSTheme.textPrimary),
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: IOSTheme.textPrimary),
                 ),
               ),
               if (_albums.length > 1)
-                Icon(CupertinoIcons.chevron_down, size: 14, color: IOSTheme.textDim),
+                Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Icon(CupertinoIcons.chevron_down, size: 13, color: IOSTheme.textDim),
+                ),
             ],
           ),
         ),
@@ -328,11 +372,11 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
                       ? Center(child: Text(IOSTheme.tr('本机暂无图片或视频', 'No media on device'), style: TextStyle(color: IOSTheme.textDim)))
                       : GridView.builder(
                           controller: _scrollCtrl,
-                          padding: const EdgeInsets.all(2),
+                          padding: const EdgeInsets.all(3),
                           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: 3,
-                            mainAxisSpacing: 2,
-                            crossAxisSpacing: 2,
+                            mainAxisSpacing: 3,
+                            crossAxisSpacing: 3,
                           ),
                           itemCount: _items.length + (_hasMore ? 1 : 0),
                           itemBuilder: (context, index) {
@@ -340,7 +384,10 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
                               return GestureDetector(
                                 onTap: _loadAllRemaining,
                                 child: Container(
-                                  color: IOSTheme.bgElev,
+                                  decoration: BoxDecoration(
+                                    color: IOSTheme.bgElev,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
                                   child: Column(
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     children: [
@@ -359,50 +406,56 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
                             }
                             final item = _items[index];
                             final selected = _selectedIds.contains(item.id);
-                            return GestureDetector(
-                              onTap: _uploading
-                                  ? null
-                                  : () {
-                                      setState(() {
-                                        if (selected) {
-                                          _selectedIds.remove(item.id);
-                                        } else {
-                                          _selectedIds.add(item.id);
-                                        }
-                                      });
-                                    },
+                            return ClipRRect(
+                              borderRadius: BorderRadius.circular(6),
                               child: Stack(
                                 fit: StackFit.expand,
                                 children: [
-                                  FutureBuilder<Uint8List?>(
-                                    future: _getThumb(item),
-                                    builder: (context, snap) {
-                                      if (snap.hasData && snap.data != null) {
-                                        return Image.memory(snap.data!, fit: BoxFit.cover);
-                                      }
-                                      return Container(color: IOSTheme.bgElev);
-                                    },
+                                  GestureDetector(
+                                    onTap: _uploading ? null : () => _openPreview(index),
+                                    child: FutureBuilder<Uint8List?>(
+                                      future: _getThumb(item),
+                                      builder: (context, snap) {
+                                        if (snap.hasData && snap.data != null) {
+                                          return Image.memory(snap.data!, fit: BoxFit.cover);
+                                        }
+                                        return Container(color: IOSTheme.bgElev);
+                                      },
+                                    ),
                                   ),
                                   if (item.type == AssetType.video)
-                                    const Positioned(
-                                      left: 6,
-                                      bottom: 6,
-                                      child: Icon(CupertinoIcons.video_camera_solid, color: CupertinoColors.white, size: 18),
+                                    Positioned(
+                                      left: 5,
+                                      bottom: 5,
+                                      child: IOSTheme.frostedPill(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        child: Text(
+                                          '${(item.duration ~/ 60).toString().padLeft(2, '0')}:${(item.duration % 60).toString().padLeft(2, '0')}',
+                                          style: const TextStyle(color: CupertinoColors.white, fontSize: 10, fontWeight: FontWeight.w600),
+                                        ),
+                                      ),
                                     ),
                                   Positioned(
-                                    top: 6,
-                                    right: 6,
-                                    child: Container(
-                                      width: 24,
-                                      height: 24,
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        color: selected ? IOSTheme.accentBlue : CupertinoColors.black.withOpacity(0.35),
-                                        border: Border.all(color: CupertinoColors.white, width: 1.5),
+                                    top: 0,
+                                    right: 0,
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: _uploading ? null : () => _toggleSelection(item.id),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(6),
+                                        child: Container(
+                                          width: 24,
+                                          height: 24,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: selected ? IOSTheme.accentBlue : CupertinoColors.black.withOpacity(0.45),
+                                            border: Border.all(color: CupertinoColors.white, width: 1.5),
+                                          ),
+                                          child: selected
+                                              ? const Icon(CupertinoIcons.check_mark, size: 14, color: CupertinoColors.white)
+                                              : null,
+                                        ),
                                       ),
-                                      child: selected
-                                          ? const Icon(CupertinoIcons.check_mark, size: 14, color: CupertinoColors.white)
-                                          : null,
                                     ),
                                   ),
                                 ],
@@ -413,6 +466,163 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _LocalAssetPreviewScreen extends StatefulWidget {
+  final List<AssetEntity> items;
+  final int initialIndex;
+  final Set<String> selectedIds;
+  final ValueChanged<String> onToggle;
+
+  const _LocalAssetPreviewScreen({
+    required this.items,
+    required this.initialIndex,
+    required this.selectedIds,
+    required this.onToggle,
+  });
+
+  @override
+  State<_LocalAssetPreviewScreen> createState() => _LocalAssetPreviewScreenState();
+}
+
+class _LocalAssetPreviewScreenState extends State<_LocalAssetPreviewScreen> {
+  late PageController _pageCtrl;
+  late int _currentIndex;
+  final Map<String, Uint8List?> _previewCache = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _currentIndex = widget.initialIndex;
+    _pageCtrl = PageController(initialPage: widget.initialIndex);
+  }
+
+  @override
+  void dispose() {
+    _pageCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<Uint8List?> _loadFullPreview(AssetEntity entity) async {
+    if (_previewCache.containsKey(entity.id)) return _previewCache[entity.id];
+    Uint8List? data;
+    if (entity.type != AssetType.video) {
+      data = await entity.originBytes;
+    }
+    data ??= await entity.thumbnailDataWithSize(const ThumbnailSize(1600, 1600));
+    _previewCache[entity.id] = data;
+    return data;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.items[_currentIndex];
+    final isSelected = widget.selectedIds.contains(item.id);
+    final dt = item.createDateTime.year >= 1980 ? item.createDateTime.toLocal() : item.modifiedDateTime.toLocal();
+
+    return CupertinoPageScaffold(
+      backgroundColor: CupertinoColors.black,
+      navigationBar: CupertinoNavigationBar(
+        backgroundColor: CupertinoColors.black.withOpacity(0.55),
+        border: null,
+        leading: CupertinoButton(
+          padding: EdgeInsets.zero,
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Icon(CupertinoIcons.back, color: CupertinoColors.white),
+        ),
+        middle: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              item.title ?? item.id,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: CupertinoColors.white, fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            Text(
+              '${formatAssetTimestamp(dt)}${item.width > 0 ? ' · ${item.width}×${item.height}' : ''}',
+              style: const TextStyle(color: CupertinoColors.systemGrey, fontSize: 11),
+            ),
+          ],
+        ),
+        trailing: GestureDetector(
+          onTap: () {
+            widget.onToggle(item.id);
+            setState(() {});
+          },
+          child: Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: isSelected ? IOSTheme.accentBlue : CupertinoColors.black.withOpacity(0.45),
+              border: Border.all(color: CupertinoColors.white, width: 1.6),
+            ),
+            child: isSelected ? const Icon(CupertinoIcons.check_mark, size: 15, color: CupertinoColors.white) : null,
+          ),
+        ),
+      ),
+      child: Stack(
+        children: [
+          PageView.builder(
+            controller: _pageCtrl,
+            itemCount: widget.items.length,
+            onPageChanged: (idx) => setState(() => _currentIndex = idx),
+            itemBuilder: (context, idx) {
+              final e = widget.items[idx];
+              return Center(
+                child: InteractiveViewer(
+                  minScale: 1.0,
+                  maxScale: 5.0,
+                  child: FutureBuilder<Uint8List?>(
+                    future: _loadFullPreview(e),
+                    builder: (_, snap) {
+                      if (snap.hasData && snap.data != null) {
+                        return Image.memory(snap.data!, fit: BoxFit.contain);
+                      }
+                      return const CupertinoActivityIndicator(color: CupertinoColors.white);
+                    },
+                  ),
+                ),
+              );
+            },
+          ),
+          Positioned(
+            left: 20,
+            right: 20,
+            bottom: 28,
+            child: Center(
+              child: GestureDetector(
+                onTap: () {
+                  widget.onToggle(item.id);
+                  setState(() {});
+                },
+                child: IOSTheme.frostedPill(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        isSelected ? CupertinoIcons.check_mark_circled_solid : CupertinoIcons.circle,
+                        color: isSelected ? IOSTheme.accentBlue : CupertinoColors.white,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        isSelected
+                            ? IOSTheme.tr('已勾选（点击取消）', 'Selected (Tap to uncheck)')
+                            : IOSTheme.tr('勾选此照片/视频', 'Select this item'),
+                        style: const TextStyle(color: CupertinoColors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

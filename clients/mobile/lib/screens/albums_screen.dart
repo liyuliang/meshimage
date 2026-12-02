@@ -1,10 +1,12 @@
 import 'package:flutter/cupertino.dart';
 import '../services/api_client.dart';
 import '../services/media_cache.dart';
+import '../services/transfer_manager.dart';
 import '../theme/ios_theme.dart';
 import '../widgets/asset_metadata_sheet.dart';
 import '../widgets/cached_media_image.dart';
 import 'asset_viewer_screen.dart';
+import 'groups_screen.dart';
 
 class _AlbumCategoryDef {
   final String key;
@@ -35,7 +37,8 @@ class AlbumsScreen extends StatefulWidget {
 }
 
 class _AlbumsScreenState extends State<AlbumsScreen> {
-  static const List<_AlbumCategoryDef> _categories = [
+  // iOS 18 Featured Collections (2x2 large cards)
+  static const List<_AlbumCategoryDef> _collectionCards = [
     _AlbumCategoryDef(
       key: 'camera',
       titleZh: '相机',
@@ -51,13 +54,6 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
       color: IOSTheme.accentPurple,
     ),
     _AlbumCategoryDef(
-      key: 'screenshot',
-      titleZh: '截图',
-      titleEn: 'Screenshots',
-      icon: CupertinoIcons.device_phone_portrait,
-      color: IOSTheme.okGreen,
-    ),
-    _AlbumCategoryDef(
       key: 'people',
       titleZh: '人物',
       titleEn: 'People',
@@ -70,6 +66,24 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
       titleEn: 'Places',
       icon: CupertinoIcons.location_solid,
       color: IOSTheme.archiveAmber,
+    ),
+  ];
+
+  // iOS 18 Media Types & Utilities rows
+  static const List<_AlbumCategoryDef> _utilityCategories = [
+    _AlbumCategoryDef(
+      key: 'screenshot',
+      titleZh: '截图',
+      titleEn: 'Screenshots',
+      icon: CupertinoIcons.device_phone_portrait,
+      color: IOSTheme.okGreen,
+    ),
+    _AlbumCategoryDef(
+      key: 'selfie',
+      titleZh: '自拍',
+      titleEn: 'Selfies',
+      icon: CupertinoIcons.person_crop_circle,
+      color: Color(0xFFF472B6),
     ),
     _AlbumCategoryDef(
       key: 'document',
@@ -84,13 +98,6 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
       titleEn: 'ID Cards',
       icon: CupertinoIcons.creditcard_fill,
       color: Color(0xFFA78BFA),
-    ),
-    _AlbumCategoryDef(
-      key: 'selfie',
-      titleZh: '自拍',
-      titleEn: 'Selfies',
-      icon: CupertinoIcons.person_crop_circle,
-      color: Color(0xFFF472B6),
     ),
   ];
 
@@ -128,16 +135,30 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
     return _assets.where((a) => a.matchesAlbumCategory(key)).toList();
   }
 
+  void _openCategory(_AlbumCategoryDef cat) {
+    Navigator.of(context).push(
+      CupertinoPageRoute(
+        builder: (_) => _AlbumCategoryDetailScreen(
+          api: widget.api,
+          userId: widget.userId,
+          category: cat,
+          initialAssets: _assetsForCategory(cat.key),
+          onMutated: _sync,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return CupertinoPageScaffold(
       backgroundColor: IOSTheme.bgBase,
       navigationBar: CupertinoNavigationBar(
         backgroundColor: IOSTheme.barBackground,
-        border: Border(bottom: BorderSide(color: IOSTheme.border, width: 0.6)),
+        border: Border(bottom: BorderSide(color: IOSTheme.border, width: 0.5)),
         leading: Text(
-          IOSTheme.tr('相册', 'Albums'),
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
+          IOSTheme.tr('相册', 'Collections'),
+          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: -0.3, color: IOSTheme.textPrimary),
         ),
         trailing: CupertinoButton(
           padding: EdgeInsets.zero,
@@ -158,90 +179,176 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                   child: Text(_error!, style: const TextStyle(color: IOSTheme.dangerRed, fontSize: 12)),
                 ),
               ),
+
+            // 1. iOS 18 Featured Collections Header
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+                child: Text(
+                  IOSTheme.tr('精选合集', 'Collections'),
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
+                ),
+              ),
+            ),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
               sliver: SliverGrid(
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 2,
-                  mainAxisSpacing: 14,
-                  crossAxisSpacing: 14,
-                  childAspectRatio: 0.86,
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                  childAspectRatio: 0.94,
                 ),
                 delegate: SliverChildBuilderDelegate(
                   (context, index) {
-                    final cat = _categories[index];
+                    final cat = _collectionCards[index];
                     final items = _assetsForCategory(cat.key);
                     final cover = items.isNotEmpty ? items.first : null;
                     return GestureDetector(
-                      onTap: () async {
-                        await Navigator.of(context).push(
-                          CupertinoPageRoute(
-                            builder: (_) => _AlbumCategoryDetailScreen(
-                              api: widget.api,
-                              userId: widget.userId,
-                              category: cat,
-                              initialAssets: items,
-                              onMutated: _sync,
-                            ),
+                      onTap: () => _openCategory(cat),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(18),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: IOSTheme.bgPanel,
+                            borderRadius: BorderRadius.circular(18),
                           ),
-                        );
-                      },
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: IOSTheme.bgPanel,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: IOSTheme.border, width: 0.8),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(
-                              child: ClipRRect(
-                                borderRadius: const BorderRadius.vertical(top: Radius.circular(13)),
-                                child: cover != null
-                                    ? CachedMediaImage(
-                                        cacheKey: '${widget.api.baseUrl}_asset_${cover.id}_thumb_sm',
-                                        url: widget.api.mediaUrl(cover.id, variant: 'thumb_sm'),
-                                        headers: widget.api.authHeaders(),
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_) => _emptyCover(cat),
-                                      )
-                                    : _emptyCover(cat),
-                              ),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-                              child: Row(
-                                children: [
-                                  Icon(cat.icon, size: 15, color: cat.color),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      cat.title,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                        color: IOSTheme.textPrimary,
-                                      ),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (cover != null)
+                                CachedMediaImage(
+                                  cacheKey: '${widget.api.baseUrl}_asset_${cover.id}_thumb_md',
+                                  url: widget.api.mediaUrl(cover.id, variant: 'thumb_md'),
+                                  headers: widget.api.authHeaders(),
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_) => _emptyCover(cat),
+                                )
+                              else
+                                _emptyCover(cat),
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                child: Container(
+                                  padding: const EdgeInsets.fromLTRB(12, 28, 12, 12),
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        CupertinoColors.black.withOpacity(0.0),
+                                        CupertinoColors.black.withOpacity(0.76),
+                                      ],
                                     ),
                                   ),
-                                  Text(
-                                    '${items.length}',
-                                    style: TextStyle(fontSize: 12, color: IOSTheme.textFaint),
+                                  child: Row(
+                                    children: [
+                                      Icon(cat.icon, size: 16, color: cat.color),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          cat.title,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: CupertinoColors.white),
+                                        ),
+                                      ),
+                                      Text(
+                                        '${items.length}',
+                                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: CupertinoColors.white.withOpacity(0.85)),
+                                      ),
+                                    ],
                                   ),
-                                ],
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     );
                   },
-                  childCount: _categories.length,
+                  childCount: _collectionCards.length,
                 ),
               ),
             ),
+
+            // 2. iOS 18 Media Types & Utilities List
+            SliverToBoxAdapter(
+              child: CupertinoListSection.insetGrouped(
+                backgroundColor: IOSTheme.bgBase,
+                header: Text(IOSTheme.tr('媒体类型与实用分类', 'Media Types & Utilities'), style: TextStyle(color: IOSTheme.textDim, fontWeight: FontWeight.w600)),
+                children: [
+                  for (final cat in _utilityCategories)
+                    CupertinoListTile(
+                      backgroundColor: IOSTheme.bgPanel,
+                      leading: Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: cat.color.withOpacity(0.15),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Icon(cat.icon, size: 16, color: cat.color),
+                      ),
+                      title: Text(cat.title, style: TextStyle(color: IOSTheme.textPrimary, fontWeight: FontWeight.w500)),
+                      additionalInfo: Text('${_assetsForCategory(cat.key).length}', style: TextStyle(color: IOSTheme.textFaint)),
+                      trailing: const CupertinoListTileChevron(),
+                      onTap: () => _openCategory(cat),
+                    ),
+                ],
+              ),
+            ),
+
+            // 3. Shared Albums & Duplicates Cleanup
+            SliverToBoxAdapter(
+              child: CupertinoListSection.insetGrouped(
+                backgroundColor: IOSTheme.bgBase,
+                header: Text(IOSTheme.tr('协作与整理', 'Shared & Cleanup'), style: TextStyle(color: IOSTheme.textDim, fontWeight: FontWeight.w600)),
+                children: [
+                  CupertinoListTile(
+                    backgroundColor: IOSTheme.bgPanel,
+                    leading: Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: IOSTheme.accentBlue.withOpacity(0.15),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(CupertinoIcons.person_2_fill, size: 16, color: IOSTheme.accentBlue),
+                    ),
+                    title: Text(IOSTheme.tr('共享相册群组', 'Shared Albums'), style: TextStyle(color: IOSTheme.textPrimary, fontWeight: FontWeight.w500)),
+                    trailing: const CupertinoListTileChevron(),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        CupertinoPageRoute(builder: (_) => GroupsScreen(api: widget.api, userId: widget.userId)),
+                      );
+                    },
+                  ),
+                  CupertinoListTile(
+                    backgroundColor: IOSTheme.bgPanel,
+                    leading: Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: IOSTheme.accentPurple.withOpacity(0.15),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(CupertinoIcons.sparkles, size: 16, color: IOSTheme.accentPurple),
+                    ),
+                    title: Text(IOSTheme.tr('相似照片整理', 'Similar & Duplicates'), style: TextStyle(color: IOSTheme.textPrimary, fontWeight: FontWeight.w500)),
+                    trailing: const CupertinoListTileChevron(),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        CupertinoPageRoute(
+                          builder: (_) => _SimilarGroupsScreen(api: widget.api, userId: widget.userId, onCleaned: _sync),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+            const SliverPadding(padding: EdgeInsets.only(bottom: 32)),
           ],
         ),
       ),
@@ -250,17 +357,163 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
 
   Widget _emptyCover(_AlbumCategoryDef cat) {
     return Container(
-      color: IOSTheme.bgElev,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [cat.color.withOpacity(0.24), IOSTheme.bgElev],
+        ),
+      ),
       child: Center(
         child: Container(
           width: 48,
           height: 48,
-          decoration: BoxDecoration(
-            color: cat.color.withOpacity(0.14),
-            borderRadius: BorderRadius.circular(14),
-          ),
+          decoration: BoxDecoration(color: cat.color.withOpacity(0.18), borderRadius: BorderRadius.circular(14)),
           child: Icon(cat.icon, size: 24, color: cat.color),
         ),
+      ),
+    );
+  }
+}
+
+class _SimilarGroupsScreen extends StatefulWidget {
+  final MeshImageApiClient api;
+  final int userId;
+  final Future<void> Function() onCleaned;
+
+  const _SimilarGroupsScreen({required this.api, required this.userId, required this.onCleaned});
+
+  @override
+  State<_SimilarGroupsScreen> createState() => _SimilarGroupsScreenState();
+}
+
+class _SimilarGroupsScreenState extends State<_SimilarGroupsScreen> {
+  List<SimilarGroup> _groups = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final g = await widget.api.getSimilarGroups(userId: widget.userId);
+      if (mounted) setState(() => _groups = g);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _cleanGroup(SimilarGroup g) async {
+    final toDelete = g.assets.where((a) => a.id != g.recommendedKeepId).map((a) => a.id).toList();
+    if (toDelete.isEmpty) return;
+    await widget.api.deleteAssets(actorId: widget.userId, assetIds: toDelete);
+    await MediaCacheService.instance.clearCache();
+    await _load();
+    await widget.onCleaned();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CupertinoPageScaffold(
+      backgroundColor: IOSTheme.bgBase,
+      navigationBar: CupertinoNavigationBar(
+        backgroundColor: IOSTheme.barBackground,
+        middle: Text(IOSTheme.tr('相似照片整理', 'Duplicates'), style: TextStyle(color: IOSTheme.textPrimary)),
+      ),
+      child: SafeArea(
+        child: _loading
+            ? const Center(child: CupertinoActivityIndicator())
+            : _error != null
+                ? Center(child: Text(_error!, style: const TextStyle(color: IOSTheme.dangerRed)))
+                : _groups.isEmpty
+                    ? Center(
+                        child: Text(
+                          IOSTheme.tr('太棒了，暂未发现重复或相似连拍照片', 'No similar items found'),
+                          style: TextStyle(color: IOSTheme.textDim, fontSize: 14),
+                        ),
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.all(14),
+                        itemCount: _groups.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 12),
+                        itemBuilder: (context, idx) {
+                          final g = _groups[idx];
+                          return IOSTheme.card(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      '${IOSTheme.tr('相似组', 'Group')} #${idx + 1} (${g.assets.length})',
+                                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
+                                    ),
+                                    CupertinoButton(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                      minSize: 26,
+                                      color: IOSTheme.dangerRed,
+                                      onPressed: () => _cleanGroup(g),
+                                      child: Text(IOSTheme.tr('仅留最佳', 'Keep Best'), style: const TextStyle(fontSize: 12, color: CupertinoColors.white)),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                SizedBox(
+                                  height: 92,
+                                  child: ListView.separated(
+                                    scrollDirection: Axis.horizontal,
+                                    itemCount: g.assets.length,
+                                    separatorBuilder: (_, __) => const SizedBox(width: 6),
+                                    itemBuilder: (_, i) {
+                                      final a = g.assets[i];
+                                      final best = a.id == g.recommendedKeepId;
+                                      return Stack(
+                                        children: [
+                                          ClipRRect(
+                                            borderRadius: BorderRadius.circular(8),
+                                            child: SizedBox(
+                                              width: 92,
+                                              height: 92,
+                                              child: CachedMediaImage(
+                                                cacheKey: '${widget.api.baseUrl}_asset_${a.id}_thumb_sm',
+                                                url: widget.api.mediaUrl(a.id, variant: 'thumb_sm'),
+                                                headers: widget.api.authHeaders(),
+                                                fit: BoxFit.cover,
+                                              ),
+                                            ),
+                                          ),
+                                          if (best)
+                                            Positioned(
+                                              left: 4,
+                                              bottom: 4,
+                                              child: Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                                decoration: BoxDecoration(color: IOSTheme.okGreen, borderRadius: BorderRadius.circular(6)),
+                                                child: Text(IOSTheme.tr('保留', 'Best'), style: const TextStyle(fontSize: 10, color: CupertinoColors.white, fontWeight: FontWeight.w700)),
+                                              ),
+                                            ),
+                                        ],
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
       ),
     );
   }
@@ -347,6 +600,13 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
           CupertinoActionSheetAction(
             onPressed: () {
               Navigator.of(sheetCtx).pop();
+              TransferManager.instance.enqueueDownload(api: widget.api, asset: asset);
+            },
+            child: Text(IOSTheme.tr('下载原图', 'Download')),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(sheetCtx).pop();
               showAssetMetadataSheet(context, asset);
             },
             child: Text(IOSTheme.tr('详情', 'Info')),
@@ -370,7 +630,6 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
 
   @override
   Widget build(BuildContext context) {
-    // For the "地点" (Places) category, group items by location label cleanly.
     final isLocationCategory = widget.category.key == 'location';
     final locationGroups = <String, List<MediaAsset>>{};
     if (isLocationCategory) {
@@ -444,53 +703,47 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
   }
 
   Widget _buildGridSliver(List<MediaAsset> items) {
-    return SliverPadding(
-      padding: const EdgeInsets.all(6),
-      sliver: SliverGrid(
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 3,
-          mainAxisSpacing: 3,
-          crossAxisSpacing: 3,
-        ),
-        delegate: SliverChildBuilderDelegate(
-          (context, index) {
-            final asset = items[index];
-            return GestureDetector(
-              onLongPress: () => _showTileMenu(asset),
-              onTap: () async {
-                final changed = await Navigator.of(context).push<bool>(
-                  CupertinoPageRoute(
-                    builder: (_) => AssetViewerScreen(
-                      api: widget.api,
-                      userId: widget.userId,
-                      asset: asset,
-                    ),
-                  ),
-                );
-                if (changed == true) _refresh();
-              },
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: CachedMediaImage(
-                  cacheKey: '${widget.api.baseUrl}_asset_${asset.id}_thumb_sm',
-                  url: widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
-                  headers: widget.api.authHeaders(),
-                  fit: BoxFit.cover,
-                  errorBuilder: (_) => Container(
-                    color: IOSTheme.bgElev,
-                    child: Icon(
-                      asset.mediaType.toLowerCase() == 'video'
-                          ? CupertinoIcons.play_circle_fill
-                          : CupertinoIcons.photo,
-                      color: IOSTheme.textFaint,
-                    ),
+    return SliverGrid(
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        mainAxisSpacing: 2.0,
+        crossAxisSpacing: 2.0,
+      ),
+      delegate: SliverChildBuilderDelegate(
+        (context, index) {
+          final asset = items[index];
+          return GestureDetector(
+            onLongPress: () => _showTileMenu(asset),
+            onTap: () async {
+              final changed = await Navigator.of(context).push<bool>(
+                CupertinoPageRoute(
+                  builder: (_) => AssetViewerScreen(
+                    api: widget.api,
+                    userId: widget.userId,
+                    asset: asset,
                   ),
                 ),
+              );
+              if (changed == true) _refresh();
+            },
+            child: CachedMediaImage(
+              cacheKey: '${widget.api.baseUrl}_asset_${asset.id}_thumb_sm',
+              url: widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
+              headers: widget.api.authHeaders(),
+              fit: BoxFit.cover,
+              errorBuilder: (_) => Container(
+                color: IOSTheme.bgElev,
+                child: Icon(
+                  asset.mediaType.toLowerCase() == 'video'
+                      ? CupertinoIcons.play_circle_fill
+                      : CupertinoIcons.photo,
+                  color: IOSTheme.textFaint,
+                ),
               ),
-            );
-          },
-          childCount: items.length,
-        ),
+            ),
+          );
+        },
+        childCount: items.length,
       ),
     );
   }

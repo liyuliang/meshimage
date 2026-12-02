@@ -28,33 +28,54 @@ class _GroupsScreenState extends State<GroupsScreen> {
   @override
   Widget build(BuildContext context) {
     return CupertinoPageScaffold(
-      navigationBar: CupertinoNavigationBar(middle: Text(IOSTheme.tr('群组', 'Groups'))),
+      backgroundColor: IOSTheme.bgBase,
+      navigationBar: CupertinoNavigationBar(
+        backgroundColor: IOSTheme.barBackground,
+        border: Border(bottom: BorderSide(color: IOSTheme.border, width: 0.6)),
+        middle: Text(IOSTheme.tr('群组', 'Groups'), style: TextStyle(color: IOSTheme.textPrimary)),
+      ),
       child: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            CupertinoListSection.insetGrouped(
-              header: Text(IOSTheme.tr('新建群组', 'New Group')),
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  child: CupertinoTextField(
+            IOSTheme.card(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    IOSTheme.tr('新建共享相册群组', 'New Shared Album'),
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
+                  ),
+                  const SizedBox(height: 12),
+                  CupertinoTextField(
                     controller: _groupNameCtrl,
-                    placeholder: IOSTheme.tr('群组名称', 'Name'),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    placeholder: IOSTheme.tr('群组名称', 'Group name'),
+                    style: TextStyle(color: IOSTheme.textPrimary, fontSize: 14),
+                    decoration: BoxDecoration(
+                      color: IOSTheme.bgBase,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: IOSTheme.borderStrong, width: 0.9),
+                    ),
                     clearButtonMode: OverlayVisibilityMode.editing,
                   ),
-                ),
-                CupertinoListTile(
-                  title: Text(IOSTheme.tr('创建群组', 'Create'), style: const TextStyle(color: CupertinoColors.activeBlue)),
-                  trailing: const CupertinoListTileChevron(),
-                  onTap: _createGroup,
-                ),
-              ],
+                  const SizedBox(height: 14),
+                  IOSTheme.primaryGradientButton(
+                    label: IOSTheme.tr('创建群组', 'Create Group'),
+                    icon: CupertinoIcons.person_add,
+                    onPressed: _createGroup,
+                  ),
+                ],
+              ),
             ),
             if (_result.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(_result, style: const TextStyle(color: CupertinoColors.secondaryLabel)),
+                padding: const EdgeInsets.only(top: 14),
+                child: IOSTheme.card(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(_result, style: TextStyle(color: IOSTheme.textDim, fontSize: 13)),
+                ),
               ),
           ],
         ),
