@@ -30,8 +30,8 @@ spec:
             - secretRef:
                 name: meshimage-secrets
           volumeMounts:
-            - name: local-storage-1gb
-              mountPath: /data/local-storage-1gb
+            - name: local-storage
+              mountPath: /app/data
           livenessProbe:
             httpGet:
               path: /healthz
@@ -52,9 +52,9 @@ spec:
               cpu: 1000m
               memory: 512Mi
       volumes:
-        - name: local-storage-1gb
-          emptyDir:
-            sizeLimit: 1Gi
+        - name: local-storage
+          persistentVolumeClaim:
+            claimName: meshimage-local-data
 ---
 # 管理员控制台 Web 服务 (meshimage-admin:8080)
 apiVersion: v1
