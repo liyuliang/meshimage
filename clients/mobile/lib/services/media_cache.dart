@@ -68,6 +68,19 @@ class MediaCacheService {
     return '$digest.bin';
   }
 
+  Future<Uint8List?> getCachedOnly(String cacheKey) async {
+    final mem = _memCache[cacheKey];
+    if (mem != null) return mem;
+    final dir = await resolveDir();
+    final file = File('${dir.path}${Platform.pathSeparator}${_fileNameForKey(cacheKey)}');
+    if (await file.exists()) {
+      final bytes = await file.readAsBytes();
+      _putMem(cacheKey, bytes);
+      return bytes;
+    }
+    return null;
+  }
+
   void _putMem(String cacheKey, Uint8List bytes) {
     if (bytes.lengthInBytes > 4 * 1024 * 1024) return;
     if (_memCache.containsKey(cacheKey)) {

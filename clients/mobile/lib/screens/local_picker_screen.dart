@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../services/api_client.dart';
@@ -31,6 +32,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
   bool _permissionDenied = false;
 
   final Set<String> _selectedIds = {};
+  final Set<String> _cloudHashes = {};
   final Map<String, Uint8List?> _thumbCache = {};
   bool _loading = true;
   bool _uploading = false;
@@ -111,6 +113,12 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
 
       final allPath = paths.firstWhere((p) => p.isAll, orElse: () => paths.first);
       _albums = paths;
+      try {
+        final synced = await widget.api.syncAlbums(userId: widget.userId);
+        _cloudHashes
+          ..clear()
+          ..addAll(synced.map((a) => a.primaryObjectHash).where((h) => h.isNotEmpty));
+      } catch (_) {}
       await _selectAlbum(allPath);
     } catch (e) {
       if (mounted) setState(() => _status = '${IOSTheme.tr('读取相册失败', 'Load failed')}: $e');
@@ -236,6 +244,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
     });
     try {
       var queued = 0;
+      var skipped = 0;
       for (final item in chosen) {
         final origFile = await item.originFile;
         Uint8List? bytes = await item.originBytes;
@@ -243,6 +252,12 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
           bytes = await origFile.readAsBytes();
         }
         if (bytes == null) continue;
+        final hash = sha256.convert(bytes).toString();
+        if (_cloudHashes.contains(hash) || TransferManager.instance.hasQueuedOrRunningUpload(hash)) {
+          skipped++;
+          continue;
+        }
+        _cloudHashes.add(hash);
         queued++;
         final meta = await resolveAssetMetadata(item, bytes);
         Uint8List? thumbBytes;
@@ -279,6 +294,13 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
         );
       }
       if (mounted) {
+        if (queued == 0 && skipped > 0) {
+          setState(() {
+            _selectedIds.clear();
+            _status = IOSTheme.tr('所选 $skipped 项均已备份，无需重复上传', 'All $skipped selected already backed up');
+          });
+          return;
+        }
         Navigator.of(context).pop(queued);
       }
     } catch (e) {

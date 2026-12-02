@@ -87,6 +87,7 @@ meshimage/
 │   ├── architecture.md                 # MeshImage 存储基座与分层架构规范
 │   ├── app.md                          # MyPhoto 上层云相册业务设计
 │   ├── ios18-icloud-photos-design.md   # iOS 18 相册 & iCloud Web 界面设计分析与 MyPhoto 映射规范
+│   ├── similar-cleanup-design.md       # 图片与视频「相似整理」聚合算法、接口与多端交互设计
 │   ├── changelog.md
 │   ├── cost.md
 │   ├── node-test-report.md

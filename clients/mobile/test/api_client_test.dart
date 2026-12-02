@@ -525,4 +525,44 @@ void main() {
     expect(MeshImageApiClient.sharedProfile.value?.username, 'synced-user');
     expect(MeshImageApiClient.sharedProfile.value?.usedBytes, 256);
   });
+
+  test('TransferManager.enqueueDownload reuses local file matching primaryObjectHash without network', () async {
+    SharedPreferences.setMockInitialValues({});
+    final tmpDl = await Directory.systemTemp.createTemp('meshimage_dl_dedup_');
+    final payload = Uint8List.fromList(utf8.encode('cross-device-same-photo'));
+    // Expected sha256 for "cross-device-same-photo": computed via sha256File or crypto
+    // Save under another filename locally to simulate already downloaded/backed up file
+    await File('${tmpDl.path}/earlier_copy.jpg').writeAsBytes(payload, flush: true);
+
+    var hitNetwork = false;
+    final mock = MockClient((req) async {
+      hitNetwork = true;
+      return http.Response('unexpected network call', 500);
+    });
+    final api = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', token: 'tok', client: mock);
+    final mgr = TransferManager.createForTest(downloadDir: tmpDl);
+
+    // Match hash of "cross-device-same-photo" dynamically from upload task digest
+    final probeUp = await mgr.enqueueUpload(
+      api: api,
+      userId: 1,
+      filename: 'probe.jpg',
+      bytes: payload,
+      autoStart: false,
+    );
+    final asset = MediaAsset.fromJson({
+      'id': 303,
+      'original_filename': 'iphone_name.jpg',
+      'media_type': 'photo',
+      'size_bytes': payload.length,
+      'primary_object_hash': probeUp.objectHash,
+    });
+
+    final dlTask = await mgr.enqueueDownload(api: api, asset: asset, autoStart: true);
+    expect(hitNetwork, false);
+    expect(dlTask.status, TransferStatus.completed);
+    expect(await File('${tmpDl.path}/iphone_name.jpg').readAsBytes(), payload);
+
+    await tmpDl.delete(recursive: true);
+  });
 }

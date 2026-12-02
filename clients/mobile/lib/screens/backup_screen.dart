@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../services/api_client.dart';
@@ -69,8 +70,17 @@ class _BackupScreenState extends State<BackupScreen> {
         return;
       }
 
+      final cloudHashes = <String>{};
+      try {
+        final synced = await widget.api.syncAlbums(userId: widget.userId);
+        for (final a in synced) {
+          if (a.primaryObjectHash.isNotEmpty) cloudHashes.add(a.primaryObjectHash);
+        }
+      } catch (_) {}
+
       const pageSize = 200;
       var queued = 0;
+      var skipped = 0;
       for (var page = 0; page * pageSize < totalCount; page++) {
         final batch = await allAlbum.getAssetListPaged(page: page, size: pageSize);
         if (batch.isEmpty) break;
@@ -81,6 +91,15 @@ class _BackupScreenState extends State<BackupScreen> {
             bytes = await origFile.readAsBytes();
           }
           if (bytes == null) continue;
+          final hash = sha256.convert(bytes).toString();
+          if (cloudHashes.contains(hash) || TransferManager.instance.hasQueuedOrRunningUpload(hash)) {
+            skipped++;
+            if (mounted) {
+              setState(() => _status = '${IOSTheme.tr('已排队', 'Queued')} $queued · ${IOSTheme.tr('跳过', 'Skipped')} $skipped / $totalCount');
+            }
+            continue;
+          }
+          cloudHashes.add(hash);
           final filename = entity.title ?? (entity.type == AssetType.video ? 'video_${entity.id}.mp4' : 'asset_${entity.id}.jpg');
           final meta = await resolveAssetMetadata(entity, bytes);
           Uint8List? thumbBytes;
@@ -113,12 +132,14 @@ class _BackupScreenState extends State<BackupScreen> {
           );
           queued++;
           if (mounted) {
-            setState(() => _status = '${IOSTheme.tr('已排队', 'Queued')} $queued / $totalCount');
+            setState(() => _status = '${IOSTheme.tr('已排队', 'Queued')} $queued · ${IOSTheme.tr('跳过', 'Skipped')} $skipped / $totalCount');
           }
         }
       }
       if (mounted) {
-        setState(() => _status = IOSTheme.tr('已排队 $queued 项', 'Queued $queued'));
+        setState(() => _status = skipped > 0
+            ? IOSTheme.tr('已排队 $queued · 已跳过 $skipped 项重复', 'Queued $queued · Skipped $skipped duplicate(s)')
+            : IOSTheme.tr('已排队 $queued 项', 'Queued $queued'));
       }
     } catch (e) {
       if (mounted) setState(() => _status = '${IOSTheme.tr('失败', 'Failed')}: $e');

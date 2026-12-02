@@ -1339,7 +1339,15 @@
     function downloadSelected() {
       if (!selectedIds.size) return;
       const targets = allAssets.filter(a => selectedIds.has(a.id));
-      for (const a of targets) startResumableDownload(a);
+      let started = 0, skipped = 0;
+      const seenHashes = new Set();
+      for (const a of targets) {
+        const h = a.primary_object_hash || '';
+        if (h && (seenHashes.has(h) || downloadedHashes.has(h))) { skipped++; continue; }
+        if (h) seenHashes.add(h);
+        if (startResumableDownload(a, { silentDup: true })) started++;
+      }
+      if (skipped > 0) toast(started > 0 ? `已加入 ${started} 项，跳过 ${skipped} 项已下载` : `所选 ${skipped} 项均已下载`);
       toggleSelectMode();
     }
 
@@ -1945,23 +1953,42 @@
       }).join('');
     }
 
-    // Pre-Upload Staging Picker (descending by date + date group select + zoom preview)
+    // Pre-Upload Staging Picker (descending by date + date group select + zoom preview + cloud hash dedup)
     let uploadCandidates = [];
     let uploadSelected = new Set();
     let uploadPreviewIdx = -1;
-    function openUploadPicker(files) {
+    function getCloudHashSet() {
+      return new Set(allAssets.map(a => a.primary_object_hash).filter(Boolean));
+    }
+    async function openUploadPicker(files) {
       if (!files || !files.length) return;
       uploadCandidates.forEach(c => { if (c.url) URL.revokeObjectURL(c.url); });
       uploadCandidates = Array.from(files).map((f, i) => ({
         idx: i, file: f, url: URL.createObjectURL(f),
         isVideo: (f.type || '').startsWith('video/'),
         dt: new Date(f.lastModified || Date.now()),
+        hash: '', isDuplicate: false,
       })).sort((a, b) => b.dt.getTime() - a.dt.getTime());
       uploadCandidates.forEach((c, i) => { c.idx = i; });
       uploadSelected = new Set(uploadCandidates.map(c => c.idx));
       document.getElementById('uploadInput').value = '';
       renderUploadPicker();
       document.getElementById('uploadPickerModal').classList.add('open');
+
+      const cloudHashes = getCloudHashSet();
+      const snap = uploadCandidates;
+      for (const c of snap) {
+        if (!document.getElementById('uploadPickerModal').classList.contains('open') || uploadCandidates !== snap) return;
+        try {
+          const buf = new Uint8Array(await c.file.arrayBuffer());
+          const h = await sha256Digest(buf);
+          c.hash = h;
+          const inQueue = transferTasks.some(t => t.direction === 'upload' && t.objectHash === h && (t.status === 'running' || t.status === 'queued'));
+          c.isDuplicate = cloudHashes.has(h) || inQueue;
+          if (c.isDuplicate) uploadSelected.delete(c.idx);
+        } catch {}
+      }
+      if (uploadCandidates === snap) renderUploadPicker();
     }
     function closeUploadPicker() {
       uploadCandidates.forEach(c => { if (c.url) URL.revokeObjectURL(c.url); });
@@ -1969,7 +1996,10 @@
       document.getElementById('uploadPickerModal').classList.remove('open');
     }
     function renderUploadPicker() {
-      document.getElementById('upPickerSummary').textContent = `${uploadSelected.size} / ${uploadCandidates.length}`;
+      const dupCnt = uploadCandidates.filter(c => c.isDuplicate).length;
+      document.getElementById('upPickerSummary').textContent = dupCnt > 0
+        ? `${uploadSelected.size} / ${uploadCandidates.length} (${dupCnt} 已备份)`
+        : `${uploadSelected.size} / ${uploadCandidates.length}`;
       document.getElementById('upConfirmBtn').textContent = `上传 (${uploadSelected.size})`;
       document.getElementById('upSelectAllBtn').textContent =
         (uploadCandidates.length > 0 && uploadSelected.size === uploadCandidates.length) ? '取消全选' : '全选';
@@ -1993,7 +2023,7 @@
               const sel = uploadSelected.has(c.idx);
               return `<div class="media-card ${sel ? 'selected' : ''}" onclick="openUploadPreview(${c.idx})">
                 <div class="media-check" onclick="event.stopPropagation();toggleUploadCandidate(${c.idx})">${sel ? '✓' : ''}</div>
-                ${c.isVideo ? `<div class="media-pill">▶ VIDEO</div>` : ''}
+                ${c.isDuplicate ? `<div class="media-pill" style="background:rgba(46,160,67,0.88)">已备份</div>` : (c.isVideo ? `<div class="media-pill">▶ VIDEO</div>` : '')}
                 ${c.isVideo ? `<video muted preload="metadata" playsinline src="${c.url}#t=0.1"></video>` : `<img src="${c.url}" alt="" />`}
               </div>`;
             }).join('')}
@@ -2039,23 +2069,35 @@
       uploadPreviewIdx = -1;
     }
     function confirmUploadPicker() {
-      const chosen = uploadCandidates.filter(c => uploadSelected.has(c.idx)).map(c => c.file);
+      const chosen = uploadCandidates.filter(c => uploadSelected.has(c.idx));
       closeUploadPicker();
       if (chosen.length) queueWebUploads(chosen);
     }
 
-    async function queueWebUploads(files) {
-      if (!files || !files.length || !currentUser) return;
-      for (const f of files) {
+    async function queueWebUploads(entries) {
+      if (!entries || !entries.length || !currentUser) return;
+      const cloudHashes = getCloudHashSet();
+      let queued = 0, skipped = 0;
+      for (const item of entries) {
+        const f = item.file || item;
+        let h = item.hash || '';
+        if (!h) {
+          try { h = await sha256Digest(new Uint8Array(await f.arrayBuffer())); } catch {}
+        }
+        const inQueue = h && transferTasks.some(t => t.direction === 'upload' && t.objectHash === h && (t.status === 'running' || t.status === 'queued'));
+        if (h && (cloudHashes.has(h) || inQueue)) { skipped++; continue; }
+        if (h) cloudHashes.add(h);
         const previewUrl = URL.createObjectURL(f);
         const task = {
           id: 'up_' + Date.now() + '_' + Math.random().toString(16).slice(2, 6),
-          direction: 'upload', name: f.name, file: f, previewUrl, isVideo: (f.type || '').startsWith('video/'),
+          direction: 'upload', name: f.name, file: f, objectHash: h, previewUrl, isVideo: (f.type || '').startsWith('video/'),
           done: 0, total: f.size, speedBps: 0, status: 'queued', paused: false, uploadedChunks: new Set(), totalChunks: 1, error: ''
         };
         transferTasks.unshift(task); renderTransfers(); runWebUploadTask(task);
+        queued++;
       }
-      toast(`已加入 ${files.length} 项`);
+      if (skipped > 0) toast(queued > 0 ? `已加入 ${queued} 项，跳过 ${skipped} 项已备份` : `所选 ${skipped} 项均已备份`);
+      else if (queued > 0) toast(`已加入 ${queued} 项`);
     }
 
     async function runWebUploadTask(task) {
@@ -2151,15 +2193,40 @@
       }
     }
 
-    function startResumableDownload(a) {
-      if (!a) return;
+    const downloadedHashes = new Set((() => {
+      try { return JSON.parse(localStorage.getItem('myphoto_dl_hashes_v1') || '[]'); } catch { return []; }
+    })());
+    function markDownloadedHash(h) {
+      if (!h) return;
+      downloadedHashes.add(h);
+      try {
+        const arr = Array.from(downloadedHashes).slice(-500);
+        localStorage.setItem('myphoto_dl_hashes_v1', JSON.stringify(arr));
+      } catch {}
+    }
+
+    function startResumableDownload(a, opts = {}) {
+      if (!a) return false;
+      const hash = a.primary_object_hash || '';
+      const activeDup = transferTasks.find(t =>
+        t.direction === 'download' && (t.status === 'running' || t.status === 'queued') &&
+        ((t.asset && t.asset.id === a.id) || (hash && t.objectHash === hash))
+      );
+      if (activeDup) {
+        if (!opts.silentDup) toast('已在下载队列');
+        return false;
+      }
+      if (!opts.silentDup && hash && downloadedHashes.has(hash)) {
+        if (!confirm('本地曾下载过相同文件，是否重新下载？')) return false;
+      }
       const task = {
         id: 'dl_' + Date.now() + '_' + a.id, direction: 'download',
-        name: a.original_filename || ('asset_' + a.id), asset: a, done: 0, total: a.size_bytes || 0,
+        name: a.original_filename || ('asset_' + a.id), asset: a, objectHash: hash, done: 0, total: a.size_bytes || 0,
         speedBps: 0, parts: [], status: 'queued', paused: false, uploadedChunks: new Set(), totalChunks: 1, error: ''
       };
       transferTasks.unshift(task); renderTransfers(); runWebDownloadTask(task);
-      toast('已加入下载');
+      if (!opts.silentDup) toast('已加入下载');
+      return true;
     }
     async function runWebDownloadTask(task) {
       task.paused = false; task.status = 'running'; task.error = ''; task.speedBps = 0; renderTransfers();
@@ -2183,6 +2250,7 @@
         const blob = new Blob(task.parts, { type: task.asset.mime_type || 'application/octet-stream' });
         const aEl = document.createElement('a'); aEl.href = URL.createObjectURL(blob); aEl.download = task.name; aEl.click();
         setTimeout(() => URL.revokeObjectURL(aEl.href), 5000);
+        markDownloadedHash(task.objectHash || task.asset?.primary_object_hash);
         task.speedBps = 0; task.status = 'completed'; renderTransfers();
       } catch (e) {
         task.speedBps = 0;

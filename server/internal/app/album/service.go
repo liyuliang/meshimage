@@ -542,6 +542,33 @@ func (s *Service) CommitAsset(req CommitRequest) (*MediaAsset, error) {
 	if !ok {
 		return nil, ErrNotFound
 	}
+
+	// Idempotent deduplication per account + exact SHA-256 content hash:
+	// when the same account re-uploads an identical file from another device,
+	// return the existing active asset without creating duplicates or re-charging quota.
+	for _, existing := range s.assets {
+		if existing != nil && !existing.IsDeleted && existing.OwnerID == req.OwnerID && existing.PrimaryObjectHash == req.PrimaryObjectHash {
+			updated := backfillAssetMetadata(existing, req)
+			if updated && s.db != nil {
+				_, _ = s.db.Exec(`
+					UPDATE media_assets SET
+						paired_video_hash = $1, paired_video_path = $2,
+						thumb_sm_hash = $3, thumb_md_hash = $4,
+						width = $5, height = $6, duration_ms = $7, phash = $8,
+						location = $9, latitude = $10, longitude = $11,
+						exif_json = $12, captured_at = $13
+					WHERE id = $14`,
+					existing.PairedVideoHash, existing.PairedVideoPath,
+					existing.ThumbSMHash, existing.ThumbMDHash,
+					existing.Width, existing.Height, existing.DurationMs, int64(existing.PHash),
+					existing.Location, existing.Latitude, existing.Longitude,
+					existing.ExifJSON, existing.CapturedAt, existing.ID,
+				)
+			}
+			return existing, nil
+		}
+	}
+
 	if u.QuotaBytes > 0 && u.UsedBytes+req.SizeBytes > u.QuotaBytes {
 		return nil, ErrQuotaExceeded
 	}
@@ -644,6 +671,63 @@ func (s *Service) CommitAsset(req CommitRequest) (*MediaAsset, error) {
 		_, _ = s.db.Exec(`UPDATE users SET used_bytes = $1 WHERE id = $2`, u.UsedBytes, u.ID)
 	}
 	return asset, nil
+}
+
+func backfillAssetMetadata(existing *MediaAsset, req CommitRequest) bool {
+	updated := false
+	if existing.ThumbSMHash == "" && req.ThumbSMHash != "" {
+		existing.ThumbSMHash = req.ThumbSMHash
+		updated = true
+	}
+	if existing.ThumbMDHash == "" && req.ThumbMDHash != "" {
+		existing.ThumbMDHash = req.ThumbMDHash
+		updated = true
+	}
+	if existing.PairedVideoHash == "" && req.PairedVideoHash != "" {
+		existing.PairedVideoHash = req.PairedVideoHash
+		existing.PairedVideoPath = fmt.Sprintf("/media/v1/assets/%d/motion", existing.ID)
+		updated = true
+	}
+	if existing.Width == 0 && req.Width > 0 {
+		existing.Width = req.Width
+		updated = true
+	}
+	if existing.Height == 0 && req.Height > 0 {
+		existing.Height = req.Height
+		updated = true
+	}
+	if existing.DurationMs == 0 && req.DurationMs > 0 {
+		existing.DurationMs = req.DurationMs
+		updated = true
+	}
+	if existing.PHash == 0 && req.PHash != 0 {
+		existing.PHash = req.PHash
+		updated = true
+	}
+	if existing.CapturedAt == nil && req.CapturedAt != nil {
+		t := *req.CapturedAt
+		existing.CapturedAt = &t
+		updated = true
+	}
+	if existing.Location == "" && strings.TrimSpace(req.Location) != "" {
+		existing.Location = strings.TrimSpace(req.Location)
+		updated = true
+	}
+	if existing.Latitude == nil && req.Latitude != nil && req.Longitude != nil {
+		lat, lng := *req.Latitude, *req.Longitude
+		existing.Latitude = &lat
+		existing.Longitude = &lng
+		if existing.Location == "" {
+			existing.Location = fmt.Sprintf("%.4f, %.4f", lat, lng)
+		}
+		updated = true
+	}
+	trimmedExif := strings.TrimSpace(req.ExifJSON)
+	if (existing.ExifJSON == "" || existing.ExifJSON == "{}") && trimmedExif != "" && trimmedExif != "{}" {
+		existing.ExifJSON = trimmedExif
+		updated = true
+	}
+	return updated
 }
 
 // ShareAssetsToGroup zero-copy shares assets owned by actorID into groupID.

@@ -4,6 +4,31 @@
 
 ---
 
+## 2026-12-02（多端同账号上传/下载幂等去重改造 + 图片与视频「相似整理」聚合设计文档）
+
+- **改动范围**：
+  - `server/internal/app/album/service.go`
+  - `server/internal/app/album/service_test.go`
+  - `clients/mobile/lib/services/media_cache.dart`
+  - `clients/mobile/lib/services/transfer_manager.dart`
+  - `clients/mobile/lib/screens/backup_screen.dart`
+  - `clients/mobile/lib/screens/local_picker_screen.dart`
+  - `clients/mobile/test/api_client_test.dart`
+  - `server/internal/gateway/native/ui/myphoto.html`
+  - `docs/similar-cleanup-design.md`、`docs/structure.md`
+- **核心实现与设计说明**：
+  1. **服务端 `CommitAsset` 同账号 + 同 Hash 幂等去重**：
+     - `album.Service.CommitAsset`（及新增辅助方法 `backfillAssetMetadata`）在写入前校验是否存在同 `OwnerID`、同 `PrimaryObjectHash` 且未删除的活跃资产；若存在则直接复用已有资产并补全缺失元信息，不新建重复记录、不重复扣除用户配额；新增 `TestAlbumService_CommitIdempotentAcrossDevicesAndDeletedRecommit` 覆盖跨端重传、配额满时复用、跨用户隔离及删除后重传场景。
+  2. **客户端上传预检与下载哈希去重**：
+     - **APK 端**：`MediaCacheService` 新增只读缓存查询 `getCachedOnly`；`TransferManager` 新增 `_downloadedHashes` 持久化索引与下载目录/缓存原图 `SHA-256` 校验（本地已有同 Hash 文件时免网络直接复用），同时阻止队列内重复上传/下载任务；`BackupScreen` 与 `LocalPickerScreen` 上传前同步云端 `primaryObjectHash` 集合并跳过重复项；新增 `TransferManager.enqueueDownload reuses local file matching primaryObjectHash without network` 单元测试。
+     - **Web MyPhoto 端**：`openUploadPicker` 异步计算待选文件 `SHA-256` 与云端已有 Hash 比对，自动标记 `已备份` 并默认取消勾选重复项；`queueWebUploads` 过滤重复上传；新增 `downloadedHashes`（`myphoto_dl_hashes_v1`）与下载去重（批量跳过已下载、单张重复点击确认）。
+  3. **图片与视频「相似整理」聚合设计文档**：
+     - 新建 `docs/similar-cleanup-design.md`，规划图片（64-bit pHash/dHash + 清晰度）与视频（15%/50%/85% 多关键帧指纹 + 时长容差）、LSH 分桶 + 有界并查集、4 大分组类型（完全重复/连拍/跨端重复/相似视频）、多维度「保留最佳」综合评分、API 契约（含 `similar-groups/ignore`）及 APK/Web 交互规范，并在 `docs/structure.md` 建立索引。
+- **测试与验证结果**：
+  - 执行 `make test-server`、`clients/desktop` `go test -count=1 ./...`、`clients/web` `npm test` 与 `make build` 验证通过。
+
+---
+
 ## 2026-12-02（修复「图片-年」视图滚动条拉到底部年份指示偏移问题）
 
 - **改动范围**：

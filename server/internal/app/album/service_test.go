@@ -167,3 +167,75 @@ func TestAlbumService_ArchiveSweep60Vs180DaysAndUserQuota(t *testing.T) {
 		t.Fatalf("expected camera photo archived at day 181, got swept=%v camTier=%s", swept181, cam.StorageTier)
 	}
 }
+
+func TestAlbumService_CommitIdempotentAcrossDevicesAndDeletedRecommit(t *testing.T) {
+	svc := NewService()
+	alice, _ := svc.CreateUser("alice-dedup", 1000)
+	bob, _ := svc.CreateUser("bob-dedup", 1000)
+
+	// Upload from Android device
+	first, err := svc.CommitAsset(CommitRequest{
+		OwnerID:           alice.ID,
+		DeviceID:          "android-1",
+		MediaType:         MediaPhoto,
+		OriginalFilename:  "IMG_2026.JPG",
+		PrimaryObjectHash: "sha-same-photo",
+		SizeBytes:         600,
+	})
+	if err != nil {
+		t.Fatalf("first commit failed: %v", err)
+	}
+
+	// Same user uploads identical hash from iPhone even when free quota < SizeBytes (600 + 600 > 1000)
+	dup, err := svc.CommitAsset(CommitRequest{
+		OwnerID:           alice.ID,
+		DeviceID:          "iphone-1",
+		MediaType:         MediaPhoto,
+		OriginalFilename:  "IMG_2026.JPG",
+		PrimaryObjectHash: "sha-same-photo",
+		SizeBytes:         600,
+		Width:             4032,
+		Height:            3024,
+		Location:          "北京市",
+	})
+	if err != nil {
+		t.Fatalf("idempotent commit across devices failed: %v", err)
+	}
+	if dup.ID != first.ID {
+		t.Fatalf("expected existing asset ID=%d, got %d", first.ID, dup.ID)
+	}
+	freshAlice, _ := svc.GetUser(alice.ID)
+	if freshAlice.UsedBytes != 600 {
+		t.Fatalf("expected quota charged once (600), got %d", freshAlice.UsedBytes)
+	}
+	if dup.Width != 4032 || dup.Location != "北京市" {
+		t.Fatalf("expected metadata backfill on idempotent commit, got width=%d loc=%q", dup.Width, dup.Location)
+	}
+
+	// Another user (bob) committing same object hash gets a separate asset under bob
+	bobAsset, err := svc.CommitAsset(CommitRequest{
+		OwnerID:           bob.ID,
+		DeviceID:          "android-2",
+		MediaType:         MediaPhoto,
+		OriginalFilename:  "IMG_2026.JPG",
+		PrimaryObjectHash: "sha-same-photo",
+		SizeBytes:         600,
+	})
+	if err != nil || bobAsset.ID == first.ID || bobAsset.OwnerID != bob.ID {
+		t.Fatalf("expected separate asset for different owner, got %+v err=%v", bobAsset, err)
+	}
+
+	// After deleting alice's asset, re-uploading recreates a fresh active asset
+	svc.BatchDelete(alice.ID, []int64{first.ID}, time.Now().UTC())
+	recreated, err := svc.CommitAsset(CommitRequest{
+		OwnerID:           alice.ID,
+		DeviceID:          "web-1",
+		MediaType:         MediaPhoto,
+		OriginalFilename:  "IMG_2026.JPG",
+		PrimaryObjectHash: "sha-same-photo",
+		SizeBytes:         600,
+	})
+	if err != nil || recreated.ID == first.ID {
+		t.Fatalf("expected fresh asset after delete, got %+v err=%v", recreated, err)
+	}
+}

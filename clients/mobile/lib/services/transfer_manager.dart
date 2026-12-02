@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api_client.dart';
+import 'media_cache.dart';
 import 'media_metadata.dart';
 
 enum TransferDirection { upload, download }
@@ -135,9 +136,11 @@ class TransferManager extends ChangeNotifier {
   }
 
   static const _prefsKey = 'myphoto_transfer_tasks_v1';
+  static const _dlHashPrefsKey = 'myphoto_dl_hashes_v1';
   static const int defaultChunkSize = 512 * 1024; // 512 KB
 
   final List<TransferTask> _tasks = [];
+  final Map<String, String> _downloadedHashes = {};
   bool _initialized = false;
   Directory? _overrideDownloadDir;
   MeshImageApiClient? _boundApi;
@@ -148,6 +151,14 @@ class TransferManager extends ChangeNotifier {
 
   int get activeCount =>
       _tasks.where((t) => t.status == TransferStatus.running || t.status == TransferStatus.queued).length;
+
+  bool hasQueuedOrRunningUpload(String hash) {
+    if (hash.isEmpty) return false;
+    return _tasks.any((t) =>
+        t.direction == TransferDirection.upload &&
+        t.objectHash == hash &&
+        (t.status == TransferStatus.queued || t.status == TransferStatus.running));
+  }
 
   Future<void> ensureInitialized([MeshImageApiClient? api]) async {
     if (api != null) _boundApi = api;
@@ -161,8 +172,16 @@ class TransferManager extends ChangeNotifier {
         _tasks
           ..clear()
           ..addAll(decoded.map((e) => TransferTask.fromJson(e as Map<String, dynamic>)));
-        notifyListeners();
       }
+      final rawDl = prefs.getString(_dlHashPrefsKey);
+      if (rawDl != null && rawDl.isNotEmpty) {
+        final decodedDl = (jsonDecode(rawDl) as Map).cast<String, dynamic>();
+        _downloadedHashes.clear();
+        for (final entry in decodedDl.entries) {
+          _downloadedHashes[entry.key] = entry.value.toString();
+        }
+      }
+      notifyListeners();
     } catch (_) {}
   }
 
@@ -171,7 +190,74 @@ class TransferManager extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       final capped = _tasks.take(100).map((t) => t.toJson()).toList();
       await prefs.setString(_prefsKey, jsonEncode(capped));
+      if (_downloadedHashes.length > 500) {
+        final keepKeys = _downloadedHashes.keys.toList().sublist(_downloadedHashes.length - 500);
+        final trimmed = <String, String>{for (final k in keepKeys) k: _downloadedHashes[k]!};
+        _downloadedHashes
+          ..clear()
+          ..addAll(trimmed);
+      }
+      await prefs.setString(_dlHashPrefsKey, jsonEncode(_downloadedHashes));
     } catch (_) {}
+  }
+
+  Future<String> _sha256File(File f) async {
+    final bytes = await f.readAsBytes();
+    return sha256.convert(bytes).toString();
+  }
+
+  Future<String?> _findExistingDownload(
+    MeshImageApiClient api,
+    MediaAsset asset,
+    Directory dlDir,
+    String targetPath,
+  ) async {
+    final hash = asset.primaryObjectHash;
+    final targetFile = File(targetPath);
+    if (await targetFile.exists()) {
+      final len = await targetFile.length();
+      if (hash.isEmpty) {
+        if (asset.sizeBytes <= 0 || len == asset.sizeBytes) return targetPath;
+      } else if ((asset.sizeBytes <= 0 || len == asset.sizeBytes) && await _sha256File(targetFile) == hash) {
+        return targetPath;
+      }
+    }
+    if (hash.isEmpty) return null;
+
+    final indexed = _downloadedHashes[hash];
+    if (indexed != null && indexed.isNotEmpty) {
+      final idxFile = File(indexed);
+      if (await idxFile.exists()) {
+        final len = await idxFile.length();
+        if ((asset.sizeBytes <= 0 || len == asset.sizeBytes) && await _sha256File(idxFile) == hash) {
+          return indexed;
+        }
+      }
+    }
+
+    try {
+      for (final ent in dlDir.listSync()) {
+        if (ent is! File || ent.path.endsWith('.part')) continue;
+        final len = await ent.length();
+        if (asset.sizeBytes > 0 && len != asset.sizeBytes) continue;
+        if (await _sha256File(ent) == hash) {
+          return ent.path;
+        }
+      }
+    } catch (_) {}
+
+    if (asset.id > 0) {
+      try {
+        final cached = await MediaCacheService.instance.getCachedOnly(
+          '${api.baseUrl}_asset_${asset.id}_original',
+        );
+        if (cached != null && sha256.convert(cached).toString() == hash) {
+          await targetFile.writeAsBytes(cached, flush: true);
+          return targetPath;
+        }
+      } catch (_) {}
+    }
+    return null;
   }
 
   Future<Directory> _resolveDownloadDir() async {
@@ -222,6 +308,12 @@ class TransferManager extends ChangeNotifier {
   }) async {
     await ensureInitialized(api);
     final hash = sha256.convert(bytes).toString();
+    final activeExisting = _tasks.where((t) =>
+        t.direction == TransferDirection.upload &&
+        t.userId == userId &&
+        t.objectHash == hash &&
+        (t.status == TransferStatus.queued || t.status == TransferStatus.running)).firstOrNull;
+    if (activeExisting != null) return activeExisting;
     final extracted = extractFullMediaMetadata(
       bytes,
       filename: filename,
@@ -294,17 +386,52 @@ class TransferManager extends ChangeNotifier {
     return task;
   }
 
-  /// Enqueues and starts a resumable Range download task.
+  /// Enqueues and starts a resumable Range download task (or reuses verified local copy).
   Future<TransferTask> enqueueDownload({
     required MeshImageApiClient api,
     required MediaAsset asset,
     bool autoStart = true,
   }) async {
     await ensureInitialized(api);
+    final activeExisting = _tasks.where((t) =>
+        t.direction == TransferDirection.download &&
+        (t.status == TransferStatus.queued || t.status == TransferStatus.running) &&
+        (t.assetId == asset.id || (asset.primaryObjectHash.isNotEmpty && t.objectHash == asset.primaryObjectHash))).firstOrNull;
+    if (activeExisting != null) return activeExisting;
+
     final dlDir = await _resolveDownloadDir();
     final safeName = (asset.originalFilename.isNotEmpty ? asset.originalFilename : 'asset_${asset.id}')
         .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
     final targetPath = '${dlDir.path}/$safeName';
+
+    final existingPath = await _findExistingDownload(api, asset, dlDir, targetPath);
+    if (existingPath != null) {
+      if (existingPath != targetPath) {
+        await File(existingPath).copy(targetPath);
+      }
+      if (asset.primaryObjectHash.isNotEmpty) {
+        _downloadedHashes[asset.primaryObjectHash] = targetPath;
+      }
+      final existingLen = asset.sizeBytes > 0 ? asset.sizeBytes : await File(targetPath).length();
+      final reusedTask = TransferTask(
+        id: 'dl_${DateTime.now().microsecondsSinceEpoch}_${asset.id}',
+        direction: TransferDirection.download,
+        filename: safeName,
+        userId: 0,
+        assetId: asset.id,
+        totalBytes: existingLen,
+        transferredBytes: existingLen,
+        objectHash: asset.primaryObjectHash,
+        mimeType: asset.mimeType.isNotEmpty ? asset.mimeType : 'application/octet-stream',
+        localPath: targetPath,
+        status: TransferStatus.completed,
+      );
+      _tasks.insert(0, reusedTask);
+      notifyListeners();
+      await _persist();
+      return reusedTask;
+    }
+
     final task = TransferTask(
       id: 'dl_${DateTime.now().microsecondsSinceEpoch}_${asset.id}',
       direction: TransferDirection.download,
@@ -312,6 +439,7 @@ class TransferManager extends ChangeNotifier {
       userId: 0,
       assetId: asset.id,
       totalBytes: asset.sizeBytes,
+      objectHash: asset.primaryObjectHash,
       mimeType: asset.mimeType.isNotEmpty ? asset.mimeType : 'application/octet-stream',
       localPath: targetPath,
     );
@@ -639,6 +767,9 @@ class TransferManager extends ChangeNotifier {
       raf = null;
 
       await partFile.rename(targetPath);
+      if (task.objectHash.isNotEmpty) {
+        _downloadedHashes[task.objectHash] = targetPath;
+      }
       task.status = TransferStatus.completed;
       task.speedBytesPerSec = 0;
       task.updatedAt = DateTime.now();
