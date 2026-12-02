@@ -507,4 +507,22 @@ void main() {
     expect(meta.longitude, closeTo(121.4737, 0.001));
     expect(meta.location, contains('上海市'));
   });
+
+  test('MeshImageApiClient.getMe updates sharedProfile notifier', () async {
+    MeshImageApiClient.sharedProfile.value = null;
+    final mock = MockClient((req) async {
+      if (req.url.path == '/app/v1/auth/me') {
+        return http.Response(
+          jsonEncode({'id': 7, 'username': 'synced-user', 'role': 'admin', 'tier': 'pro', 'quota_bytes': 1024, 'used_bytes': 256}),
+          200,
+        );
+      }
+      return http.Response('not found', 404);
+    });
+    final api = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', token: 'tok', client: mock);
+    final profile = await api.getMe();
+    expect(profile.username, 'synced-user');
+    expect(MeshImageApiClient.sharedProfile.value?.username, 'synced-user');
+    expect(MeshImageApiClient.sharedProfile.value?.usedBytes, 256);
+  });
 }

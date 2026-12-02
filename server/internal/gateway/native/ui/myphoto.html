@@ -523,6 +523,7 @@
               <button class="btn" onclick="setTransferFilter('all')">全部</button>
               <button class="btn" onclick="setTransferFilter('upload')">上传</button>
               <button class="btn" onclick="setTransferFilter('download')">下载</button>
+              <button id="txRetryFailedBtn" class="btn primary hidden" onclick="retryAllFailedTransfers()">一键重试失败 (<span id="txFailCount">0</span>)</button>
               <button id="txSelectBtn" class="btn" onclick="toggleTxSelectMode()">选择</button>
               <button id="txSelectAllBtn" class="btn hidden" onclick="toggleTxSelectAll()">全选</button>
               <button id="txBatchPauseBtn" class="btn hidden" onclick="batchPauseTransfers()">批量暂停</button>
@@ -970,6 +971,16 @@
       }
     }
 
+    function jumpToYearWeb(yearKey) {
+      setScale('month', document.querySelector('[data-scale=month]'));
+      requestAnimationFrame(() => {
+        const target = timelineSections.find(s => s.key === yearKey || s.key.startsWith(yearKey + '-'));
+        if (target) {
+          const el = document.getElementById('sec-' + target.key);
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+    }
     function setScale(scale, btn) {
       timelineScale = scale;
       document.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
@@ -1168,7 +1179,7 @@
       if (timelineScale === 'year') {
         wrap.innerHTML = `<div class="year-grid">${timelineSections.map(s => {
           const c = s.items[0];
-          return `<div class="year-card" onclick="setScale('month', document.querySelector('[data-scale=month]'))">
+          return `<div class="year-card" onclick="jumpToYearWeb('${s.key}')">
             ${renderThumbMedia(c, 'thumb_md')}
             <div class="year-overlay">
               <div><div style="font-size:26px;font-weight:800">${s.label}</div><div style="font-size:12px;opacity:0.8">${s.items.length} 项</div></div>
@@ -1459,7 +1470,13 @@
       }
       renderTransfers();
     }
+    function retryAllFailedTransfers() {
+      transferTasks.filter(t => t.status === 'failed').forEach(t => resumeTransfer(t.id));
+    }
     function updateTxSelectUI(filteredList) {
+      const failCnt = filteredList.filter(t => t.status === 'failed').length;
+      document.getElementById('txRetryFailedBtn').classList.toggle('hidden', failCnt === 0);
+      document.getElementById('txFailCount').textContent = String(failCnt);
       const allSel = filteredList.length > 0 && filteredList.every(t => txSelectedIds.has(t.id));
       document.getElementById('txSelectBtn').textContent = txSelectMode ? '完成' : '选择';
       document.getElementById('txSelectAllBtn').classList.toggle('hidden', !txSelectMode);

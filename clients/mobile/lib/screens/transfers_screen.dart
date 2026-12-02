@@ -78,6 +78,10 @@ class _TransfersScreenState extends State<TransfersScreen> {
 
         final activeCnt = TransferManager.instance.activeCount;
         final completedCnt = all.where((t) => t.status == TransferStatus.completed).length;
+        final failedCnt = filtered.where((t) => t.status == TransferStatus.failed).length;
+        final tabDir = _tab == 'upload'
+            ? TransferDirection.upload
+            : (_tab == 'download' ? TransferDirection.download : null);
 
         return CupertinoPageScaffold(
           backgroundColor: IOSTheme.bgBase,
@@ -162,6 +166,38 @@ class _TransfersScreenState extends State<TransfersScreen> {
                     },
                   ),
                 ),
+                if (failedCnt > 0)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: IOSTheme.dangerRed.withOpacity(0.10),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: IOSTheme.dangerRed.withOpacity(0.35), width: 0.8),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            IOSTheme.tr('有 $failedCnt 项传输失败', '$failedCnt failed task(s)'),
+                            style: const TextStyle(fontSize: 12, color: IOSTheme.dangerRed, fontWeight: FontWeight.w600),
+                          ),
+                          CupertinoButton(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                            minSize: 28,
+                            color: IOSTheme.accentBlue,
+                            borderRadius: BorderRadius.circular(14),
+                            onPressed: () => TransferManager.instance.retryFailed(widget.api, tabDir),
+                            child: Text(
+                              IOSTheme.tr('一键重试失败 ($failedCnt)', 'Retry Failed ($failedCnt)'),
+                              style: const TextStyle(fontSize: 12, color: CupertinoColors.white, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 Expanded(
                   child: filtered.isEmpty
                       ? Center(

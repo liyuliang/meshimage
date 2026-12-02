@@ -33,11 +33,26 @@ class _MeshImageAppState extends State<MeshImageApp> {
   int _userId = 1;
   String _username = 'admin';
   MeshImageApiClient? _api;
+  final CupertinoTabController _tabCtrl = CupertinoTabController();
 
   @override
   void initState() {
     super.initState();
+    _tabCtrl.addListener(_onTabChanged);
     _loadSavedServer();
+  }
+
+  @override
+  void dispose() {
+    _tabCtrl.removeListener(_onTabChanged);
+    _tabCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onTabChanged() {
+    if (_api != null) {
+      _api!.getMe().catchError((_) => MeshImageApiClient.sharedProfile.value ?? UserProfile(id: _userId, username: _username));
+    }
   }
 
   Future<void> _loadSavedServer() async {
@@ -53,7 +68,9 @@ class _MeshImageAppState extends State<MeshImageApp> {
       _username = savedName;
       if (_serverUrl != null && savedToken.isNotEmpty) {
         _api = MeshImageApiClient(baseUrl: _serverUrl!, token: savedToken);
+        MeshImageApiClient.sharedProfile.value = UserProfile(id: _userId, username: _username);
         TransferManager.instance.ensureInitialized(_api);
+        _api!.getMe().catchError((_) => MeshImageApiClient.sharedProfile.value!);
       }
       _loaded = true;
     });
@@ -67,6 +84,8 @@ class _MeshImageAppState extends State<MeshImageApp> {
     await prefs.setInt(_keyUserId, res.userId);
     await prefs.setString(_keyUsername, username);
     await prefs.setString(_keyToken, res.token);
+    MeshImageApiClient.sharedProfile.value = UserProfile(id: res.userId, username: username);
+    api.getMe().catchError((_) => MeshImageApiClient.sharedProfile.value!);
     setState(() {
       _serverUrl = url;
       _userId = res.userId;
@@ -83,6 +102,8 @@ class _MeshImageAppState extends State<MeshImageApp> {
     await prefs.setInt(_keyUserId, res.userId);
     await prefs.setString(_keyUsername, res.username);
     await prefs.setString(_keyToken, res.token);
+    MeshImageApiClient.sharedProfile.value = UserProfile(id: res.userId, username: res.username);
+    api.getMe().catchError((_) => MeshImageApiClient.sharedProfile.value!);
     setState(() {
       _serverUrl = url;
       _userId = res.userId;
@@ -102,6 +123,7 @@ class _MeshImageAppState extends State<MeshImageApp> {
   Future<void> _resetServer() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_keyToken);
+    MeshImageApiClient.sharedProfile.value = null;
     setState(() {
       _api = null;
     });
@@ -143,6 +165,7 @@ class _MeshImageAppState extends State<MeshImageApp> {
             builder: (context, _) {
               final activeTransfers = TransferManager.instance.activeCount;
               return CupertinoTabScaffold(
+                controller: _tabCtrl,
                 tabBar: CupertinoTabBar(
                   backgroundColor: IOSTheme.barBackground,
                   activeColor: IOSTheme.accentBlue,

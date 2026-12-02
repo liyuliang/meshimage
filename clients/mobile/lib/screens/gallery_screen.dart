@@ -233,14 +233,15 @@ class _GalleryScreenState extends State<GalleryScreen> {
       _error = null;
     });
     try {
-      final results = await Future.wait([
-        widget.api.syncAlbums(userId: widget.userId),
-        widget.api.getMe().catchError((_) => UserProfile(id: widget.userId, username: 'user')),
-      ]);
+      final assets = await widget.api.syncAlbums(userId: widget.userId);
+      UserProfile? me = MeshImageApiClient.sharedProfile.value;
+      try {
+        me = await widget.api.getMe();
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
-        _assets = results[0] as List<MediaAsset>;
-        _profile = results[1] as UserProfile;
+        _assets = assets;
+        if (me != null) _profile = me;
       });
     } catch (e) {
       if (!mounted) return;
@@ -248,6 +249,27 @@ class _GalleryScreenState extends State<GalleryScreen> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  void _jumpToYear(String yearKey, double viewportWidth) {
+    setState(() {
+      _scale = 'month';
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollCtrl.hasClients) return;
+      final monthSections = _buildSections(viewportWidth);
+      final target = monthSections.where((s) => s.key == yearKey || s.key.startsWith('$yearKey-')).firstOrNull;
+      if (target != null) {
+        final maxExt = _scrollCtrl.position.maxScrollExtent;
+        final off = target.startOffset.clamp(0.0, maxExt > 0 ? maxExt : 0.0);
+        _scrollCtrl.jumpTo(off);
+        setState(() {
+          _scrolled = off > 28;
+          _stickyLabel = target.label;
+          _activeTimeLabel = target.label;
+        });
+      }
+    });
   }
 
   String _formatBytes(int bytes) {
@@ -263,103 +285,137 @@ class _GalleryScreenState extends State<GalleryScreen> {
   }
 
   void _showAccountPopover() {
-    final p = _profile;
-    final ratio = p?.usageRatio ?? 0.0;
-    final activeTx = TransferManager.instance.activeCount;
+    widget.api.getMe().catchError((_) => MeshImageApiClient.sharedProfile.value ?? UserProfile(id: widget.userId, username: ''));
     showCupertinoModalPopup(
       context: context,
-      builder: (sheetCtx) => Container(
-        decoration: BoxDecoration(
-          color: IOSTheme.bgPanel,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-          border: Border(top: BorderSide(color: IOSTheme.border, width: 0.8)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 14),
-                    decoration: BoxDecoration(color: IOSTheme.borderStrong, borderRadius: BorderRadius.circular(2)),
-                  ),
-                ),
-                Row(
+      builder: (sheetCtx) => ValueListenableBuilder<UserProfile?>(
+        valueListenable: MeshImageApiClient.sharedProfile,
+        builder: (_, shared, __) {
+          final p = shared ?? _profile;
+          final ratio = p?.usageRatio ?? 0.0;
+          final activeTx = TransferManager.instance.activeCount;
+          final uname = (p != null && p.username.isNotEmpty) ? p.username : 'MyPhoto User';
+          final uInitial = uname.substring(0, 1).toUpperCase();
+          return Container(
+            decoration: BoxDecoration(
+              color: IOSTheme.bgPanel,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+              border: Border(top: BorderSide(color: IOSTheme.border, width: 0.8)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: LinearGradient(colors: [IOSTheme.accentBlue, IOSTheme.accentPurple]),
-                      ),
-                      child: Center(
-                        child: Text(
-                          (p?.username ?? 'U').substring(0, 1).toUpperCase(),
-                          style: const TextStyle(color: CupertinoColors.white, fontSize: 18, fontWeight: FontWeight.w700),
-                        ),
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 14),
+                        decoration: BoxDecoration(color: IOSTheme.borderStrong, borderRadius: BorderRadius.circular(2)),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(p?.username ?? 'MyPhoto User', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary)),
-                          Text(
-                            '${_assets.length} ${IOSTheme.tr('项云端媒体', 'items')} · ${activeTx > 0 ? IOSTheme.tr('$activeTx 项传输中', '$activeTx syncing') : IOSTheme.tr('云端已同步', 'Synced')}',
-                            style: TextStyle(fontSize: 12, color: IOSTheme.textDim),
-                          ),
-                        ],
-                      ),
-                    ),
-                    CupertinoButton(
-                      padding: EdgeInsets.zero,
-                      onPressed: () {
-                        Navigator.of(sheetCtx).pop();
-                        _sync();
-                      },
-                      child: const Icon(CupertinoIcons.refresh, size: 20),
-                    ),
-                  ],
-                ),
-                if (p != null) ...[
-                  const SizedBox(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(IOSTheme.tr('云端空间', 'Cloud Storage'), style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
-                      Text('${_formatBytes(p.usedBytes)} / ${_formatBytes(p.quotaBytes)}', style: TextStyle(fontSize: 12, color: IOSTheme.textPrimary, fontWeight: FontWeight.w600)),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(999),
-                    child: Container(
-                      height: 7,
-                      color: IOSTheme.bgBase,
-                      child: FractionallySizedBox(
-                        alignment: Alignment.centerLeft,
-                        widthFactor: ratio,
-                        child: Container(
+                    Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
                           decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
                             gradient: LinearGradient(colors: [IOSTheme.accentBlue, IOSTheme.accentPurple]),
                           ),
+                          child: (p != null && p.avatarUrl.isNotEmpty)
+                              ? ClipOval(
+                                  child: Image.network(
+                                    p.avatarUrl,
+                                    width: 44,
+                                    height: 44,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => Center(
+                                      child: Text(uInitial, style: const TextStyle(color: CupertinoColors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+                                    ),
+                                  ),
+                                )
+                              : Center(
+                                  child: Text(uInitial, style: const TextStyle(color: CupertinoColors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+                                ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(uname, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary)),
+                                  if (p != null) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                      decoration: BoxDecoration(color: IOSTheme.bgActive, borderRadius: BorderRadius.circular(8)),
+                                      child: Text('${p.role} · ${p.tier}', style: TextStyle(fontSize: 10, color: IOSTheme.textDim, fontWeight: FontWeight.w600)),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              Text(
+                                [
+                                  if (p?.email.isNotEmpty == true) p!.email,
+                                  '${_assets.length} ${IOSTheme.tr('项云端媒体', 'items')}',
+                                  activeTx > 0 ? IOSTheme.tr('$activeTx 项传输中', '$activeTx syncing') : IOSTheme.tr('云端已同步', 'Synced'),
+                                ].join(' · '),
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: IOSTheme.textDim),
+                              ),
+                            ],
+                          ),
+                        ),
+                        CupertinoButton(
+                          padding: EdgeInsets.zero,
+                          onPressed: () {
+                            Navigator.of(sheetCtx).pop();
+                            _sync();
+                          },
+                          child: const Icon(CupertinoIcons.refresh, size: 20),
+                        ),
+                      ],
+                    ),
+                    if (p != null) ...[
+                      const SizedBox(height: 14),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(IOSTheme.tr('云端空间', 'Cloud Storage'), style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
+                          Text('${_formatBytes(p.usedBytes)} / ${_formatBytes(p.quotaBytes)}', style: TextStyle(fontSize: 12, color: IOSTheme.textPrimary, fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: Container(
+                          height: 7,
+                          color: IOSTheme.bgBase,
+                          child: FractionallySizedBox(
+                            alignment: Alignment.centerLeft,
+                            widthFactor: ratio,
+                            child: Container(
+                              decoration: const BoxDecoration(
+                                gradient: LinearGradient(colors: [IOSTheme.accentBlue, IOSTheme.accentPurple]),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                ],
-              ],
+                    ],
+                  ],
+                ),
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -545,40 +601,60 @@ class _GalleryScreenState extends State<GalleryScreen> {
               child: const Icon(CupertinoIcons.plus_circle_fill, size: 22),
             ),
             const SizedBox(width: 4),
-            GestureDetector(
-              onTap: _showAccountPopover,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Container(
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: const LinearGradient(colors: [IOSTheme.accentBlue, IOSTheme.accentPurple]),
-                      border: Border.all(color: IOSTheme.borderStrong, width: 1.2),
-                    ),
-                    child: Center(
-                      child: Text(initialChar, style: const TextStyle(color: CupertinoColors.white, fontSize: 12, fontWeight: FontWeight.w700)),
-                    ),
-                  ),
-                  ListenableBuilder(
-                    listenable: TransferManager.instance,
-                    builder: (_, __) {
-                      if (TransferManager.instance.activeCount <= 0) return const SizedBox.shrink();
-                      return Positioned(
-                        right: -2,
-                        top: -2,
-                        child: Container(
-                          width: 9,
-                          height: 9,
-                          decoration: const BoxDecoration(shape: BoxShape.circle, color: IOSTheme.okGreen),
+            ValueListenableBuilder<UserProfile?>(
+              valueListenable: MeshImageApiClient.sharedProfile,
+              builder: (_, shared, __) {
+                final p = shared ?? _profile;
+                final uname = (p != null && p.username.isNotEmpty) ? p.username : '';
+                final char = uname.isNotEmpty ? uname.substring(0, 1).toUpperCase() : initialChar;
+                return GestureDetector(
+                  onTap: _showAccountPopover,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: const LinearGradient(colors: [IOSTheme.accentBlue, IOSTheme.accentPurple]),
+                          border: Border.all(color: IOSTheme.borderStrong, width: 1.2),
                         ),
-                      );
-                    },
+                        child: (p != null && p.avatarUrl.isNotEmpty)
+                            ? ClipOval(
+                                child: Image.network(
+                                  p.avatarUrl,
+                                  width: 28,
+                                  height: 28,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => Center(
+                                    child: Text(char, style: const TextStyle(color: CupertinoColors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+                                  ),
+                                ),
+                              )
+                            : Center(
+                                child: Text(char, style: const TextStyle(color: CupertinoColors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+                              ),
+                      ),
+                      ListenableBuilder(
+                        listenable: TransferManager.instance,
+                        builder: (_, __) {
+                          if (TransferManager.instance.activeCount <= 0) return const SizedBox.shrink();
+                          return Positioned(
+                            right: -2,
+                            top: -2,
+                            child: Container(
+                              width: 9,
+                              height: 9,
+                              decoration: const BoxDecoration(shape: BoxShape.circle, color: IOSTheme.okGreen),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                );
+              },
             ),
           ],
         ),
@@ -657,7 +733,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                     return Padding(
                                       padding: const EdgeInsets.only(bottom: 14),
                                       child: GestureDetector(
-                                        onTap: () => setState(() => _scale = 'month'),
+                                        onTap: () => _jumpToYear(sec.key, width),
                                         child: ClipRRect(
                                           borderRadius: BorderRadius.circular(20),
                                           child: SizedBox(

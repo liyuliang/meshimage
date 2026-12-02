@@ -363,6 +363,17 @@ class TransferManager extends ChangeNotifier {
     await _persist();
   }
 
+  Future<void> retryFailed([MeshImageApiClient? api, TransferDirection? direction]) async {
+    final client = api ?? _boundApi;
+    if (client == null) return;
+    final failed = _tasks
+        .where((t) => t.status == TransferStatus.failed && (direction == null || t.direction == direction))
+        .toList();
+    for (final t in failed) {
+      unawaited(resumeTask(t.id, client));
+    }
+  }
+
   Future<String?> _uploadThumbnailBlob(MeshImageApiClient api, int userId, Uint8List? thumbBytes) async {
     if (thumbBytes == null || thumbBytes.isEmpty) return null;
     try {

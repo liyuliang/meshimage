@@ -142,16 +142,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _buildAccountCard() {
-    final p = _profile;
-    final name = (p != null && p.username.isNotEmpty) ? p.username : '...';
-    final initial = name.isNotEmpty ? name.substring(0, 1).toUpperCase() : 'U';
-    final ratio = p?.usageRatio ?? 0.0;
-    final usedStr = MediaCacheService.formatBytes(p?.usedBytes ?? 0);
-    final quotaStr = MediaCacheService.formatBytes(p?.quotaBytes ?? 0);
-    final freeStr = MediaCacheService.formatBytes(p?.freeBytes ?? 0);
-    final barColor = ratio >= 0.95
-        ? IOSTheme.dangerRed
-        : (ratio >= 0.8 ? IOSTheme.archiveAmber : IOSTheme.accentBlue);
+    return ValueListenableBuilder<UserProfile?>(
+      valueListenable: MeshImageApiClient.sharedProfile,
+      builder: (context, shared, _) {
+        final p = shared ?? _profile;
+        final name = (p != null && p.username.isNotEmpty) ? p.username : '...';
+        final initial = name.isNotEmpty ? name.substring(0, 1).toUpperCase() : 'U';
+        final ratio = p?.usageRatio ?? 0.0;
+        final usedStr = MediaCacheService.formatBytes(p?.usedBytes ?? 0);
+        final quotaStr = MediaCacheService.formatBytes(p?.quotaBytes ?? 0);
+        final freeStr = MediaCacheService.formatBytes(p?.freeBytes ?? 0);
+        final barColor = ratio >= 0.95
+            ? IOSTheme.dangerRed
+            : (ratio >= 0.8 ? IOSTheme.archiveAmber : IOSTheme.accentBlue);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
@@ -246,6 +249,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         ),
       ),
+    );
+      },
     );
   }
 

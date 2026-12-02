@@ -4,6 +4,19 @@
 
 ---
 
+## 2026-12-02（APK 年份跳转定位、全局用户信息同步、原生视频播放与传输一键重试失败）
+
+### 变更内容
+- **年份点击精确定位**：`clients/mobile/lib/screens/gallery_screen.dart`（`_jumpToYear`）与 `server/internal/gateway/native/ui/myphoto.html`（`jumpToYearWeb`）在「年」视图点击任意年份卡片时，切换为「月」视图后自动计算偏移并滚动定位到该年份的首个月份分区。
+- **全局用户信息实时同步**：`clients/mobile/lib/services/api_client.dart` 新增共享状态 `MeshImageApiClient.sharedProfile`（`ValueNotifier<UserProfile?>`），`getMe()`、登录与登出在 `main.dart`、`gallery_screen.dart`（右上角头像及同步浮层）与 `settings_screen.dart` 间统一响应更新，避免失败回退覆盖真实账号与配额。
+- **APK 原生视频播放**：`clients/mobile/pubspec.yaml` 引入 `video_player: ^2.9.2`；`clients/mobile/lib/screens/asset_viewer_screen.dart` 在查看 `media_type == video` 资产时使用 `VideoPlayerController.networkUrl` 携带鉴权头进行原片流式播放，支持点击播放/暂停、进度条拖动与加载失败重试（不再误走图片组件显示图片图标）。
+- **传输一键重试失败**：`clients/mobile/lib/services/transfer_manager.dart` 新增 `retryFailed`；`transfers_screen.dart` 与 `myphoto.html` 在存在失败任务时展示显著的「一键重试失败」按钮，支持按当前页签一键恢复所有失败上传/下载任务。
+
+### 验证结果
+- 已执行 `make test-server`、`clients/desktop` `go test`、`clients/web` `npm test` 与 `make build`。
+
+---
+
 ## 2026-12-02（全写操作视图统一补齐批量多选与全选控制）
 
 ### 变更内容

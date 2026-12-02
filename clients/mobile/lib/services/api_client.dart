@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'media_metadata.dart';
 
@@ -224,6 +225,8 @@ class MediaAsset {
 }
 
 class MeshImageApiClient {
+  static final ValueNotifier<UserProfile?> sharedProfile = ValueNotifier<UserProfile?>(null);
+
   final String baseUrl;
   final http.Client _http;
   String token;
@@ -438,7 +441,9 @@ class MeshImageApiClient {
       headers: _headers(json: false),
     );
     if (res.statusCode >= 300) throw Exception('getMe failed: ${res.statusCode}');
-    return UserProfile.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
+    final profile = UserProfile.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
+    sharedProfile.value = profile;
+    return profile;
   }
 
   Future<MediaAsset> updateAsset({

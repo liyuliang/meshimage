@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:video_player/video_player.dart';
 import '../services/api_client.dart';
 import '../services/media_cache.dart';
 import '../services/media_metadata.dart';
@@ -30,10 +31,70 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
   bool _chromeVisible = true;
   String? _statusMsg;
 
+  VideoPlayerController? _videoCtrl;
+  bool _videoReady = false;
+  String? _videoError;
+
+  bool get _isVideo => _asset.mediaType.toLowerCase() == 'video';
+
   @override
   void initState() {
     super.initState();
     _asset = widget.asset;
+    if (_isVideo && !_asset.isArchivePendingRestore) {
+      _initVideo();
+    }
+  }
+
+  @override
+  void dispose() {
+    _videoCtrl?.removeListener(_onVideoTick);
+    _videoCtrl?.dispose();
+    super.dispose();
+  }
+
+  void _onVideoTick() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _initVideo() async {
+    final prev = _videoCtrl;
+    _videoCtrl = null;
+    prev?.removeListener(_onVideoTick);
+    await prev?.dispose();
+    if (!mounted) return;
+    setState(() {
+      _videoReady = false;
+      _videoError = null;
+    });
+    try {
+      final ctrl = VideoPlayerController.networkUrl(
+        Uri.parse(widget.api.mediaUrl(_asset.id, variant: 'original')),
+        httpHeaders: widget.api.authHeaders(),
+      );
+      await ctrl.initialize();
+      if (!mounted) {
+        await ctrl.dispose();
+        return;
+      }
+      ctrl.addListener(_onVideoTick);
+      await ctrl.setLooping(true);
+      await ctrl.play();
+      setState(() {
+        _videoCtrl = ctrl;
+        _videoReady = true;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _videoError = e.toString());
+      }
+    }
+  }
+
+  String _fmtPos(Duration d) {
+    final m = d.inMinutes.toString().padLeft(2, '0');
+    final s = (d.inSeconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
   }
 
   Future<void> _triggerRestore() async {
@@ -100,6 +161,78 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
     await showAssetMetadataSheet(context, _asset);
   }
 
+  Widget _buildVideoBody() {
+    final ctrl = _videoCtrl;
+    if (_videoError != null) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(CupertinoIcons.play_circle, color: CupertinoColors.systemGrey, size: 56),
+          const SizedBox(height: 10),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Text(
+              IOSTheme.tr('视频播放失败，请检查网络或格式', 'Video playback failed'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: CupertinoColors.systemGrey, fontSize: 13),
+            ),
+          ),
+          const SizedBox(height: 12),
+          CupertinoButton.filled(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+            onPressed: _initVideo,
+            child: Text(IOSTheme.tr('重试播放', 'Retry')),
+          ),
+        ],
+      );
+    }
+    if (!_videoReady || ctrl == null) {
+      return Stack(
+        alignment: Alignment.center,
+        children: [
+          CachedMediaImage(
+            cacheKey: '${widget.api.baseUrl}_asset_${_asset.id}_thumb_md',
+            url: widget.api.mediaUrl(_asset.id, variant: 'thumb_md'),
+            headers: widget.api.authHeaders(),
+            fit: BoxFit.contain,
+            errorBuilder: (_) => const SizedBox.shrink(),
+          ),
+          const CupertinoActivityIndicator(color: CupertinoColors.white, radius: 14),
+        ],
+      );
+    }
+    final ratio = ctrl.value.aspectRatio > 0 ? ctrl.value.aspectRatio : 16 / 9;
+    return GestureDetector(
+      onTap: () {
+        if (ctrl.value.isPlaying) {
+          ctrl.pause();
+        } else {
+          ctrl.play();
+        }
+      },
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          AspectRatio(
+            aspectRatio: ratio,
+            child: VideoPlayer(ctrl),
+          ),
+          if (!ctrl.value.isPlaying)
+            Container(
+              width: 58,
+              height: 58,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: CupertinoColors.black.withOpacity(0.55),
+                border: Border.all(color: CupertinoColors.white.withOpacity(0.5), width: 1.5),
+              ),
+              child: const Icon(CupertinoIcons.play_fill, color: CupertinoColors.white, size: 28),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final variant = _asset.isArchivePendingRestore ? 'thumb_md' : 'original';
@@ -150,24 +283,26 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
             fit: StackFit.expand,
             children: [
               Center(
-                child: Hero(
-                  tag: 'asset-${_asset.id}',
-                  child: InteractiveViewer(
-                    minScale: 1.0,
-                    maxScale: 5.0,
-                    child: CachedMediaImage(
-                      cacheKey: '${widget.api.baseUrl}_asset_${_asset.id}_$variant',
-                      url: widget.api.mediaUrl(_asset.id, variant: variant),
-                      headers: widget.api.authHeaders(),
-                      fit: BoxFit.contain,
-                      errorBuilder: (_) => const Icon(
-                        CupertinoIcons.photo,
-                        color: CupertinoColors.systemGrey,
-                        size: 64,
+                child: (_isVideo && !_asset.isArchivePendingRestore)
+                    ? _buildVideoBody()
+                    : Hero(
+                        tag: 'asset-${_asset.id}',
+                        child: InteractiveViewer(
+                          minScale: 1.0,
+                          maxScale: 5.0,
+                          child: CachedMediaImage(
+                            cacheKey: '${widget.api.baseUrl}_asset_${_asset.id}_$variant',
+                            url: widget.api.mediaUrl(_asset.id, variant: variant),
+                            headers: widget.api.authHeaders(),
+                            fit: BoxFit.contain,
+                            errorBuilder: (_) => const Icon(
+                              CupertinoIcons.photo,
+                              color: CupertinoColors.systemGrey,
+                              size: 64,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                ),
               ),
               if (_chromeVisible && _asset.isLivePhoto)
                 Positioned(
@@ -205,6 +340,58 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
                           child: _restoring
                               ? const CupertinoActivityIndicator(color: CupertinoColors.white)
                               : Text(IOSTheme.tr('解冻原图', 'Restore')),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (_chromeVisible && _isVideo && _videoReady && _videoCtrl != null)
+                Positioned(
+                  left: 20,
+                  right: 20,
+                  bottom: bottomInset + 84,
+                  child: IOSTheme.frostedPill(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    child: Row(
+                      children: [
+                        GestureDetector(
+                          onTap: () {
+                            final c = _videoCtrl;
+                            if (c == null) return;
+                            if (c.value.isPlaying) {
+                              c.pause();
+                            } else {
+                              c.play();
+                            }
+                          },
+                          child: Icon(
+                            _videoCtrl!.value.isPlaying ? CupertinoIcons.pause_fill : CupertinoIcons.play_fill,
+                            color: CupertinoColors.white,
+                            size: 18,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          _fmtPos(_videoCtrl!.value.position),
+                          style: const TextStyle(color: CupertinoColors.white, fontSize: 11),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: VideoProgressIndicator(
+                            _videoCtrl!,
+                            allowScrubbing: true,
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            colors: const VideoProgressColors(
+                              playedColor: IOSTheme.accentBlue,
+                              bufferedColor: Color(0x66FFFFFF),
+                              backgroundColor: Color(0x33FFFFFF),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          _fmtPos(_videoCtrl!.value.duration),
+                          style: const TextStyle(color: CupertinoColors.systemGrey, fontSize: 11),
                         ),
                       ],
                     ),
