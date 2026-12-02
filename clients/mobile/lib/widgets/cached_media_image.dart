@@ -1,15 +1,18 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/cupertino.dart';
 import '../services/media_cache.dart';
 import '../theme/ios_theme.dart';
 
 /// Displays an authenticated network image backed by MediaCacheService disk cache.
+/// Automatically retries failed loads up to [maxRetries] times with exponential backoff.
 class CachedMediaImage extends StatefulWidget {
   final String cacheKey;
   final String url;
   final Map<String, String>? headers;
   final BoxFit fit;
   final Widget Function(BuildContext context)? errorBuilder;
+  final int maxRetries;
 
   const CachedMediaImage({
     super.key,
@@ -18,6 +21,7 @@ class CachedMediaImage extends StatefulWidget {
     this.headers,
     this.fit = BoxFit.cover,
     this.errorBuilder,
+    this.maxRetries = 2,
   });
 
   @override
@@ -27,6 +31,8 @@ class CachedMediaImage extends StatefulWidget {
 class _CachedMediaImageState extends State<CachedMediaImage> {
   Uint8List? _bytes;
   bool _failed = false;
+  int _retryCount = 0;
+  Timer? _retryTimer;
 
   @override
   void initState() {
@@ -35,29 +41,69 @@ class _CachedMediaImageState extends State<CachedMediaImage> {
   }
 
   @override
+  void dispose() {
+    _retryTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
   void didUpdateWidget(covariant CachedMediaImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.cacheKey != widget.cacheKey || oldWidget.url != widget.url) {
+      _retryTimer?.cancel();
       _bytes = null;
       _failed = false;
+      _retryCount = 0;
       _load();
+    } else if (_failed && _retryCount == 0) {
+      // Widget was rebuilt (e.g. pull-to-refresh) while in failed state:
+      // reset and retry once to recover from transient errors.
+      _failed = false;
+      _retryCount = 0;
+      _load(evictFirst: true);
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool evictFirst = false}) async {
     try {
+      if (evictFirst) {
+        await MediaCacheService.instance.evict(widget.cacheKey);
+      }
       final data = await MediaCacheService.instance.getOrFetch(
         widget.cacheKey,
         widget.url,
         headers: widget.headers,
       );
       if (!mounted) return;
-      setState(() {
-        _bytes = data;
-        _failed = data == null || data.isEmpty;
-      });
+      if (data == null || data.isEmpty) {
+        _onLoadFailed();
+      } else {
+        setState(() {
+          _bytes = data;
+          _failed = false;
+          _retryCount = 0;
+        });
+      }
     } catch (_) {
       if (!mounted) return;
+      _onLoadFailed();
+    }
+  }
+
+  void _onLoadFailed() {
+    if (_retryCount < widget.maxRetries) {
+      _retryCount++;
+      final delay = Duration(seconds: _retryCount * 2); // 2s, 4s
+      _retryTimer?.cancel();
+      _retryTimer = Timer(delay, () {
+        if (mounted) _load(evictFirst: true);
+      });
+      // Show loading state during retry wait
+      setState(() {
+        _failed = false;
+        _bytes = null;
+      });
+    } else {
       setState(() => _failed = true);
     }
   }
@@ -68,9 +114,24 @@ class _CachedMediaImageState extends State<CachedMediaImage> {
       if (widget.errorBuilder != null) {
         return widget.errorBuilder!(context);
       }
-      return Container(
-        color: IOSTheme.bgElev,
-        child: Icon(CupertinoIcons.photo, color: IOSTheme.textFaint),
+      return GestureDetector(
+        onTap: () {
+          // Tap to retry on failed thumbnails
+          _retryCount = 0;
+          _failed = false;
+          _load(evictFirst: true);
+        },
+        child: Container(
+          color: IOSTheme.bgElev,
+          child: const Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(CupertinoIcons.arrow_clockwise, color: IOSTheme.textFaint, size: 18),
+              SizedBox(height: 4),
+              Text('点击重试', style: TextStyle(color: IOSTheme.textFaint, fontSize: 10)),
+            ],
+          ),
+        ),
       );
     }
     if (_bytes == null) {
@@ -87,7 +148,7 @@ class _CachedMediaImageState extends State<CachedMediaImage> {
         if (widget.errorBuilder != null) return widget.errorBuilder!(context);
         return Container(
           color: IOSTheme.bgElev,
-          child: Icon(CupertinoIcons.photo, color: IOSTheme.textFaint),
+          child: const Icon(CupertinoIcons.photo, color: IOSTheme.textFaint),
         );
       },
     );

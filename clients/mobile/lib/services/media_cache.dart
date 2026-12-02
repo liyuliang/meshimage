@@ -144,6 +144,18 @@ class MediaCacheService {
     return bytes;
   }
 
+  /// Remove a specific cache entry (memory + disk) so the next getOrFetch re-downloads it.
+  Future<void> evict(String cacheKey) async {
+    _memCache.remove(cacheKey);
+    try {
+      final dir = await resolveDir();
+      final file = File('${dir.path}${Platform.pathSeparator}${_fileNameForKey(cacheKey)}');
+      if (file.existsSync()) {
+        await file.delete();
+      }
+    } catch (_) {}
+  }
+
   Future<MediaCacheStats> stats() async {
     final dir = await resolveDir();
     if (!dir.existsSync()) {
