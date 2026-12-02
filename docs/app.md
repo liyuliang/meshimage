@@ -1,6 +1,6 @@
 # MyPhoto 上层应用设计文档：基于 MeshImage 存储基座的智能云相册（`app.md`）
 
-本文档定义构建在 **MeshImage 分布式存储基座**（详见 [architecture.md](./architecture.md)）之上的**上层应用 —— MyPhoto**（覆盖 MyPhoto Web `:8081`、移动客户端 APK 及桌面同步端），严格遵循 **「MeshImage 是底层存储底座，MyPhoto 是上层应用，两者单向依赖、零语义耦合」** 的原则：
+本文档定义构建在 **MeshImage 分布式存储基座**（详见 [architecture.md](./architecture.md)）之上的**上层应用 —— MyPhoto**（覆盖 MyPhoto Web `:8081`、移动客户端 APK 及桌面同步端；iOS 18 相册与 iCloud.com Photos 界面分析及交互演进规范见 [ios18-icloud-photos-design.md](./ios18-icloud-photos-design.md)），严格遵循 **「MeshImage 是底层存储底座，MyPhoto 是上层应用，两者单向依赖、零语义耦合」** 的原则：
 1. **严格分层解耦**：`MeshImage` 底座仅负责内容寻址对象（`objects`）存放、多云驱动与节点调度；`MyPhoto` 应用层全权持有**原图时间、分辨率、地点（GPS）、格式（JPEG/HEIC/MP4/MOV）、EXIF 信息、用户配额与 8 大分类相册视图**。
 2. **6 个月自动归档存储（`ARCHIVE`，~1 分钟快速解冻）**（结合 `CACHE_ONLY` 缓存节点 + `STORAGE_ONLY` 阿里云 OSS 方案）；
 3. **用户、用户群组与群组零拷贝共享文件**；

@@ -4,6 +4,17 @@
 
 ---
 
+## 2026-12-02（新增 iOS 18 相册与 iCloud Photos 界面设计分析文档）
+
+### 变更内容
+- `docs/ios18-icloud-photos-design.md`（新增）：深入拆解 iOS 18 Photos（单一连续流、Collections、年/月/日时间线与毛玻璃胶囊、Media Types / Utilities、人物/地点/文档等智能合集、顶部头像状态）与 iCloud.com Photos Web（桌面三段式壳层、左侧栏、自适应网格、右侧元信息抽屉）界面与交互设计，并给出与 MyPhoto（APK + Web）现有模块的完整映射及下一阶段优化建议。
+- `docs/structure.md` & `docs/app.md`：补充交叉引用索引。
+
+### 验证结果
+- 文档已提交并推送至 `dev` 分支。
+
+---
+
 ## 2026-12-02（APK/Web UI 全面升级、专用传输中心与断点续传、选图时间倒序及点击放大预览勾选）
 
 ### 变更内容
