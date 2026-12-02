@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/cupertino.dart';
 import '../services/api_client.dart';
 import '../theme/ios_theme.dart';
@@ -36,28 +37,69 @@ String _formatDuration(int ms) {
   return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
 }
 
-/// Shows a concise iOS modal sheet displaying full file & media metadata.
+String _albumGroupLabel(String grp) {
+  switch (grp.toLowerCase()) {
+    case 'camera':
+      return IOSTheme.tr('相机', 'Camera');
+    case 'video':
+      return IOSTheme.tr('视频', 'Video');
+    case 'screenshot':
+      return IOSTheme.tr('截图', 'Screenshot');
+    case 'people':
+      return IOSTheme.tr('人物', 'People');
+    case 'location':
+      return IOSTheme.tr('地点', 'Location');
+    case 'document':
+      return IOSTheme.tr('文档', 'Document');
+    case 'idcard':
+      return IOSTheme.tr('卡证', 'ID Card');
+    case 'selfie':
+      return IOSTheme.tr('自拍', 'Selfie');
+    default:
+      return grp.isEmpty ? IOSTheme.tr('相机', 'Camera') : grp;
+  }
+}
+
+/// Shows a concise iOS modal sheet displaying full MyPhoto file & media metadata.
 Future<void> showAssetMetadataSheet(BuildContext context, MediaAsset asset) {
+  var cameraText = '';
+  if (asset.exifJson.isNotEmpty && asset.exifJson != '{}') {
+    try {
+      final parsed = jsonDecode(asset.exifJson);
+      if (parsed is Map) {
+        final make = (parsed['make'] ?? '').toString().trim();
+        final model = (parsed['model'] ?? '').toString().trim();
+        final lens = (parsed['lens_model'] ?? '').toString().trim();
+        cameraText = [make, model, lens].where((e) => e.isNotEmpty).join(' · ');
+      }
+    } catch (_) {}
+  }
+
+  final formatText = [
+    if (asset.format.isNotEmpty) asset.format else asset.mediaType.toUpperCase(),
+    if (asset.mimeType.isNotEmpty) asset.mimeType,
+  ].join(' · ');
+
   final rows = <MapEntry<String, String>>[
     MapEntry(IOSTheme.tr('文件名', 'Filename'), asset.originalFilename.isNotEmpty ? asset.originalFilename : '-'),
-    MapEntry(IOSTheme.tr('创建时间', 'Created'), _formatFullTimestamp(asset.capturedAt)),
-    MapEntry(IOSTheme.tr('上传时间', 'Uploaded'), _formatFullTimestamp(asset.uploadedAt)),
+    MapEntry(IOSTheme.tr('原图时间', 'Captured'), _formatFullTimestamp(asset.capturedAt)),
+    MapEntry(IOSTheme.tr('格式', 'Format'), formatText),
     MapEntry(
-      IOSTheme.tr('类型', 'Type'),
-      [
-        asset.mediaType.toUpperCase(),
-        if (asset.mimeType.isNotEmpty) asset.mimeType,
-        if (asset.isScreenshot) IOSTheme.tr('截屏', 'Screenshot'),
-      ].join(' · '),
+      IOSTheme.tr('分辨率', 'Resolution'),
+      (asset.width > 0 && asset.height > 0) ? '${asset.width} × ${asset.height}' : '-',
     ),
-    if (asset.width > 0 && asset.height > 0)
-      MapEntry(IOSTheme.tr('分辨率', 'Dimensions'), '${asset.width} × ${asset.height}'),
+    MapEntry(
+      IOSTheme.tr('地点', 'Location'),
+      asset.displayLocation.isNotEmpty ? asset.displayLocation : '-',
+    ),
+    MapEntry(IOSTheme.tr('相册分类', 'Album'), _albumGroupLabel(asset.albumGroup)),
+    if (cameraText.isNotEmpty)
+      MapEntry(IOSTheme.tr('拍摄设备', 'Camera'), cameraText),
     if (asset.durationMs > 0)
       MapEntry(IOSTheme.tr('时长', 'Duration'), _formatDuration(asset.durationMs)),
     MapEntry(IOSTheme.tr('大小', 'Size'), _formatBytes(asset.sizeBytes)),
-    MapEntry(IOSTheme.tr('存储层级', 'Storage Tier'), '${asset.storageTier} (${asset.restoreStatus})'),
-    if (asset.deviceId.isNotEmpty)
-      MapEntry(IOSTheme.tr('设备', 'Device'), asset.deviceId),
+    MapEntry(IOSTheme.tr('上传时间', 'Uploaded'), _formatFullTimestamp(asset.uploadedAt)),
+    MapEntry(IOSTheme.tr('存储层级', 'Tier'), '${asset.storageTier} (${asset.restoreStatus})'),
     if (asset.primaryObjectHash.isNotEmpty)
       MapEntry('SHA-256', asset.primaryObjectHash),
   ];
@@ -65,7 +107,7 @@ Future<void> showAssetMetadataSheet(BuildContext context, MediaAsset asset) {
   return showCupertinoModalPopup<void>(
     context: context,
     builder: (sheetCtx) => Container(
-      constraints: BoxConstraints(maxHeight: MediaQuery.of(sheetCtx).size.height * 0.72),
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(sheetCtx).size.height * 0.74),
       decoration: BoxDecoration(
         color: IOSTheme.bgPanel,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),

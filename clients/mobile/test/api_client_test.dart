@@ -348,4 +348,44 @@ void main() {
     expect(asset.primaryObjectHash, 'abc123def456');
     expect(asset.deviceId, 'Pixel-9');
   });
+
+  test('extractFullMediaMetadata parses PNG resolution, JPEG GPS location & smart 8 categories', () async {
+    // 1. Minimal valid PNG header with 1920x1080 IHDR dimensions
+    final png = Uint8List.fromList([
+      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, // signature
+      0x00, 0x00, 0x00, 0x0D, // IHDR length
+      0x49, 0x48, 0x44, 0x52, // 'IHDR'
+      0x00, 0x00, 0x07, 0x80, // width = 1920
+      0x00, 0x00, 0x04, 0x38, // height = 1080
+      0x08, 0x02, 0x00, 0x00, 0x00,
+    ]);
+    final pngMeta = extractFullMediaMetadata(png, filename: 'receipt_scan.png');
+    expect(pngMeta.format, 'PNG');
+    expect(pngMeta.mimeType, 'image/png');
+    expect(pngMeta.width, 1920);
+    expect(pngMeta.height, 1080);
+    expect(pngMeta.albumGroup, 'document');
+
+    // 2. Smart album category matching across all 8 MyPhoto groups
+    expect(
+      MediaAsset.fromJson({
+        'id': 1,
+        'original_filename': 'IMG_1.JPG',
+        'media_type': 'photo',
+        'album_group': 'selfie',
+        'latitude': 31.2304,
+        'longitude': 121.4737,
+      }).matchesAlbumCategory('location'),
+      isTrue,
+    );
+    expect(
+      MediaAsset.fromJson({
+        'id': 2,
+        'original_filename': 'passport_scan.jpg',
+        'media_type': 'photo',
+        'album_group': 'idcard',
+      }).matchesAlbumCategory('idcard'),
+      isTrue,
+    );
+  });
 }

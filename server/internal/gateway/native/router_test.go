@@ -777,3 +777,109 @@ func TestCommitPreservesFileCapturedAt(t *testing.T) {
 		t.Fatalf("expected captured_at=2021-05-01T08:30:00Z, got %v", syncOut.Assets[0].CapturedAt)
 	}
 }
+
+func TestMyPhotoMetadataAndSmartCategories(t *testing.T) {
+	appSvc := album.NewService()
+	_, alice, _ := appSvc.EnsureInitialAdmin("alice-cat", "pass-cat", album.DefaultUserQuotaBytes)
+	nodes := node.NewManager()
+	srv := httptest.NewServer(NewRouterWithOptions(RouterOptions{
+		Nodes:       nodes,
+		Migrator:    migrator.NewService(nodes, scheduler.Config{}),
+		App:         appSvc,
+		RequireAuth: true,
+	}))
+	defer srv.Close()
+
+	b, _ := json.Marshal(map[string]string{"username": "alice-cat", "password": "pass-cat"})
+	lResp, _ := http.Post(srv.URL+"/app/v1/auth/login", "application/json", bytes.NewReader(b))
+	var lOut struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(lResp.Body).Decode(&lOut)
+	_ = lResp.Body.Close()
+
+	// 1. Architecture boundary metadata explicitly distinguishes MeshImage base vs MyPhoto app
+	archReq, _ := http.NewRequest(http.MethodGet, srv.URL+"/app/v1/meta/architecture", nil)
+	archReq.Header.Set("Authorization", "Bearer "+lOut.Token)
+	archResp, err := http.DefaultClient.Do(archReq)
+	if err != nil || archResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET architecture meta failed: err=%v resp=%v", err, archResp)
+	}
+	var archOut struct {
+		BaseLayer        map[string]string `json:"base_layer"`
+		ApplicationLayer map[string]string `json:"application_layer"`
+	}
+	_ = json.NewDecoder(archResp.Body).Decode(&archOut)
+	_ = archResp.Body.Close()
+	if archOut.BaseLayer["name"] != "MeshImage" || archOut.ApplicationLayer["name"] != "MyPhoto" {
+		t.Fatalf("unexpected architecture boundary payload: %+v", archOut)
+	}
+
+	// 2. Commit assets with resolution, format, location, exif_json, and smart categories
+	commitAsset := func(payload map[string]any) {
+		cb, _ := json.Marshal(payload)
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/app/v1/backup/commit", bytes.NewReader(cb))
+		req.Header.Set("Authorization", "Bearer "+lOut.Token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil || resp.StatusCode != http.StatusCreated {
+			t.Fatalf("commit failed: err=%v resp=%v", err, resp)
+		}
+		_ = resp.Body.Close()
+	}
+
+	lat, lng := 31.2304, 121.4737
+	commitAsset(map[string]any{
+		"owner_id":            alice.ID,
+		"media_type":          "photo",
+		"mime_type":           "image/jpeg",
+		"format":              "JPEG",
+		"original_filename":   "selfie_shanghai.jpg",
+		"primary_object_hash": "hash-selfie-1",
+		"size_bytes":          2048,
+		"width":               3024,
+		"height":              4032,
+		"latitude":            lat,
+		"longitude":           lng,
+		"location":            "上海市",
+		"exif_json":           map[string]any{"make": "Apple", "model": "iPhone 16 Pro"},
+		"captured_at":         "2024-06-01T10:00:00Z",
+	})
+	commitAsset(map[string]any{
+		"owner_id":            alice.ID,
+		"media_type":          "photo",
+		"mime_type":           "image/png",
+		"original_filename":   "idcard_front.png",
+		"primary_object_hash": "hash-idcard-1",
+		"size_bytes":          1024,
+	})
+	commitAsset(map[string]any{
+		"owner_id":            alice.ID,
+		"media_type":          "photo",
+		"mime_type":           "image/jpeg",
+		"original_filename":   "contract_scan.jpg",
+		"primary_object_hash": "hash-doc-1",
+		"size_bytes":          1024,
+	})
+
+	catReq, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/app/v1/albums/categories?user_id=%d", srv.URL, alice.ID), nil)
+	catReq.Header.Set("Authorization", "Bearer "+lOut.Token)
+	catResp, err := http.DefaultClient.Do(catReq)
+	if err != nil || catResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET categories failed: err=%v resp=%v", err, catResp)
+	}
+	var catOut struct {
+		Categories []album.AlbumCategorySummary `json:"categories"`
+	}
+	_ = json.NewDecoder(catResp.Body).Decode(&catOut)
+	_ = catResp.Body.Close()
+	if len(catOut.Categories) != 8 {
+		t.Fatalf("expected 8 smart album categories, got %d", len(catOut.Categories))
+	}
+	counts := map[string]int{}
+	for _, c := range catOut.Categories {
+		counts[c.Key] = c.Count
+	}
+	if counts["selfie"] != 1 || counts["people"] != 1 || counts["location"] != 1 || counts["idcard"] != 1 || counts["document"] != 1 {
+		t.Fatalf("unexpected smart album category counts: %+v", counts)
+	}
+}
