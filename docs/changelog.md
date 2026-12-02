@@ -4,6 +4,29 @@
 
 ---
 
+## 2026-12-03（修复 PostgreSQL `CHAR(64)` 空格填充导致的缩略图 404 与回退兜底）
+
+- **改动范围**：
+  - `server/internal/store/migrations/006_trim_char_hashes_and_size.sql`（新增）
+  - `server/internal/app/album/service.go`
+  - `server/internal/gateway/native/router.go`
+  - `server/internal/gateway/native/router_test.go`
+- **根因定位与核心实现说明**：
+  1. **PostgreSQL `CHAR(64)` 空格填充修复（`006_trim_char_hashes_and_size.sql`）**：
+     - `001_init.sql` 将 `media_assets` 的 `primary_object_hash`、`paired_video_hash`、`thumb_sm_hash`、`thumb_md_hash` 设为定长 `CHAR(64)`，导致空哈希在 PostgreSQL 中被补足为 64 个空格，进而在 `GET /media/v1/assets/{id}/thumb_sm` 绕过 `thumb_sm_hash == ""` 判断并尝试按 64 空格查询对象，最终返回 `404 {"error":"object not found"}`。
+     - 新增幂等迁移脚本将上述 4 个列转换为 `VARCHAR(64)` 并执行 `BTRIM` / `NULLIF(..., '')` 清洗历史脏数据，清理 `paired_video_hash` 为空时的残留 `paired_video_path`，并补充持久化字段 `media_assets.size_bytes`（从 `objects` 表回填已有记录的大小）。
+  2. **相册服务清洗与持久化补全（`server/internal/app/album/service.go`）**：
+     - `NewServiceWithDB` 查询 `media_assets` 时对哈希列执行 `BTRIM` 与 `strings.TrimSpace` 归一化，读取 `COALESCE(size_bytes, 0)`，当 `paired_video_hash` 为空时清空 `paired_video_path`。
+     - `CommitAsset`、`backfillAssetMetadata` 与 `BackfillAssetMetadata` 统一对哈希入参与现有值做 `strings.TrimSpace`，并在写入 `media_assets` 时持久化 `size_bytes`。
+  3. **媒体分发路由兜底（`server/internal/gateway/native/router.go`）**：
+     - `GET /media/v1/assets/{id}/{variant}` 对 `PrimaryObjectHash`、`ThumbSMHash`、`ThumbMDHash`、`PairedVideoHash` 执行 `strings.TrimSpace`。
+     - 请求 `thumb_sm` / `thumb_md` 时，校验对应缩略图对象在 `migrator.Service.GetObjectMeta` 中真实存在；若缩略图哈希为空或存储对象缺失，自动回退到原图并用 `serveGeneratedThumbnail` 实时生成 JPEG 缩略图。
+- **测试与验证结果**：
+  - `server/internal/gateway/native/router_test.go` 新增回归测试 `TestThumbnailFallbackWhenHashesWhitespacePaddedOrMissing`（覆盖 64 空格哈希、缺失缩略图对象回退与无 `paired_video_hash` 的 `motion` 404 校验）。
+  - `make test-server`：全量服务端包均 `PASS`（`server/agent` 3 tests、`internal/app/album` 4 tests、`internal/app/auth` 2 tests、`internal/gateway/native` 12 tests 等全部通过）。
+  - `clients/desktop` (`go test -count=1 ./...`)：全量通过；`clients/web` (`npm test`)：`pass 2, fail 0`。
+  - `make build`：服务端与桌面/Web 产物构建成功。
+
 ## 2026-12-03（APK 与 Web 端无封面视频懒抽帧与服务端封面回填）
 
 - **改动范围**：
