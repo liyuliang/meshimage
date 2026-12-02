@@ -574,4 +574,28 @@ class MeshImageApiClient {
     if (token.isEmpty) return base;
     return '$base?token=${Uri.encodeQueryComponent(token)}';
   }
+
+  Future<List<SimilarGroup>> getSimilarGroups({required int userId}) async {
+    final uri = Uri.parse('$_cleanBase/app/v1/albums/similar-groups').replace(queryParameters: {'user_id': '$userId'});
+    final res = await _http.get(uri, headers: _headers(json: false));
+    if (res.statusCode >= 300) throw Exception('getSimilarGroups failed: ${res.statusCode}');
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final raw = (data['groups'] as List<dynamic>? ?? []);
+    return raw.map((e) => SimilarGroup.fromJson(e as Map<String, dynamic>)).toList();
+  }
+}
+
+class SimilarGroup {
+  final int recommendedKeepId;
+  final List<MediaAsset> assets;
+
+  const SimilarGroup({required this.recommendedKeepId, required this.assets});
+
+  factory SimilarGroup.fromJson(Map<String, dynamic> json) {
+    final rawAssets = (json['assets'] as List<dynamic>? ?? []);
+    return SimilarGroup(
+      recommendedKeepId: (json['recommended_keep_id'] ?? 0) as int,
+      assets: rawAssets.map((e) => MediaAsset.fromJson(e as Map<String, dynamic>)).toList(),
+    );
+  }
 }

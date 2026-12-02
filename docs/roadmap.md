@@ -112,5 +112,5 @@
 - [x] **移动端 APK 认证、更新与界面体验升级**：
   - **内置全屏 WebView Logto OIDC**：在 Android `MainActivity` 中通过内置全屏暗色 WebView 完成 Logto Authorization Code + PKCE 登录并拦截自定义 Scheme 回调（`meshimage://oidc-callback` / `ltd.kutu.meshimage://callback`），全程无需跳转外部浏览器。
   - **登录前设置、前置校验与后台静默更新**：首页右上角提供 **白天/黑夜主题切换**、**中英文切换** 与 **「设置」** 入口（独立配置服务器地址并支持登录前检查/后台下载安装 APK）；点击「登录」先在本地校验用户名/密码非空；CI 使用持久化 GitHub Secrets Keystore 签名确保无缝覆盖更新。
-  - **MyPhoto 应用与 MeshImage 基座解耦及导航拆分**：`MyPhoto` 移动客户端与 Web 端统一升级为 CloudShelf + Apple Photos 视觉设计，导航拆分为「图片」（严格按年月日分区 + 右侧丝滑时间线）、「相册」（相机 / 视频 / 截图 / 人物 / 地点 / 文档 / 卡证 / 自拍 8 大分类组 + 共享群组）、「传输」（上传/下载实时进度与分片/Range 断点续传）、「备份」与「设置」。
+  - **MyPhoto 应用与 MeshImage 基座解耦及 iOS 18 / iCloud 视觉重构**：`MyPhoto` 移动客户端与 Web 端依据 [ios18-icloud-photos-design.md](./ios18-icloud-photos-design.md) 完成全面重构——「图片」支持 `年 / 月 / 日` 三档切换、2px 极窄缝无边框网格、吸顶日期、右侧时间线与顶部头像空间浮层；「相册」对齐 iOS 18 精选合集 + 实用分类 + 相似照片整理 + 共享群组；Web 端采用 iCloud 左侧固定分类栏与右侧可折叠元信息抽屉；另有专用「传输」中心支持分片/Range 断点续传。
   - **全量倒序选图、预览勾选与完整元信息解析**：修复本地选图按时间倒序、支持列表勾选或放大预览后再勾选，以及全量分页遍历与 `ACCESS_MEDIA_LOCATION`；上传前解析原图拍摄时间、宽高分辨率、GPS 地理坐标、格式与 EXIF，「图片」与「详情」严格按原图时间展示。

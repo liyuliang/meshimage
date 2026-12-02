@@ -4,6 +4,22 @@
 
 ---
 
+## 2026-12-02（依据 iOS 18 相册与 iCloud Photos 设计规范重构 APK 与 MyPhoto Web 端）
+
+### 变更内容
+- **APK 端（iOS 18 Photos 体验落地）**：
+  - `clients/mobile/lib/screens/gallery_screen.dart`：重构「图片」页为 2px 极窄缝无边框边缘贴合网格 + 滚动吸顶日期标签；底部增加悬浮毛玻璃「年 / 月 / 日」时间尺度切换胶囊与快速筛选菜单（全部 / 仅照片 / 仅视频 / 隐藏截图）；右上角增加个人头像同步与空间摘要浮层按钮。
+  - `clients/mobile/lib/screens/albums_screen.dart` & `api_client.dart`：重构「相册」为 iOS 18 层次布局——顶部「精选合集」2×2 大卡（相机 / 视频 / 人物 / 地点），下方「媒体类型与实用分类」分组列表（截图 / 自拍 / 文档 / 卡证），并新增 `getSimilarGroups` 与「相似照片整理（Keep Best）」及「共享相册群组」入口。
+  - `clients/mobile/lib/screens/asset_viewer_screen.dart`：升级为轻触切换全屏沉浸览图、上滑呼出完整元信息详情，配合底部毛玻璃三键控制胶囊（详情 / 断点下载 / 删除）。
+- **MyPhoto Web 端（iCloud.com Photos 桌面三段式体验落地）**：
+  - `server/internal/gateway/native/ui/myphoto.html`：重构为 iCloud.com Photos 桌面左侧持久化分类栏 + 顶部毛玻璃「年 / 月 / 日」控制栏与头像空间胶囊 + 极窄缝吸顶图库与右侧时间线游标；大片灯箱升级为可折叠「右侧常驻元信息抽屉（Split Inspector Drawer）」，并同步支持「相似照片整理」与「传输中心」断点续传。
+- `clients/mobile/test/api_client_test.dart`：新增 `getSimilarGroups` 单元测试。
+
+### 验证结果
+- 已执行 `make test-server && make build`（服务端测试与多端服务端/Web 构建通过；Windows 本地未安装 Flutter SDK，`flutter test` 与新版 APK 编译将在合入 `main` 后由 GitHub Actions CI 执行）。
+
+---
+
 ## 2026-12-02（新增 iOS 18 相册与 iCloud Photos 界面设计分析文档）
 
 ### 变更内容

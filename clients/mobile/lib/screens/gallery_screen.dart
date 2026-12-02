@@ -14,6 +14,7 @@ class _TimelineSection {
   final String key;
   final String label;
   final String shortLabel;
+  final String locationHint;
   final List<MediaAsset> assets;
   double startOffset = 0;
 
@@ -21,6 +22,7 @@ class _TimelineSection {
     required this.key,
     required this.label,
     required this.shortLabel,
+    this.locationHint = '',
     required this.assets,
   });
 }
@@ -39,20 +41,26 @@ class _GalleryScreenState extends State<GalleryScreen> {
   final ScrollController _scrollCtrl = ScrollController();
 
   List<MediaAsset> _assets = [];
+  UserProfile? _profile;
   bool _loading = false;
   String? _error;
   bool _selectMode = false;
   final Set<int> _selectedIds = {};
 
+  // iOS 18 timeline scale ('year' | 'month' | 'day') & pill filter ('all' | 'photo' | 'video' | 'no_shot')
+  String _scale = 'day';
+  String _filter = 'all';
+
   double _scrubFraction = 0.0;
   bool _scrubbing = false;
   bool _showTimeBubble = false;
   String _activeTimeLabel = '';
+  String _stickyLabel = '';
+  bool _scrolled = false;
   Timer? _bubbleHideTimer;
 
-  static const double _gridPadding = 4.0;
   static const double _gridSpacing = 2.0;
-  static const double _headerHeight = 40.0;
+  static const double _headerHeight = 42.0;
 
   @override
   void initState() {
@@ -73,7 +81,13 @@ class _GalleryScreenState extends State<GalleryScreen> {
   }
 
   List<MediaAsset> get _filteredAssets {
-    final list = List<MediaAsset>.from(_assets);
+    final list = _assets.where((a) {
+      final mt = a.mediaType.toLowerCase();
+      if (_filter == 'photo' && mt == 'video') return false;
+      if (_filter == 'video' && mt != 'video') return false;
+      if (_filter == 'no_shot' && a.isScreenshot) return false;
+      return true;
+    }).toList();
     list.sort((a, b) {
       final cmp = b.displayTime.compareTo(a.displayTime);
       return cmp != 0 ? cmp : b.id.compareTo(a.id);
@@ -81,9 +95,17 @@ class _GalleryScreenState extends State<GalleryScreen> {
     return list;
   }
 
+  int get _crossAxisCount => _scale == 'month' ? 5 : 3;
+
   String _formatDateLabel(DateTime dt) {
     if (dt.millisecondsSinceEpoch == 0) {
       return IOSTheme.tr('更早', 'Earlier');
+    }
+    if (_scale == 'year') {
+      return IOSTheme.tr('${dt.year}年', '${dt.year}');
+    }
+    if (_scale == 'month') {
+      return IOSTheme.tr('${dt.year}年${dt.month}月', '${dt.year}-${dt.month.toString().padLeft(2, '0')}');
     }
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -108,10 +130,17 @@ class _GalleryScreenState extends State<GalleryScreen> {
     final map = <String, _TimelineSection>{};
     for (final a in list) {
       final dt = a.displayTime;
-      final key = dt.millisecondsSinceEpoch == 0
-          ? '0000-00-00'
-          : '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
-      map.putIfAbsent(
+      final String key;
+      if (dt.millisecondsSinceEpoch == 0) {
+        key = '0000-00-00';
+      } else if (_scale == 'year') {
+        key = '${dt.year}';
+      } else if (_scale == 'month') {
+        key = '${dt.year}-${dt.month.toString().padLeft(2, '0')}';
+      } else {
+        key = '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+      }
+      final sec = map.putIfAbsent(
         key,
         () => _TimelineSection(
           key: key,
@@ -119,16 +148,18 @@ class _GalleryScreenState extends State<GalleryScreen> {
           shortLabel: _formatShortLabel(dt),
           assets: [],
         ),
-      ).assets.add(a);
+      );
+      sec.assets.add(a);
     }
 
     final sections = map.values.toList();
-    final tileW = (viewportWidth - _gridPadding * 2 - _gridSpacing * 2) / 3;
+    final cols = _crossAxisCount;
+    final tileW = (viewportWidth - _gridSpacing * (cols - 1)) / cols;
     double offset = 0;
     for (final s in sections) {
       s.startOffset = offset;
-      final rows = (s.assets.length + 2) ~/ 3;
-      offset += _headerHeight + rows * (tileW + _gridSpacing) + 6;
+      final rows = _scale == 'year' ? 1 : (s.assets.length + cols - 1) ~/ cols;
+      offset += _scale == 'year' ? 236.0 : (_headerHeight + rows * (tileW + _gridSpacing) + 4);
     }
     return sections;
   }
@@ -136,23 +167,27 @@ class _GalleryScreenState extends State<GalleryScreen> {
   void _onScroll() {
     if (!_scrollCtrl.hasClients || _scrubbing) return;
     final maxExt = _scrollCtrl.position.maxScrollExtent;
-    if (maxExt <= 0) return;
-    final off = _scrollCtrl.offset.clamp(0.0, maxExt);
-    final frac = (off / maxExt).clamp(0.0, 1.0);
+    final off = _scrollCtrl.offset.clamp(0.0, maxExt > 0 ? maxExt : 0.0);
     final width = MediaQuery.of(context).size.width;
     final sections = _buildSections(width);
-    String label = _activeTimeLabel;
+    var label = '';
     for (final s in sections) {
-      if (s.startOffset <= off + 80) {
+      if (s.startOffset <= off + 44) {
         label = s.label;
       } else {
         break;
       }
     }
     setState(() {
-      _scrubFraction = frac;
-      if (label.isNotEmpty) _activeTimeLabel = label;
-      _showTimeBubble = true;
+      _scrolled = off > 28;
+      if (label.isNotEmpty) {
+        _stickyLabel = label;
+        _activeTimeLabel = label;
+      }
+      if (maxExt > 0) {
+        _scrubFraction = (off / maxExt).clamp(0.0, 1.0);
+        _showTimeBubble = off > 12;
+      }
     });
     _scheduleBubbleHide();
   }
@@ -187,6 +222,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
     setState(() {
       _scrubFraction = clamped;
       _activeTimeLabel = label;
+      _stickyLabel = label;
       _showTimeBubble = true;
     });
   }
@@ -197,15 +233,166 @@ class _GalleryScreenState extends State<GalleryScreen> {
       _error = null;
     });
     try {
-      final list = await widget.api.syncAlbums(userId: widget.userId);
+      final results = await Future.wait([
+        widget.api.syncAlbums(userId: widget.userId),
+        widget.api.getMe().catchError((_) => UserProfile(id: widget.userId, username: 'user')),
+      ]);
       if (!mounted) return;
-      setState(() => _assets = list);
+      setState(() {
+        _assets = results[0] as List<MediaAsset>;
+        _profile = results[1] as UserProfile;
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes <= 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    var val = bytes.toDouble();
+    var idx = 0;
+    while (val >= 1024 && idx < units.length - 1) {
+      val /= 1024;
+      idx++;
+    }
+    return '${idx == 0 ? val.toStringAsFixed(0) : val.toStringAsFixed(1)} ${units[idx]}';
+  }
+
+  void _showAccountPopover() {
+    final p = _profile;
+    final ratio = p?.usageRatio ?? 0.0;
+    final activeTx = TransferManager.instance.activeCount;
+    showCupertinoModalPopup(
+      context: context,
+      builder: (sheetCtx) => Container(
+        decoration: BoxDecoration(
+          color: IOSTheme.bgPanel,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+          border: Border(top: BorderSide(color: IOSTheme.border, width: 0.8)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(color: IOSTheme.borderStrong, borderRadius: BorderRadius.circular(2)),
+                  ),
+                ),
+                Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(colors: [IOSTheme.accentBlue, IOSTheme.accentPurple]),
+                      ),
+                      child: Center(
+                        child: Text(
+                          (p?.username ?? 'U').substring(0, 1).toUpperCase(),
+                          style: const TextStyle(color: CupertinoColors.white, fontSize: 18, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(p?.username ?? 'MyPhoto User', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary)),
+                          Text(
+                            '${_assets.length} ${IOSTheme.tr('项云端媒体', 'items')} · ${activeTx > 0 ? IOSTheme.tr('$activeTx 项传输中', '$activeTx syncing') : IOSTheme.tr('云端已同步', 'Synced')}',
+                            style: TextStyle(fontSize: 12, color: IOSTheme.textDim),
+                          ),
+                        ],
+                      ),
+                    ),
+                    CupertinoButton(
+                      padding: EdgeInsets.zero,
+                      onPressed: () {
+                        Navigator.of(sheetCtx).pop();
+                        _sync();
+                      },
+                      child: const Icon(CupertinoIcons.refresh, size: 20),
+                    ),
+                  ],
+                ),
+                if (p != null) ...[
+                  const SizedBox(height: 14),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(IOSTheme.tr('云端空间', 'Cloud Storage'), style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
+                      Text('${_formatBytes(p.usedBytes)} / ${_formatBytes(p.quotaBytes)}', style: TextStyle(fontSize: 12, color: IOSTheme.textPrimary, fontWeight: FontWeight.w600)),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
+                      height: 7,
+                      color: IOSTheme.bgBase,
+                      child: FractionallySizedBox(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: ratio,
+                        child: Container(
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(colors: [IOSTheme.accentBlue, IOSTheme.accentPurple]),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showFilterSheet() {
+    showCupertinoModalPopup(
+      context: context,
+      builder: (sheetCtx) => CupertinoActionSheet(
+        title: Text(IOSTheme.tr('筛选图库内容', 'Filter Library')),
+        actions: [
+          for (final item in [
+            ('all', IOSTheme.tr('全部照片与视频', 'All Items')),
+            ('photo', IOSTheme.tr('仅看照片', 'Photos Only')),
+            ('video', IOSTheme.tr('仅看视频', 'Videos Only')),
+            ('no_shot', IOSTheme.tr('隐藏屏幕截图', 'Hide Screenshots')),
+          ])
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.of(sheetCtx).pop();
+                setState(() => _filter = item.$1);
+              },
+              child: Text(
+                '${_filter == item.$1 ? '✓ ' : ''}${item.$2}',
+                style: TextStyle(fontWeight: _filter == item.$1 ? FontWeight.w700 : FontWeight.w400),
+              ),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.of(sheetCtx).pop(),
+          child: Text(IOSTheme.tr('取消', 'Cancel')),
+        ),
+      ),
+    );
   }
 
   Future<void> _deleteAssets(List<int> ids) async {
@@ -285,28 +472,22 @@ class _GalleryScreenState extends State<GalleryScreen> {
     final width = MediaQuery.of(context).size.width;
     final sections = _buildSections(width);
     final totalCount = _filteredAssets.length;
+    final initialChar = (_profile?.username ?? 'M').isNotEmpty ? (_profile?.username ?? 'M')[0].toUpperCase() : 'M';
 
     return CupertinoPageScaffold(
       backgroundColor: IOSTheme.bgBase,
       navigationBar: CupertinoNavigationBar(
         backgroundColor: IOSTheme.barBackground,
-        border: Border(bottom: BorderSide(color: IOSTheme.border, width: 0.6)),
+        border: Border(bottom: BorderSide(color: IOSTheme.border, width: 0.5)),
         leading: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               IOSTheme.tr('图片', 'Photos'),
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: -0.3, color: IOSTheme.textPrimary),
             ),
             const SizedBox(width: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: IOSTheme.bgActive,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text('$totalCount', style: TextStyle(fontSize: 11, color: IOSTheme.textDim)),
-            ),
+            Text('$totalCount', style: TextStyle(fontSize: 12, color: IOSTheme.textFaint, fontWeight: FontWeight.w500)),
           ],
         ),
         trailing: Row(
@@ -322,8 +503,8 @@ class _GalleryScreenState extends State<GalleryScreen> {
                 });
               },
               child: Text(
-                _selectMode ? IOSTheme.tr('取消', 'Done') : IOSTheme.tr('选择', 'Select'),
-                style: const TextStyle(fontSize: 14, color: IOSTheme.accentBlue),
+                _selectMode ? IOSTheme.tr('完成', 'Done') : IOSTheme.tr('选择', 'Select'),
+                style: const TextStyle(fontSize: 14, color: IOSTheme.accentBlue, fontWeight: FontWeight.w600),
               ),
             ),
             CupertinoButton(
@@ -337,13 +518,43 @@ class _GalleryScreenState extends State<GalleryScreen> {
                 );
                 if (uploaded != null && uploaded > 0) _sync();
               },
-              child: const Icon(CupertinoIcons.add_circled, size: 22),
+              child: const Icon(CupertinoIcons.plus_circle_fill, size: 22),
             ),
-            CupertinoButton(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              minSize: 28,
-              onPressed: _loading ? null : _sync,
-              child: const Icon(CupertinoIcons.refresh, size: 20),
+            const SizedBox(width: 4),
+            GestureDetector(
+              onTap: _showAccountPopover,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: const LinearGradient(colors: [IOSTheme.accentBlue, IOSTheme.accentPurple]),
+                      border: Border.all(color: IOSTheme.borderStrong, width: 1.2),
+                    ),
+                    child: Center(
+                      child: Text(initialChar, style: const TextStyle(color: CupertinoColors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+                  ListenableBuilder(
+                    listenable: TransferManager.instance,
+                    builder: (_, __) {
+                      if (TransferManager.instance.activeCount <= 0) return const SizedBox.shrink();
+                      return Positioned(
+                        right: -2,
+                        top: -2,
+                        child: Container(
+                          width: 9,
+                          height: 9,
+                          decoration: const BoxDecoration(shape: BoxShape.circle, color: IOSTheme.okGreen),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -366,15 +577,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
                             SliverToBoxAdapter(
                               child: Padding(
                                 padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-                                child: Container(
-                                  padding: const EdgeInsets.all(10),
-                                  decoration: BoxDecoration(
-                                    color: IOSTheme.dangerRed.withOpacity(0.12),
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(color: IOSTheme.dangerRed.withOpacity(0.4)),
-                                  ),
-                                  child: Text(_error!, style: const TextStyle(color: IOSTheme.dangerRed, fontSize: 12)),
-                                ),
+                                child: Text(_error!, style: const TextStyle(color: IOSTheme.dangerRed, fontSize: 12)),
                               ),
                             ),
                           if (sections.isEmpty && !_loading)
@@ -384,21 +587,26 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                 child: Padding(
                                   padding: const EdgeInsets.all(24),
                                   child: IOSTheme.card(
-                                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
-                                    color: IOSTheme.bgElev,
+                                    padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 30),
+                                    color: IOSTheme.bgPanel,
                                     child: Column(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        const Icon(CupertinoIcons.photo_on_rectangle, size: 42, color: IOSTheme.accentBlue),
-                                        const SizedBox(height: 12),
-                                        Text(IOSTheme.tr('暂无备份', 'No Photos'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: IOSTheme.textPrimary)),
+                                        IOSTheme.brandMark(size: 52, radius: 15),
+                                        const SizedBox(height: 14),
+                                        Text(
+                                          IOSTheme.tr('暂无照片或视频', 'No Photos Yet'),
+                                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
+                                        ),
                                         const SizedBox(height: 6),
-                                        Text(IOSTheme.tr('下拉刷新或选择上传', 'Pull to refresh or upload'), style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
+                                        Text(
+                                          IOSTheme.tr('按原图创建时间分区排列 · 点击下方上传', 'Sorted by original capture date'),
+                                          style: TextStyle(fontSize: 12, color: IOSTheme.textDim),
+                                        ),
                                         const SizedBox(height: 16),
-                                        CupertinoButton(
-                                          color: IOSTheme.accentBlue,
-                                          borderRadius: BorderRadius.circular(8),
-                                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                                        IOSTheme.primaryGradientButton(
+                                          label: IOSTheme.tr('选择设备照片上传', 'Upload Media'),
+                                          icon: CupertinoIcons.plus,
                                           onPressed: () async {
                                             final uploaded = await Navigator.of(context).push<int>(
                                               CupertinoPageRoute(
@@ -407,11 +615,84 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                             );
                                             if (uploaded != null && uploaded > 0) _sync();
                                           },
-                                          child: Text(IOSTheme.tr('上传', 'Upload'), style: const TextStyle(color: CupertinoColors.white, fontSize: 13, fontWeight: FontWeight.w600)),
                                         ),
                                       ],
                                     ),
                                   ),
+                                ),
+                              ),
+                            )
+                          else if (_scale == 'year')
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(14, 10, 22, 84),
+                              sliver: SliverList(
+                                delegate: SliverChildBuilderDelegate(
+                                  (context, index) {
+                                    final sec = sections[index];
+                                    final cover = sec.assets.first;
+                                    return Padding(
+                                      padding: const EdgeInsets.only(bottom: 14),
+                                      child: GestureDetector(
+                                        onTap: () => setState(() => _scale = 'month'),
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(20),
+                                          child: SizedBox(
+                                            height: 220,
+                                            child: Stack(
+                                              fit: StackFit.expand,
+                                              children: [
+                                                CachedMediaImage(
+                                                  cacheKey: '${widget.api.baseUrl}_asset_${cover.id}_thumb_md',
+                                                  url: widget.api.mediaUrl(cover.id, variant: 'thumb_md'),
+                                                  headers: widget.api.authHeaders(),
+                                                  fit: BoxFit.cover,
+                                                  errorBuilder: (_) => Container(color: IOSTheme.bgElev),
+                                                ),
+                                                Container(
+                                                  decoration: BoxDecoration(
+                                                    gradient: LinearGradient(
+                                                      begin: Alignment.topCenter,
+                                                      end: Alignment.bottomCenter,
+                                                      colors: [
+                                                        CupertinoColors.black.withOpacity(0.15),
+                                                        CupertinoColors.black.withOpacity(0.75),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                                Positioned(
+                                                  left: 18,
+                                                  bottom: 16,
+                                                  right: 18,
+                                                  child: Row(
+                                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                                    children: [
+                                                      Column(
+                                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                                        children: [
+                                                          Text(
+                                                            sec.label,
+                                                            style: const TextStyle(color: CupertinoColors.white, fontSize: 28, fontWeight: FontWeight.w800),
+                                                          ),
+                                                          Text(
+                                                            '${sec.assets.length} ${IOSTheme.tr('项', 'items')}',
+                                                            style: TextStyle(color: CupertinoColors.white.withOpacity(0.82), fontSize: 13),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                      const Icon(CupertinoIcons.chevron_right_circle_fill, color: CupertinoColors.white, size: 26),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  childCount: sections.length,
                                 ),
                               ),
                             )
@@ -420,14 +701,14 @@ class _GalleryScreenState extends State<GalleryScreen> {
                               SliverToBoxAdapter(
                                 child: Container(
                                   height: _headerHeight,
-                                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                                  padding: const EdgeInsets.fromLTRB(12, 10, 22, 4),
                                   alignment: Alignment.centerLeft,
                                   child: Row(
                                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
                                       Text(
                                         sec.label,
-                                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
+                                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
                                       ),
                                       Text(
                                         '${sec.assets.length}',
@@ -437,137 +718,179 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                   ),
                                 ),
                               ),
-                              SliverPadding(
-                                padding: const EdgeInsets.fromLTRB(_gridPadding, 0, _gridPadding + 14, 6),
-                                sliver: SliverGrid(
-                                  delegate: SliverChildBuilderDelegate(
-                                    (context, index) {
-                                      final asset = sec.assets[index];
-                                      final selected = _selectedIds.contains(asset.id);
-                                      return GestureDetector(
-                                        onLongPress: () => _showTileMenu(asset),
-                                        onTap: () async {
-                                          if (_selectMode) {
-                                            setState(() {
-                                              if (selected) {
-                                                _selectedIds.remove(asset.id);
-                                              } else {
-                                                _selectedIds.add(asset.id);
-                                              }
-                                            });
-                                            return;
-                                          }
-                                          final changed = await Navigator.of(context).push<bool>(
-                                            CupertinoPageRoute(
-                                              builder: (_) => AssetViewerScreen(
-                                                api: widget.api,
-                                                userId: widget.userId,
-                                                asset: asset,
-                                              ),
-                                            ),
-                                          );
-                                          if (changed == true) _sync();
-                                        },
-                                        child: ClipRRect(
-                                          borderRadius: BorderRadius.circular(8),
-                                          child: Container(
-                                            decoration: BoxDecoration(
-                                              color: IOSTheme.bgElev,
-                                              border: Border.all(
-                                                color: selected ? IOSTheme.accentBlue : IOSTheme.border,
-                                                width: selected ? 2.0 : 0.6,
-                                              ),
-                                              borderRadius: BorderRadius.circular(8),
-                                            ),
-                                            child: Stack(
-                                              fit: StackFit.expand,
-                                              children: [
-                                                Hero(
-                                                  tag: 'asset-${asset.id}',
-                                                  child: CachedMediaImage(
-                                                    cacheKey: '${widget.api.baseUrl}_asset_${asset.id}_thumb_sm',
-                                                    url: widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
-                                                    headers: widget.api.authHeaders(),
-                                                    fit: BoxFit.cover,
-                                                    errorBuilder: (_) => Container(
-                                                      color: IOSTheme.bgElev,
-                                                      child: Icon(
-                                                        asset.mediaType.toLowerCase() == 'video'
-                                                            ? CupertinoIcons.play_circle_fill
-                                                            : CupertinoIcons.photo,
-                                                        color: IOSTheme.textFaint,
-                                                        size: asset.mediaType.toLowerCase() == 'video' ? 30 : 22,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                                if (asset.mediaType.toLowerCase() == 'video')
-                                                  Positioned(
-                                                    left: 5,
-                                                    bottom: 5,
-                                                    child: IOSTheme.frostedPill(
-                                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                      child: const Text('VIDEO', style: TextStyle(color: CupertinoColors.white, fontSize: 9, fontWeight: FontWeight.w600)),
-                                                    ),
-                                                  ),
-                                                if (asset.storageTier == 'ARCHIVE')
-                                                  Positioned(
-                                                    right: 5,
-                                                    bottom: 5,
-                                                    child: IOSTheme.frostedPill(
-                                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
-                                                      child: const Icon(CupertinoIcons.snow, color: IOSTheme.archiveAmber, size: 11),
-                                                    ),
-                                                  ),
-                                                if (_selectMode)
-                                                  Positioned(
-                                                    top: 6,
-                                                    right: 6,
-                                                    child: Container(
-                                                      width: 22,
-                                                      height: 22,
-                                                      decoration: BoxDecoration(
-                                                        shape: BoxShape.circle,
-                                                        color: selected ? IOSTheme.accentBlue : CupertinoColors.black.withOpacity(0.45),
-                                                        border: Border.all(color: CupertinoColors.white, width: 1.4),
-                                                      ),
-                                                      child: selected
-                                                          ? const Icon(CupertinoIcons.check_mark, size: 13, color: CupertinoColors.white)
-                                                          : null,
-                                                    ),
-                                                  ),
-                                              ],
+                              SliverGrid(
+                                delegate: SliverChildBuilderDelegate(
+                                  (context, index) {
+                                    final asset = sec.assets[index];
+                                    final selected = _selectedIds.contains(asset.id);
+                                    return GestureDetector(
+                                      onLongPress: () => _showTileMenu(asset),
+                                      onTap: () async {
+                                        if (_selectMode) {
+                                          setState(() {
+                                            if (selected) {
+                                              _selectedIds.remove(asset.id);
+                                            } else {
+                                              _selectedIds.add(asset.id);
+                                            }
+                                          });
+                                          return;
+                                        }
+                                        final changed = await Navigator.of(context).push<bool>(
+                                          CupertinoPageRoute(
+                                            builder: (_) => AssetViewerScreen(
+                                              api: widget.api,
+                                              userId: widget.userId,
+                                              asset: asset,
                                             ),
                                           ),
-                                        ),
-                                      );
-                                    },
-                                    childCount: sec.assets.length,
-                                  ),
-                                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: 3,
-                                    mainAxisSpacing: _gridSpacing,
-                                    crossAxisSpacing: _gridSpacing,
-                                  ),
+                                        );
+                                        if (changed == true) _sync();
+                                      },
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          Container(
+                                            color: IOSTheme.bgElev,
+                                            child: Hero(
+                                              tag: 'asset-${asset.id}',
+                                              child: CachedMediaImage(
+                                                cacheKey: '${widget.api.baseUrl}_asset_${asset.id}_thumb_sm',
+                                                url: widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
+                                                headers: widget.api.authHeaders(),
+                                                fit: BoxFit.cover,
+                                                errorBuilder: (_) => Icon(
+                                                  asset.mediaType.toLowerCase() == 'video'
+                                                      ? CupertinoIcons.play_circle_fill
+                                                      : CupertinoIcons.photo,
+                                                  color: IOSTheme.textFaint,
+                                                  size: _scale == 'month' ? 16 : 24,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          if (_scale == 'day' && asset.mediaType.toLowerCase() == 'video')
+                                            Positioned(
+                                              left: 4,
+                                              bottom: 4,
+                                              child: IOSTheme.frostedPill(
+                                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                                child: const Icon(CupertinoIcons.play_fill, color: CupertinoColors.white, size: 10),
+                                              ),
+                                            ),
+                                          if (_selectMode)
+                                            Positioned(
+                                              top: 5,
+                                              right: 5,
+                                              child: Container(
+                                                width: 22,
+                                                height: 22,
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color: selected ? IOSTheme.accentBlue : CupertinoColors.black.withOpacity(0.45),
+                                                  border: Border.all(color: CupertinoColors.white, width: 1.4),
+                                                ),
+                                                child: selected
+                                                    ? const Icon(CupertinoIcons.check_mark, size: 13, color: CupertinoColors.white)
+                                                    : null,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                  childCount: sec.assets.length,
+                                ),
+                                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: _crossAxisCount,
+                                  mainAxisSpacing: _gridSpacing,
+                                  crossAxisSpacing: _gridSpacing,
                                 ),
                               ),
                             ],
-                          const SliverPadding(padding: EdgeInsets.only(bottom: 64)),
+                          const SliverPadding(padding: EdgeInsets.only(bottom: 84)),
                         ],
                       ),
 
-                      // Right-edge silky-smooth draggable timeline scrubber (iOS Photos style)
+                      // Sticky date header pill when scrolling
+                      if (_scrolled && _stickyLabel.isNotEmpty && _scale != 'year')
+                        Positioned(
+                          top: 8,
+                          left: 12,
+                          child: IOSTheme.frostedPill(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                            child: Text(
+                              _stickyLabel,
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
+                            ),
+                          ),
+                        ),
+
+                      // iOS 18 Floating Bottom Pill Bar (Years | Months | Days + Filter)
+                      if (!_selectMode && sections.isNotEmpty)
+                        Positioned(
+                          bottom: 14,
+                          left: 0,
+                          right: 0,
+                          child: Center(
+                            child: IOSTheme.frostedPill(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  for (final item in [
+                                    ('year', IOSTheme.tr('年', 'Years')),
+                                    ('month', IOSTheme.tr('月', 'Months')),
+                                    ('day', IOSTheme.tr('日', 'Days')),
+                                  ])
+                                    GestureDetector(
+                                      onTap: () => setState(() => _scale = item.$1),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                                        decoration: BoxDecoration(
+                                          color: _scale == item.$1 ? IOSTheme.accentBlue : CupertinoColors.transparent,
+                                          borderRadius: BorderRadius.circular(16),
+                                        ),
+                                        child: Text(
+                                          item.$2,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: _scale == item.$1 ? FontWeight.w700 : FontWeight.w500,
+                                            color: _scale == item.$1 ? CupertinoColors.white : IOSTheme.textPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  Container(width: 1, height: 14, margin: const EdgeInsets.symmetric(horizontal: 4), color: IOSTheme.borderStrong),
+                                  GestureDetector(
+                                    onTap: _showFilterSheet,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                      child: Icon(
+                                        CupertinoIcons.line_horizontal_3_decrease,
+                                        size: 16,
+                                        color: _filter == 'all' ? IOSTheme.textPrimary : IOSTheme.accentBlue,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+
+                      // Right-edge silky-smooth draggable timeline scrubber
                       if (sections.isNotEmpty && railHeight > 40)
                         Positioned(
                           top: 4,
-                          bottom: 4,
-                          right: 0,
-                          width: 34,
+                          bottom: 64,
+                          right: 2,
+                          width: 22,
                           child: GestureDetector(
                             behavior: HitTestBehavior.translucent,
                             onVerticalDragStart: (d) {
-                              _bubbleHideTimer?.cancel();
                               setState(() => _scrubbing = true);
+                              _bubbleHideTimer?.cancel();
                               _scrubToFraction(d.localPosition.dy / railHeight, railHeight, sections);
                             },
                             onVerticalDragUpdate: (d) {
@@ -577,43 +900,29 @@ class _GalleryScreenState extends State<GalleryScreen> {
                               setState(() => _scrubbing = false);
                               _scheduleBubbleHide();
                             },
-                            onTapDown: (d) {
-                              _scrubToFraction(d.localPosition.dy / railHeight, railHeight, sections);
-                              _scheduleBubbleHide();
-                            },
                             child: Stack(
                               clipBehavior: Clip.none,
                               children: [
-                                // Subtle timeline track & tick marks
-                                Positioned(
-                                  right: 5,
-                                  top: 10,
-                                  bottom: 10,
-                                  width: 4,
+                                Center(
                                   child: Container(
+                                    width: 3.5,
+                                    height: double.infinity,
+                                    margin: const EdgeInsets.symmetric(vertical: 8),
                                     decoration: BoxDecoration(
-                                      color: IOSTheme.border.withOpacity(0.45),
-                                      borderRadius: BorderRadius.circular(2),
+                                      color: IOSTheme.borderStrong.withOpacity(_scrubbing ? 0.85 : 0.4),
+                                      borderRadius: BorderRadius.circular(4),
                                     ),
                                   ),
                                 ),
-                                // Draggable handle thumb
                                 Positioned(
-                                  right: 2,
-                                  top: ((railHeight - 44) * _scrubFraction).clamp(6.0, (railHeight - 44).clamp(6.0, 9999.0)),
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 80),
-                                    width: _scrubbing ? 14 : 10,
-                                    height: 36,
+                                  top: 8 + _scrubFraction * (railHeight - 102).clamp(1.0, double.infinity),
+                                  right: 3,
+                                  child: Container(
+                                    width: _scrubbing ? 10 : 7,
+                                    height: 30,
                                     decoration: BoxDecoration(
-                                      color: _scrubbing ? IOSTheme.accentBlue : IOSTheme.textDim.withOpacity(0.85),
-                                      borderRadius: BorderRadius.circular(8),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: CupertinoColors.black.withOpacity(0.28),
-                                          blurRadius: 6,
-                                        ),
-                                      ],
+                                      gradient: const LinearGradient(colors: [IOSTheme.accentBlue, IOSTheme.accentPurple]),
+                                      borderRadius: BorderRadius.circular(999),
                                     ),
                                   ),
                                 ),
@@ -622,50 +931,17 @@ class _GalleryScreenState extends State<GalleryScreen> {
                           ),
                         ),
 
-                      // Floating iOS frosted time bubble while scrubbing or scrolling
                       if (_showTimeBubble && _activeTimeLabel.isNotEmpty)
                         Positioned(
-                          right: 36,
-                          top: ((railHeight - 44) * _scrubFraction).clamp(8.0, (railHeight - 44).clamp(8.0, 9999.0)),
+                          top: 8 + _scrubFraction * (railHeight - 110).clamp(1.0, double.infinity),
+                          right: 30,
                           child: IgnorePointer(
                             child: IOSTheme.frostedPill(
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                               child: Text(
                                 _activeTimeLabel,
-                                style: const TextStyle(color: CupertinoColors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                                style: TextStyle(color: IOSTheme.textPrimary, fontSize: 12, fontWeight: FontWeight.w700),
                               ),
-                            ),
-                          ),
-                        ),
-
-                      // Bottom floating batch delete bar in select mode
-                      if (_selectMode)
-                        Positioned(
-                          left: 16,
-                          right: 16,
-                          bottom: 12,
-                          child: IOSTheme.card(
-                            color: IOSTheme.bgElev,
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  '${IOSTheme.tr('已选', 'Selected')}: ${_selectedIds.length}',
-                                  style: TextStyle(fontSize: 13, color: IOSTheme.textPrimary, fontWeight: FontWeight.w600),
-                                ),
-                                CupertinoButton(
-                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                                  minSize: 30,
-                                  color: IOSTheme.dangerRed,
-                                  borderRadius: BorderRadius.circular(8),
-                                  onPressed: _selectedIds.isEmpty ? null : () => _deleteAssets(_selectedIds.toList()),
-                                  child: Text(
-                                    IOSTheme.tr('删除', 'Delete'),
-                                    style: const TextStyle(color: CupertinoColors.white, fontSize: 13, fontWeight: FontWeight.w600),
-                                  ),
-                                ),
-                              ],
                             ),
                           ),
                         ),
@@ -674,6 +950,35 @@ class _GalleryScreenState extends State<GalleryScreen> {
                 },
               ),
             ),
+
+            // Multi-select batch action bar
+            if (_selectMode)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                decoration: BoxDecoration(
+                  color: IOSTheme.barBackground,
+                  border: Border(top: BorderSide(color: IOSTheme.border, width: 0.6)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      IOSTheme.tr('已选择 ${_selectedIds.length} 项', '${_selectedIds.length} selected'),
+                      style: TextStyle(color: IOSTheme.textDim, fontSize: 13),
+                    ),
+                    CupertinoButton(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      color: IOSTheme.dangerRed,
+                      borderRadius: BorderRadius.circular(18),
+                      onPressed: _selectedIds.isEmpty ? null : () => _deleteAssets(_selectedIds.toList()),
+                      child: Text(
+                        IOSTheme.tr('删除 (${_selectedIds.length})', 'Delete'),
+                        style: const TextStyle(color: CupertinoColors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
           ],
         ),
       ),

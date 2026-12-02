@@ -460,4 +460,31 @@ void main() {
 
     await tmpDl.delete(recursive: true);
   });
+
+  test('MeshImageApiClient.getSimilarGroups parses duplicate cluster groups', () async {
+    final mock = MockClient((req) async {
+      if (req.url.path == '/app/v1/albums/similar-groups') {
+        return http.Response(
+          jsonEncode({
+            'groups': [
+              {
+                'recommended_keep_id': 102,
+                'assets': [
+                  {'id': 101, 'original_filename': 'burst1.jpg', 'media_type': 'photo', 'size_bytes': 1000},
+                  {'id': 102, 'original_filename': 'burst2.jpg', 'media_type': 'photo', 'size_bytes': 4000},
+                ],
+              }
+            ],
+          }),
+          200,
+        );
+      }
+      return http.Response('not found', 404);
+    });
+    final api = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', token: 'jwt-abc', client: mock);
+    final groups = await api.getSimilarGroups(userId: 1);
+    expect(groups.length, 1);
+    expect(groups.first.recommendedKeepId, 102);
+    expect(groups.first.assets.length, 2);
+  });
 }
