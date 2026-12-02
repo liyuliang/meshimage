@@ -115,15 +115,26 @@
       box-shadow: 0 2px 10px rgba(91, 140, 255, 0.35);
     }
     .avatar-pill {
-      display: inline-flex; align-items: center; gap: 8px;
+      position: relative; display: inline-flex; align-items: center; gap: 8px;
       padding: 4px 10px 4px 4px; border-radius: 999px;
       background: var(--bg-elev); border: 1px solid var(--border);
       cursor: pointer; font-size: 12px; font-weight: 600; color: var(--text);
     }
     .avatar-circle {
-      width: 26px; height: 26px; border-radius: 50%;
+      width: 26px; height: 26px; border-radius: 50%; overflow: hidden;
       background: linear-gradient(135deg, #5B8CFF, #8B6BFF);
       color: #fff; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700;
+    }
+    .avatar-circle img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .avatar-dot {
+      position: absolute; left: 23px; top: 2px; width: 8px; height: 8px;
+      border-radius: 50%; background: var(--success); border: 1.5px solid var(--bg-panel);
+    }
+    .account-popover {
+      position: fixed; top: 58px; right: 18px; width: 320px; max-width: calc(100vw - 24px);
+      background: color-mix(in srgb, var(--bg-panel) 94%, transparent);
+      backdrop-filter: blur(18px); border: 1px solid var(--border-strong);
+      border-radius: 18px; padding: 16px; box-shadow: var(--shadow); z-index: 120;
     }
 
     .badge {
@@ -259,7 +270,26 @@
       box-shadow: var(--shadow); pointer-events: none; display: none;
     }
 
-    /* Albums Collections Cards */
+    /* Albums Collections Hierarchy (iOS 18 + iCloud style) */
+    .col-group-title { font-size: 15px; font-weight: 700; color: var(--text); margin: 18px 2px 10px; }
+    .col-group-title:first-child { margin-top: 2px; }
+    .albums-featured-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+    .col-list {
+      background: var(--bg-panel); border: 1px solid var(--border);
+      border-radius: 16px; overflow: hidden; box-shadow: var(--shadow);
+    }
+    .col-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 14px; cursor: pointer; border-bottom: 1px solid var(--border);
+      transition: background 0.14s;
+    }
+    .col-row:last-child { border-bottom: none; }
+    .col-row:hover { background: var(--bg-hover); }
+    .col-row-left { display: flex; align-items: center; gap: 12px; font-size: 14px; font-weight: 600; }
+    .col-icon-pill {
+      width: 32px; height: 32px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+      font-size: 16px; background: var(--accent-soft);
+    }
     .albums-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
     .album-card {
       position: relative; aspect-ratio: 1 / 1; border-radius: 18px; overflow: hidden;
@@ -267,7 +297,7 @@
       transition: transform 0.16s;
     }
     .album-card:hover { transform: translateY(-3px); }
-    .album-card img { width: 100%; height: 100%; object-fit: cover; }
+    .album-card img, .album-card video { width: 100%; height: 100%; object-fit: cover; display: block; }
     .album-empty {
       width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
       font-size: 38px; background: linear-gradient(135deg, rgba(91,140,255,0.16), var(--bg-elev));
@@ -308,17 +338,65 @@
       display: none; flex-direction: column; color: #fff;
     }
     .lightbox.open { display: flex; }
+    .lightbox.immersive .lightbox-top, .lightbox.immersive .lb-bottom-pill { opacity: 0; pointer-events: none; }
     .lightbox-top {
       height: 54px; padding: 0 18px; display: flex; align-items: center; justify-content: space-between;
       background: rgba(21,24,34,0.82); backdrop-filter: blur(14px);
-      border-bottom: 1px solid rgba(255,255,255,0.08);
+      border-bottom: 1px solid rgba(255,255,255,0.08); transition: opacity 0.2s;
     }
-    .lightbox-main { flex: 1; display: flex; min-height: 0; }
+    .lightbox-main { flex: 1; display: flex; min-height: 0; position: relative; }
     .lightbox-body {
-      flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px; min-width: 0; min-height: 0;
+      flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px;
+      min-width: 0; min-height: 0; position: relative; cursor: pointer;
     }
     .lightbox-body img, .lightbox-body video {
       max-width: 100%; max-height: 100%; border-radius: 10px; box-shadow: 0 12px 36px rgba(0,0,0,0.6);
+    }
+    .lb-nav-btn {
+      position: absolute; top: 50%; transform: translateY(-50%); z-index: 12;
+      width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.2);
+      background: rgba(15,17,23,0.64); backdrop-filter: blur(12px); color: #fff;
+      font-size: 20px; cursor: pointer; display: flex; align-items: center; justify-content: center;
+    }
+    .lb-nav-btn:hover { background: rgba(91,140,255,0.45); }
+    .lb-nav-btn.prev { left: 14px; }
+    .lb-nav-btn.next { right: 14px; }
+    .lb-live-badge {
+      position: absolute; top: 16px; left: 16px; z-index: 12;
+      background: rgba(15,17,23,0.72); backdrop-filter: blur(12px);
+      border: 1px solid rgba(255,255,255,0.22); color: #fff;
+      padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .lb-restore-bar {
+      position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 12;
+      background: rgba(15,17,23,0.82); backdrop-filter: blur(14px);
+      border: 1px solid rgba(210,153,34,0.5); border-radius: 14px; padding: 12px 18px;
+      display: flex; align-items: center; gap: 12px; color: #fff; font-size: 13px;
+    }
+    /* Pre-Upload Staging Picker Modal (mirrors APK LocalPickerScreen) */
+    .upload-modal {
+      position: fixed; inset: 0; z-index: 175; background: rgba(9,11,16,0.72); backdrop-filter: blur(10px);
+      display: none; align-items: center; justify-content: center; padding: 16px;
+    }
+    .upload-modal.open { display: flex; }
+    .upload-dialog {
+      width: 920px; max-width: 100%; max-height: 88vh; background: var(--bg-panel);
+      border: 1px solid var(--border-strong); border-radius: 20px; box-shadow: var(--shadow);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .upload-dialog-head, .upload-dialog-foot {
+      padding: 12px 18px; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    }
+    .upload-dialog-foot { border-bottom: none; border-top: 1px solid var(--border); }
+    .upload-dialog-body { flex: 1; overflow-y: auto; padding: 12px 18px; }
+    .up-preview-pane {
+      position: fixed; inset: 0; z-index: 185; background: rgba(9,11,16,0.94);
+      display: none; flex-direction: column; align-items: center; justify-content: center; padding: 20px;
+    }
+    .up-preview-pane.open { display: flex; }
+    .up-preview-pane img, .up-preview-pane video {
+      max-width: 90vw; max-height: 74vh; border-radius: 12px; object-fit: contain;
     }
     .inspector-drawer {
       width: 320px; background: var(--bg-panel); color: var(--text);
@@ -450,20 +528,48 @@
         </div>
 
         <div style="display:flex;align-items:center;gap:8px">
-          <input id="uploadInput" type="file" accept="image/*,video/*" multiple class="hidden" onchange="queueWebUploads(this.files)" />
+          <input id="uploadInput" type="file" accept="image/*,video/*" multiple class="hidden" onchange="openUploadPicker(this.files)" />
           <button class="btn primary" onclick="document.getElementById('uploadInput').click()">+ 上传</button>
           <button id="selectModeBtn" class="btn" onclick="toggleSelectMode()">选择</button>
           <button id="selectAllBtn" class="btn hidden" onclick="toggleSelectAll()">全选</button>
           <button id="batchDlBtn" class="btn primary hidden" onclick="downloadSelected()">下载 (<span id="dlCount">0</span>)</button>
+          <button id="batchShareBtn" class="btn hidden" onclick="shareSelectedToGroup()">分享 (<span id="shareCount">0</span>)</button>
           <button id="batchDelBtn" class="btn danger hidden" onclick="deleteSelected()">删除 (<span id="selCount">0</span>)</button>
           <button class="btn ghost" onclick="toggleTheme()" id="themeBtn" title="切换深浅主题">🌙</button>
           <a id="adminLink" href="#" onclick="window.open(location.protocol+'//'+location.hostname+':8080/','_blank');return false;" class="btn ghost hidden">基座</a>
-          <div class="avatar-pill" onclick="navigate('settings')" title="个人信息与空间">
+          <div id="avatarPillBtn" class="avatar-pill" onclick="toggleAccountPopover(event)" title="个人信息与空间">
             <div class="avatar-circle" id="topAvatar">U</div>
+            <span id="topAvatarDot" class="avatar-dot hidden"></span>
             <span id="topUsername">-</span>
           </div>
         </div>
       </header>
+
+      <!-- Account Quick Popover (synced with Settings) -->
+      <div id="accountPopover" class="account-popover hidden" onclick="event.stopPropagation()">
+        <div style="display:flex;align-items:center;gap:12px">
+          <div class="avatar-circle" style="width:42px;height:42px;font-size:16px" id="popAvatar">U</div>
+          <div style="flex:1;min-width:0">
+            <div style="display:flex;align-items:center;gap:6px">
+              <strong id="popName" style="font-size:15px">-</strong>
+              <span id="popBadge" class="badge">USER</span>
+            </div>
+            <div id="popSub" style="font-size:11px;color:var(--text-dim);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">-</div>
+          </div>
+          <button class="btn ghost" onclick="loadGallery();toast('已刷新同步状态')" title="刷新">⟳</button>
+        </div>
+        <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
+          <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:5px">
+            <span style="color:var(--text-dim)">云端空间</span>
+            <span id="popQuotaText" style="font-weight:600">0 B / 5 GB</span>
+          </div>
+          <div class="progress-track"><div id="popQuotaFill" class="progress-fill" style="width:0%"></div></div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:12px">
+          <button class="btn" style="flex:1;justify-content:center" onclick="closeAccountPopover();navigate('transfers')">传输中心</button>
+          <button class="btn primary" style="flex:1;justify-content:center" onclick="closeAccountPopover();navigate('settings')">账号设置</button>
+        </div>
+      </div>
 
       <main class="page-wrap">
         <!-- 1. 图片视图（年/月/日 + 吸顶日期 + 无边框窄缝网格） -->
@@ -475,10 +581,24 @@
           </div>
         </section>
 
-        <!-- 2. 相册分类视图 -->
+        <!-- 2. 相册分类视图（iOS 18 分层结构：精选合集 2x2 + 媒体类型与实用分类 + 协作整理） -->
         <section id="viewAlbums" class="hidden">
           <div id="albumsOverview">
-            <div id="albumsGrid" class="albums-grid"></div>
+            <div class="col-group-title">精选合集</div>
+            <div id="albumsFeaturedGrid" class="albums-featured-grid"></div>
+            <div class="col-group-title">媒体类型与实用工具</div>
+            <div id="albumsUtilityList" class="col-list"></div>
+            <div class="col-group-title">协作与整理</div>
+            <div class="col-list">
+              <div class="col-row" onclick="navigate('groups')">
+                <div class="col-row-left"><span class="col-icon-pill">👨‍👩‍👧‍👦</span><span>共享相册群组</span></div>
+                <span style="color:var(--text-faint)">→</span>
+              </div>
+              <div class="col-row" onclick="navigate('similar')">
+                <div class="col-row-left"><span class="col-icon-pill">✨</span><span>相似照片整理（Keep Best）</span></div>
+                <span style="color:var(--text-faint)">→</span>
+              </div>
+            </div>
           </div>
           <div id="albumDetail" class="hidden">
             <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
@@ -505,13 +625,24 @@
 
         <!-- 4. 群组视图 -->
         <section id="viewGroups" class="hidden">
-          <div class="panel-card" style="max-width:520px">
-            <h3 style="margin:0 0 12px">共享相册群组</h3>
-            <div style="display:flex;gap:8px">
-              <input id="newGroupName" type="text" placeholder="输入群组名称（如：家庭相册）" style="flex:1" />
-              <button class="btn primary" onclick="createGroup()">创建</button>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;max-width:860px">
+            <div class="panel-card">
+              <h3 style="margin:0 0 12px">新建共享相册群组</h3>
+              <div style="display:flex;gap:8px">
+                <input id="newGroupName" type="text" placeholder="输入群组名称（如：家庭相册）" style="flex:1" />
+                <button class="btn primary" onclick="createGroup()">创建</button>
+              </div>
+              <div id="groupResult" style="margin-top:12px;font-size:13px;color:var(--text-dim)"></div>
             </div>
-            <div id="groupResult" style="margin-top:12px;font-size:13px;color:var(--text-dim)"></div>
+            <div class="panel-card">
+              <h3 style="margin:0 0 12px">添加群组成员</h3>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <input id="webMemberGid" type="text" placeholder="群组 ID" style="width:88px" />
+                <input id="webMemberUid" type="text" placeholder="用户 ID" style="width:88px" />
+                <select id="webMemberRole"><option value="MEMBER">MEMBER</option><option value="ADMIN">ADMIN</option><option value="VIEWER">VIEWER</option></select>
+                <button class="btn" onclick="addGroupMemberWeb()">添加</button>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -607,14 +738,47 @@
       </div>
     </div>
     <div class="lightbox-main">
-      <div id="lbBody" class="lightbox-body"></div>
-      <aside id="inspectorDrawer" class="inspector-drawer hidden">
+      <button class="lb-nav-btn prev" onclick="event.stopPropagation();stepLightbox(-1)" title="上一项 (←)">‹</button>
+      <div id="lbBody" class="lightbox-body" onclick="toggleLightboxChrome(event)"></div>
+      <button class="lb-nav-btn next" onclick="event.stopPropagation();stepLightbox(1)" title="下一项 (→)">›</button>
+      <aside id="inspectorDrawer" class="inspector-drawer hidden" onclick="event.stopPropagation()">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <strong style="font-size:15px">元信息详情</strong>
           <button class="btn ghost" onclick="toggleInspector()">✕</button>
         </div>
         <table id="metaTable" class="meta-table"></table>
       </aside>
+    </div>
+  </div>
+
+  <!-- Pre-Upload Picker Modal (mirrors APK LocalPickerScreen: descending dates + date group select + zoom preview) -->
+  <div id="uploadPickerModal" class="upload-modal">
+    <div class="upload-dialog">
+      <div class="upload-dialog-head">
+        <div>
+          <strong style="font-size:16px">选择待上传图片与视频</strong>
+          <span id="upPickerSummary" class="badge" style="margin-left:8px">0 项</span>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button id="upSelectAllBtn" class="btn" onclick="toggleUploadSelectAll()">全选</button>
+          <button class="btn" onclick="closeUploadPicker()">取消</button>
+        </div>
+      </div>
+      <div id="uploadPickerBody" class="upload-dialog-body"></div>
+      <div class="upload-dialog-foot">
+        <span style="font-size:12px;color:var(--text-dim)">点击图片/视频可放大预览并勾选 · 点击日期可选中当日全部</span>
+        <button id="upConfirmBtn" class="btn primary" onclick="confirmUploadPicker()">开始上传 (0)</button>
+      </div>
+    </div>
+  </div>
+  <div id="upPreviewPane" class="up-preview-pane" onclick="if(event.target===this)closeUploadPreview()">
+    <div style="width:100%;max-width:90vw;display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;color:#fff">
+      <strong id="upPrevName" style="font-size:14px">-</strong>
+      <button class="btn" onclick="closeUploadPreview()">关闭</button>
+    </div>
+    <div id="upPrevMedia"></div>
+    <div style="margin-top:14px;display:flex;gap:10px">
+      <button id="upPrevToggleBtn" class="btn primary" onclick="toggleCurrentUploadPreview()">勾选此项</button>
     </div>
   </div>
 
@@ -989,15 +1153,37 @@
     }
     function setMediaFilter(v) { mediaFilter = v; renderPhotosTimeline(); }
 
+    function renderAvatarContent(el, u, initial) {
+      if (u.avatar_url) {
+        el.innerHTML = `<img src="${u.avatar_url}" alt="${initial}" onerror="this.remove();this.parentNode.textContent='${initial}'" />`;
+      } else {
+        el.textContent = initial;
+      }
+    }
+
+    function toggleAccountPopover(e) {
+      if (e) e.stopPropagation();
+      const pop = document.getElementById('accountPopover');
+      const wasHidden = pop.classList.contains('hidden');
+      pop.classList.toggle('hidden', !wasHidden);
+      if (wasHidden && authToken) {
+        api('/app/v1/auth/me').then(me => updateProfileUI(me)).catch(() => {});
+      }
+    }
+    function closeAccountPopover() {
+      document.getElementById('accountPopover')?.classList.add('hidden');
+    }
+    document.addEventListener('click', () => closeAccountPopover());
+
     function updateProfileUI(u) {
       currentUser = u;
       const used = u.used_bytes || 0, quota = u.quota_bytes || (5 * 1024 * 1024 * 1024);
       const free = Math.max(0, quota - used);
       const pct = quota > 0 ? Math.min(100, Math.round(used * 100 / quota)) : 0;
       const initial = (u.username || 'U')[0].toUpperCase();
-      document.getElementById('topAvatar').textContent = initial;
+      renderAvatarContent(document.getElementById('topAvatar'), u, initial);
       document.getElementById('topUsername').textContent = u.username || '-';
-      document.getElementById('profileAvatar').textContent = initial;
+      renderAvatarContent(document.getElementById('profileAvatar'), u, initial);
       document.getElementById('profileName').textContent = u.username || '-';
       document.getElementById('profileTier').textContent = (u.tier || 'free').toUpperCase();
       document.getElementById('profileRole').textContent = u.role === 'admin' ? 'ADMIN' : 'USER';
@@ -1009,6 +1195,13 @@
       document.getElementById('sideQuotaPct').textContent = pct + '%';
       document.getElementById('sideQuotaFill').style.width = pct + '%';
       document.getElementById('sideQuotaText').textContent = `${fmtBytes(used)} / ${fmtBytes(quota)}`;
+      // Sync Account Popover UI
+      renderAvatarContent(document.getElementById('popAvatar'), u, initial);
+      document.getElementById('popName').textContent = u.username || '-';
+      document.getElementById('popBadge').textContent = `${u.role === 'admin' ? 'ADMIN' : 'USER'} · ${(u.tier || 'free').toUpperCase()}`;
+      document.getElementById('popSub').textContent = [u.email, u.last_login_region, `${allAssets.length} 项媒体`].filter(Boolean).join(' · ');
+      document.getElementById('popQuotaText').textContent = `${fmtBytes(used)} / ${fmtBytes(quota)} (${pct}%)`;
+      document.getElementById('popQuotaFill').style.width = pct + '%';
       document.getElementById('adminLink').classList.toggle('hidden', u.role !== 'admin');
     }
 
@@ -1067,9 +1260,27 @@
       document.getElementById('selectAllBtn').classList.toggle('hidden', !selectMode);
       document.getElementById('selectAllBtn').textContent = allSelected ? '取消全选' : '全选';
       document.getElementById('batchDlBtn').classList.toggle('hidden', !selectMode);
+      document.getElementById('batchShareBtn').classList.toggle('hidden', !selectMode);
       document.getElementById('batchDelBtn').classList.toggle('hidden', !selectMode);
       document.getElementById('dlCount').textContent = String(selectedIds.size);
+      document.getElementById('shareCount').textContent = String(selectedIds.size);
       document.getElementById('selCount').textContent = String(selectedIds.size);
+    }
+
+    async function shareSelectedToGroup() {
+      if (!selectedIds.size || !currentUser) return;
+      const gidStr = prompt('请输入要分享到的共享相册群组 ID：', '1');
+      if (!gidStr) return;
+      const gid = Number(gidStr.trim());
+      if (!gid) return;
+      try {
+        await api(`/app/v1/groups/${gid}/share`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ actor_id: currentUser.id, asset_ids: Array.from(selectedIds) })
+        });
+        toast(`已分享 ${selectedIds.size} 项到群组 #${gid}`);
+        toggleSelectMode();
+      } catch (e) { toast('分享失败: ' + e.message); }
     }
 
     function renderActiveAssetGrid() {
@@ -1222,13 +1433,24 @@
     }
 
     function renderAlbums() {
-      document.getElementById('albumsGrid').innerHTML = ALBUM_CATEGORIES.map(c => {
+      const featuredKeys = ['camera', 'video', 'people', 'location'];
+      const utilityKeys = ['screenshot', 'selfie', 'document', 'idcard'];
+      document.getElementById('albumsFeaturedGrid').innerHTML = featuredKeys.map(k => {
+        const c = ALBUM_CATEGORIES.find(x => x.key === k);
         const items = allAssets.filter(a => matchesCategory(a, c.key));
         const cover = items[0];
         const coverHtml = cover ? renderThumbMedia(cover, 'thumb_md') : `<div class="album-empty">${c.icon}</div>`;
         return `<div class="album-card" onclick="navigate('albums','${c.key}')">
           ${coverHtml}
           <div class="album-overlay"><span style="font-size:15px;font-weight:700">${c.icon} ${c.title}</span><span class="badge accent">${items.length}</span></div>
+        </div>`;
+      }).join('');
+      document.getElementById('albumsUtilityList').innerHTML = utilityKeys.map(k => {
+        const c = ALBUM_CATEGORIES.find(x => x.key === k);
+        const items = allAssets.filter(a => matchesCategory(a, c.key));
+        return `<div class="col-row" onclick="navigate('albums','${c.key}')">
+          <div class="col-row-left"><span class="col-icon-pill">${c.icon}</span><span>${c.title}</span></div>
+          <span class="badge">${items.length} →</span>
         </div>`;
       }).join('');
     }
@@ -1383,15 +1605,15 @@
       openLightbox(a);
     }
 
+    let lightboxLivePlaying = false;
     async function openLightbox(a, showInspector = false) {
       lightboxAsset = a;
-      const origUrl = `/media/v1/assets/${a.id}/original?token=${encodeURIComponent(authToken)}`;
+      lightboxLivePlaying = false;
+      document.getElementById('lightbox').classList.remove('immersive');
       document.getElementById('lbTitle').textContent = a.original_filename || ('#' + a.id);
       const dt = assetDisplayDate(a);
       document.getElementById('lbSub').textContent = `${fmtFullDate(dt.toISOString())}${a.width ? ` · ${a.width}×${a.height}` : ''}${a.location ? ` · ${a.location}` : ''}`;
-      document.getElementById('lbBody').innerHTML = a.media_type === 'video'
-        ? `<video controls autoplay playsinline src="${origUrl}"></video>`
-        : `<img src="${origUrl}" alt="${a.original_filename || ''}" />`;
+      renderLightboxBody(a);
       fillInspector(a);
       document.getElementById('inspectorDrawer').classList.toggle('hidden', !showInspector);
       document.getElementById('lightbox').classList.add('open');
@@ -1409,6 +1631,76 @@
         } catch {}
       }
     }
+    function renderLightboxBody(a) {
+      const tok = encodeURIComponent(authToken);
+      const isPendingArchive = a.storage_tier === 'ARCHIVE' && a.restore_status !== 'RESTORED';
+      const origUrl = `/media/v1/assets/${a.id}/${isPendingArchive ? 'thumb_md' : 'original'}?token=${tok}`;
+      const motionUrl = `/media/v1/assets/${a.id}/motion?token=${tok}`;
+      let inner = '';
+      if (a.media_type === 'video' && !isPendingArchive) {
+        inner = `<video id="lbVideoEl" controls autoplay playsinline src="${origUrl}" onerror="onLightboxVideoErr(this)" onclick="event.stopPropagation()"></video>`;
+      } else if (lightboxLivePlaying && a.paired_video_hash && !isPendingArchive) {
+        inner = `<video controls autoplay loop playsinline src="${motionUrl}" onclick="event.stopPropagation()"></video>`;
+      } else {
+        inner = `<img src="${origUrl}" alt="${a.original_filename || ''}" />`;
+      }
+      if (a.paired_video_hash && !isPendingArchive) {
+        inner += `<button class="lb-live-badge" onclick="event.stopPropagation();toggleLiveMotion()">${lightboxLivePlaying ? '● 实况播放中 (点击切回照片)' : '◎ LIVE 实况'}</button>`;
+      }
+      if (isPendingArchive) {
+        inner += `<div class="lb-restore-bar" onclick="event.stopPropagation()">
+          <span>原图已冷归档（当前为缩略图预览）</span>
+          <button class="btn primary" onclick="restoreCurrentLightbox()">解冻原图</button>
+        </div>`;
+      }
+      document.getElementById('lbBody').innerHTML = inner;
+    }
+    function onLightboxVideoErr(videoEl) {
+      const box = videoEl.parentElement;
+      if (!box) return;
+      box.innerHTML = `<div style="text-align:center;color:#99A1B7" onclick="event.stopPropagation()">
+        <div style="font-size:40px;margin-bottom:8px">🎬</div>
+        <div style="font-size:13px;margin-bottom:12px">视频播放失败，请检查网络或格式</div>
+        <button class="btn primary" onclick="renderLightboxBody(lightboxAsset)">重试播放</button>
+      </div>`;
+    }
+    function toggleLiveMotion() {
+      if (!lightboxAsset) return;
+      lightboxLivePlaying = !lightboxLivePlaying;
+      renderLightboxBody(lightboxAsset);
+    }
+    async function restoreCurrentLightbox() {
+      if (!lightboxAsset || !currentUser) return;
+      try {
+        const updated = await api(`/app/v1/assets/${lightboxAsset.id}/restore`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ actor_id: currentUser.id })
+        });
+        Object.assign(lightboxAsset, updated);
+        toast(`已触发解冻：${updated.restore_status || 'RESTORING'}`);
+        renderLightboxBody(lightboxAsset);
+        fillInspector(lightboxAsset);
+      } catch (e) { toast('解冻失败: ' + e.message); }
+    }
+    function toggleLightboxChrome(e) {
+      if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'BUTTON')) return;
+      document.getElementById('lightbox').classList.toggle('immersive');
+    }
+    function stepLightbox(delta) {
+      if (!lightboxAsset) return;
+      const pool = getVisibleActionAssets();
+      const idx = pool.findIndex(x => x.id === lightboxAsset.id);
+      if (idx < 0) return;
+      const next = pool[(idx + delta + pool.length) % pool.length];
+      if (next) openLightbox(next, !document.getElementById('inspectorDrawer').classList.contains('hidden'));
+    }
+    document.addEventListener('keydown', e => {
+      if (!document.getElementById('lightbox').classList.contains('open')) return;
+      if (e.key === 'Escape') closeLightbox();
+      else if (e.key === 'ArrowLeft') stepLightbox(-1);
+      else if (e.key === 'ArrowRight') stepLightbox(1);
+      else if (e.key === 'i' || e.key === 'I') toggleInspector();
+    });
     function openInspectorForId(id) {
       const a = allAssets.find(x => x.id === id);
       if (a) openLightbox(a, true);
@@ -1454,11 +1746,26 @@
         document.getElementById('groupResult').textContent = `群组创建成功：${res.name || name} (ID=${res.id})`;
       } catch (e) { document.getElementById('groupResult').textContent = '创建失败：' + e.message; }
     }
+    async function addGroupMemberWeb() {
+      const gid = Number(document.getElementById('webMemberGid').value.trim());
+      const uid = Number(document.getElementById('webMemberUid').value.trim());
+      const role = document.getElementById('webMemberRole').value;
+      if (!gid || !uid) return;
+      try {
+        await api(`/app/v1/groups/${gid}/members`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user_id: uid, role, can_restore: true })
+        });
+        toast(`已将用户 #${uid} 加入群组 #${gid}`);
+      } catch (e) { toast('添加失败: ' + e.message); }
+    }
 
     function updateTransferBadge() {
       const active = transferTasks.filter(t => t.status === 'running' || t.status === 'queued').length;
       const b = document.getElementById('sideTxBadge');
       b.textContent = String(active); b.classList.toggle('hidden', active === 0);
+      const dot = document.getElementById('topAvatarDot');
+      if (dot) dot.classList.toggle('hidden', active === 0);
     }
     function setTransferFilter(f) { transferFilter = f; renderTransfers(); }
     function clearCompletedTransfers() {
@@ -1522,6 +1829,15 @@
       txSelectMode = false;
       renderTransfers();
     }
+    function removeSingleTransfer(id) {
+      const idx = transferTasks.findIndex(x => x.id === id);
+      if (idx < 0) return;
+      transferTasks[idx].paused = true;
+      if (transferTasks[idx].previewUrl) URL.revokeObjectURL(transferTasks[idx].previewUrl);
+      transferTasks.splice(idx, 1);
+      txSelectedIds.delete(id);
+      renderTransfers();
+    }
     function renderTransfers() {
       updateTransferBadge();
       const list = transferTasks.filter(t => transferFilter === 'all' || t.direction === transferFilter);
@@ -1532,6 +1848,7 @@
         const pct = t.total > 0 ? Math.min(100, Math.round(t.done * 100 / t.total)) : (t.status === 'completed' ? 100 : 0);
         const cls = t.status === 'completed' ? 'done' : (t.status === 'failed' ? 'fail' : '');
         const label = t.status === 'running' ? `${pct}%` : (t.status === 'paused' ? '已暂停' : (t.status === 'completed' ? '已完成' : '失败'));
+        const speedStr = (t.status === 'running' && t.speedBps > 0) ? ` · ${fmtBytes(t.speedBps)}/s` : '';
         const isSel = txSelectedIds.has(t.id);
         let thumbHtml = `<div class="tx-thumb">${t.direction === 'upload' ? '⬆' : '⬇'}</div>`;
         if (t.asset) {
@@ -1549,20 +1866,120 @@
               <div style="min-width:0">
                 <strong style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t.direction === 'upload' ? '⬆ ' : '⬇ '}${t.name}</strong>
                 <div style="font-size:11px;color:var(--text-faint);margin-top:2px">
-                  ${fmtBytes(t.done)} / ${fmtBytes(t.total)}${t.totalChunks > 1 ? ` · 分片 ${t.uploadedChunks.size}/${t.totalChunks}` : ''}
+                  ${fmtBytes(t.done)} / ${fmtBytes(t.total)}${t.totalChunks > 1 ? ` · 分片 ${t.uploadedChunks.size}/${t.totalChunks}` : ''}${speedStr}
                 </div>
               </div>
             </div>
             <div style="display:flex;align-items:center;gap:6px;flex-shrink:0" onclick="event.stopPropagation()">
               <span class="badge">${label}</span>
               ${t.status === 'running' ? `<button class="btn" onclick="pauseTransfer('${t.id}')">暂停</button>` : ''}
-              ${(t.status === 'paused' || t.status === 'failed') ? `<button class="btn primary" onclick="resumeTransfer('${t.id}')">续传</button>` : ''}
+              ${(t.status === 'paused' || t.status === 'failed') ? `<button class="btn primary" onclick="resumeTransfer('${t.id}')">${t.status === 'failed' ? '重试' : '续传'}</button>` : ''}
+              <button class="btn ghost" onclick="removeSingleTransfer('${t.id}')">移除</button>
             </div>
           </div>
           <div class="progress-track"><div class="progress-fill ${cls}" style="width:${pct}%"></div></div>
           ${t.error ? `<div style="font-size:11px;color:var(--danger)">${t.error}</div>` : ''}
         </div>`;
       }).join('');
+    }
+
+    // Pre-Upload Staging Picker (descending by date + date group select + zoom preview)
+    let uploadCandidates = [];
+    let uploadSelected = new Set();
+    let uploadPreviewIdx = -1;
+    function openUploadPicker(files) {
+      if (!files || !files.length) return;
+      uploadCandidates.forEach(c => { if (c.url) URL.revokeObjectURL(c.url); });
+      uploadCandidates = Array.from(files).map((f, i) => ({
+        idx: i, file: f, url: URL.createObjectURL(f),
+        isVideo: (f.type || '').startsWith('video/'),
+        dt: new Date(f.lastModified || Date.now()),
+      })).sort((a, b) => b.dt.getTime() - a.dt.getTime());
+      uploadCandidates.forEach((c, i) => { c.idx = i; });
+      uploadSelected = new Set(uploadCandidates.map(c => c.idx));
+      document.getElementById('uploadInput').value = '';
+      renderUploadPicker();
+      document.getElementById('uploadPickerModal').classList.add('open');
+    }
+    function closeUploadPicker() {
+      uploadCandidates.forEach(c => { if (c.url) URL.revokeObjectURL(c.url); });
+      uploadCandidates = []; uploadSelected.clear();
+      document.getElementById('uploadPickerModal').classList.remove('open');
+    }
+    function renderUploadPicker() {
+      document.getElementById('upPickerSummary').textContent = `已选 ${uploadSelected.size} / ${uploadCandidates.length}`;
+      document.getElementById('upConfirmBtn').textContent = `开始上传 (${uploadSelected.size})`;
+      document.getElementById('upSelectAllBtn').textContent =
+        (uploadCandidates.length > 0 && uploadSelected.size === uploadCandidates.length) ? '取消全选' : '全选';
+      const groups = new Map();
+      for (const c of uploadCandidates) {
+        const label = `${c.dt.getFullYear()}年${c.dt.getMonth()+1}月${c.dt.getDate()}日`;
+        if (!groups.has(label)) groups.set(label, []);
+        groups.get(label).push(c);
+      }
+      document.getElementById('uploadPickerBody').innerHTML = Array.from(groups.entries()).map(([label, arr]) => {
+        const allIn = arr.every(c => uploadSelected.has(c.idx));
+        const cntIn = arr.filter(c => uploadSelected.has(c.idx)).length;
+        const safeLabel = label.replace(/'/g, "\\'");
+        return `
+          <div class="sticky-date selectable" style="top:0" onclick="toggleUploadDateGroup('${safeLabel}')">
+            <span class="section-title"><span class="date-check ${allIn ? 'checked' : ''}">${allIn ? '✓' : ''}</span>${label}</span>
+            <span class="section-count">${cntIn}/${arr.length}</span>
+          </div>
+          <div class="gallery-grid" style="grid-template-columns:repeat(auto-fill,minmax(120px,1fr));margin-bottom:8px">
+            ${arr.map(c => {
+              const sel = uploadSelected.has(c.idx);
+              return `<div class="media-card ${sel ? 'selected' : ''}" onclick="openUploadPreview(${c.idx})">
+                <div class="media-check" onclick="event.stopPropagation();toggleUploadCandidate(${c.idx})">${sel ? '✓' : ''}</div>
+                ${c.isVideo ? `<div class="media-pill">▶ VIDEO</div>` : ''}
+                ${c.isVideo ? `<video muted preload="metadata" playsinline src="${c.url}#t=0.1"></video>` : `<img src="${c.url}" alt="" />`}
+              </div>`;
+            }).join('')}
+          </div>
+        `;
+      }).join('');
+    }
+    function toggleUploadSelectAll() {
+      if (uploadSelected.size === uploadCandidates.length) uploadSelected.clear();
+      else uploadCandidates.forEach(c => uploadSelected.add(c.idx));
+      renderUploadPicker();
+    }
+    function toggleUploadDateGroup(label) {
+      const grp = uploadCandidates.filter(c => `${c.dt.getFullYear()}年${c.dt.getMonth()+1}月${c.dt.getDate()}日` === label);
+      const allIn = grp.every(c => uploadSelected.has(c.idx));
+      grp.forEach(c => { if (allIn) uploadSelected.delete(c.idx); else uploadSelected.add(c.idx); });
+      renderUploadPicker();
+    }
+    function toggleUploadCandidate(idx) {
+      if (uploadSelected.has(idx)) uploadSelected.delete(idx); else uploadSelected.add(idx);
+      renderUploadPicker();
+    }
+    function openUploadPreview(idx) {
+      uploadPreviewIdx = idx;
+      const c = uploadCandidates[idx];
+      if (!c) return;
+      document.getElementById('upPrevName').textContent = c.file.name;
+      document.getElementById('upPrevMedia').innerHTML = c.isVideo
+        ? `<video controls autoplay playsinline src="${c.url}"></video>`
+        : `<img src="${c.url}" alt="" />`;
+      const sel = uploadSelected.has(idx);
+      document.getElementById('upPrevToggleBtn').textContent = sel ? '✓ 已勾选（点击取消）' : '勾选此项';
+      document.getElementById('upPreviewPane').classList.add('open');
+    }
+    function toggleCurrentUploadPreview() {
+      if (uploadPreviewIdx < 0) return;
+      toggleUploadCandidate(uploadPreviewIdx);
+      openUploadPreview(uploadPreviewIdx);
+    }
+    function closeUploadPreview() {
+      document.getElementById('upPreviewPane').classList.remove('open');
+      document.getElementById('upPrevMedia').innerHTML = '';
+      uploadPreviewIdx = -1;
+    }
+    function confirmUploadPicker() {
+      const chosen = uploadCandidates.filter(c => uploadSelected.has(c.idx)).map(c => c.file);
+      closeUploadPicker();
+      if (chosen.length) queueWebUploads(chosen);
     }
 
     async function queueWebUploads(files) {
@@ -1572,16 +1989,22 @@
         const task = {
           id: 'up_' + Date.now() + '_' + Math.random().toString(16).slice(2, 6),
           direction: 'upload', name: f.name, file: f, previewUrl, isVideo: (f.type || '').startsWith('video/'),
-          done: 0, total: f.size, status: 'queued', paused: false, uploadedChunks: new Set(), totalChunks: 1, error: ''
+          done: 0, total: f.size, speedBps: 0, status: 'queued', paused: false, uploadedChunks: new Set(), totalChunks: 1, error: ''
         };
         transferTasks.unshift(task); renderTransfers(); runWebUploadTask(task);
       }
-      document.getElementById('uploadInput').value = '';
       toast(`已加入 ${files.length} 个文件到传输队列`);
     }
 
     async function runWebUploadTask(task) {
-      task.paused = false; task.status = 'running'; task.error = ''; renderTransfers();
+      task.paused = false; task.status = 'running'; task.error = ''; task.speedBps = 0; renderTransfers();
+      const sw = Date.now();
+      let sentBytes = task.done || 0;
+      const updateSpeed = (delta) => {
+        sentBytes += delta;
+        const sec = Math.max(0.15, (Date.now() - sw) / 1000);
+        task.speedBps = Math.round(sentBytes / sec);
+      };
       try {
         const f = task.file, buf = new Uint8Array(await f.arrayBuffer());
         const meta = await extractBrowserMediaMetadata(f, buf);
@@ -1620,7 +2043,7 @@
               method: 'PUT', headers: initRes.upload_headers || { 'Content-Type': meta.mimeType }, body: buf
             });
             if (!directRes.ok) throw new Error('直传存储失败 HTTP ' + directRes.status);
-            storageNodeId = initRes.target_node_id || ''; task.done = f.size;
+            storageNodeId = initRes.target_node_id || ''; task.done = f.size; updateSpeed(f.size); renderTransfers();
           } else {
             const chunkSize = 512 * 1024;
             const cInit = await api('/app/v1/backup/chunks/init', {
@@ -1630,15 +2053,18 @@
             task.uploadId = cInit.upload_id; task.totalChunks = cInit.total_chunks || 1;
             (cInit.uploaded_chunks || []).forEach(idx => task.uploadedChunks.add(idx));
             for (let i = 0; i < task.totalChunks; i++) {
-              if (task.paused) { task.status = 'paused'; renderTransfers(); return; }
+              if (task.paused) { task.status = 'paused'; task.speedBps = 0; renderTransfers(); return; }
               if (task.uploadedChunks.has(i)) continue;
               const start = i * chunkSize, end = Math.min(buf.length, start + chunkSize);
               await api(`/app/v1/backup/chunks/${task.uploadId}/${i}`, {
                 method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: buf.slice(start, end)
               });
-              task.uploadedChunks.add(i); task.done = Math.min(f.size, task.uploadedChunks.size * chunkSize); renderTransfers();
+              task.uploadedChunks.add(i);
+              task.done = Math.min(f.size, task.uploadedChunks.size * chunkSize);
+              updateSpeed(end - start);
+              renderTransfers();
             }
-            if (task.paused) { task.status = 'paused'; renderTransfers(); return; }
+            if (task.paused) { task.status = 'paused'; task.speedBps = 0; renderTransfers(); return; }
             await api(`/app/v1/backup/chunks/${task.uploadId}/complete`, { method: 'POST' });
           }
         }
@@ -1655,8 +2081,9 @@
             storage_node_id: storageNodeId || undefined
           })
         });
-        task.done = task.total; task.status = 'completed'; renderTransfers(); await loadGallery();
+        task.done = task.total; task.speedBps = 0; task.status = 'completed'; renderTransfers(); await loadGallery();
       } catch (e) {
+        task.speedBps = 0;
         if (!task.paused) { task.status = 'failed'; task.error = e.message; }
         renderTransfers();
       }
@@ -1667,35 +2094,41 @@
       const task = {
         id: 'dl_' + Date.now() + '_' + a.id, direction: 'download',
         name: a.original_filename || ('asset_' + a.id), asset: a, done: 0, total: a.size_bytes || 0,
-        parts: [], status: 'queued', paused: false, uploadedChunks: new Set(), totalChunks: 1, error: ''
+        speedBps: 0, parts: [], status: 'queued', paused: false, uploadedChunks: new Set(), totalChunks: 1, error: ''
       };
       transferTasks.unshift(task); renderTransfers(); runWebDownloadTask(task);
       toast('已加入断点续传下载队列');
     }
     async function runWebDownloadTask(task) {
-      task.paused = false; task.status = 'running'; task.error = ''; renderTransfers();
+      task.paused = false; task.status = 'running'; task.error = ''; task.speedBps = 0; renderTransfers();
       const chunkLen = 512 * 1024;
+      const dlStart = Date.now();
+      let dlBytes = 0;
       try {
         const url = `/media/v1/assets/${task.asset.id}/original?token=${encodeURIComponent(authToken)}`;
         while (task.total === 0 || task.done < task.total) {
-          if (task.paused) { task.status = 'paused'; renderTransfers(); return; }
+          if (task.paused) { task.status = 'paused'; task.speedBps = 0; renderTransfers(); return; }
           const res = await fetch(url, { headers: { 'Range': `bytes=${task.done}-${task.done + chunkLen - 1}` } });
           if (!res.ok) throw new Error('HTTP ' + res.status);
           const cr = res.headers.get('Content-Range');
           if (cr && /\/(\d+)$/.test(cr)) task.total = Number(cr.match(/\/(\d+)$/)[1]);
-          const ab = await res.arrayBuffer(); task.parts.push(ab); task.done += ab.byteLength; renderTransfers();
+          const ab = await res.arrayBuffer(); task.parts.push(ab); task.done += ab.byteLength;
+          dlBytes += ab.byteLength;
+          task.speedBps = Math.round(dlBytes / Math.max(0.15, (Date.now() - dlStart) / 1000));
+          renderTransfers();
           if (res.status === 200 || ab.byteLength < chunkLen) { if (task.total === 0) task.total = task.done; break; }
         }
         const blob = new Blob(task.parts, { type: task.asset.mime_type || 'application/octet-stream' });
         const aEl = document.createElement('a'); aEl.href = URL.createObjectURL(blob); aEl.download = task.name; aEl.click();
         setTimeout(() => URL.revokeObjectURL(aEl.href), 5000);
-        task.status = 'completed'; renderTransfers();
+        task.speedBps = 0; task.status = 'completed'; renderTransfers();
       } catch (e) {
+        task.speedBps = 0;
         if (!task.paused) { task.status = 'failed'; task.error = e.message; }
         renderTransfers();
       }
     }
-    function pauseTransfer(id) { const t = transferTasks.find(x => x.id === id); if (t) { t.paused = true; t.status = 'paused'; renderTransfers(); } }
+    function pauseTransfer(id) { const t = transferTasks.find(x => x.id === id); if (t) { t.paused = true; t.speedBps = 0; t.status = 'paused'; renderTransfers(); } }
     function resumeTransfer(id) { const t = transferTasks.find(x => x.id === id); if (!t) return; if (t.direction === 'upload') runWebUploadTask(t); else runWebDownloadTask(t); }
 
     async function deleteSelected() {

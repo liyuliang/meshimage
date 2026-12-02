@@ -4,6 +4,21 @@
 
 ---
 
+## 2026-12-02（Web MyPhoto 对齐 APK 全量设计：账号浮层、分层精选集、实况播放、上传预选与传输中心）
+
+- **改动范围**：
+  - `server/internal/gateway/native/ui/myphoto.html`
+- **核心实现说明**：
+  1. **右上角账号浮层与全局状态同步**：顶部头像胶囊增加真实 `avatar_url` 渲染、传输进行中绿色提示点（`#topAvatarDot`）及点击弹出的账号浮层（`#accountPopover`），展示角色/会员等级、邮箱、区服、媒体总量、配额进度条及传输/设置快捷入口，并与设置页（`viewSettings`）实时联动。
+  2. **iOS 18 分层合集导航（Collections）**：将 `#albumsOverview` 升级为 `精选推荐` 2×2 大卡网格（`相机`、`视频`、`人物`、`地点`）、`媒体类型与实用工具` 列表（`截图`、`自拍`、`文档`、`卡证`）以及 `共享协作与清理` 入口（`共享相册群组`、`相似照片整理`）。
+  3. **Lightbox 与实况/解冻交互升级**：新增 `LIVE 实况` 开关与 `/media/v1/assets/{id}/motion` 伴生视频播放、`ARCHIVE` 归档解冻提示条（`解冻原图` 调用 `/app/v1/assets/{id}/restore`）、点击媒体切换沉浸模式（`lightbox.immersive`）、左右切换按钮/键盘快捷键（`ArrowLeft`/`ArrowRight`/`Escape`/`I`）以及视频播放异常兜底与 `重试播放` 按钮。
+  4. **上传预选弹窗（Pre-Upload Staging Picker）**：选择本地文件后先弹出 `#uploadPickerModal`，按日期倒序分组展示（点击 `YYYY年M月D日` 整组反选），支持 `全选 / 取消全选`、点击缩略图放大预览（`#upPreviewPane`）以及勾选确认后加入传输队列。
+  5. **群组协作批量共享与传输实时速率**：多选工具栏新增 `分享到群组`（`#batchShareBtn` -> `/app/v1/groups/{id}/share`），群组页补充添加成员表单（`addGroupMemberWeb`）；上传/下载任务计算并展示实时传输速率（`speedBps`），单任务增加 `移除`（`removeSingleTransfer`）与全量/失败重试操作。
+- **测试与验证结果**：
+  - 执行 `make test-server`、`clients/desktop` `go test -count=1 ./...`、`clients/web` `npm test` 与 `make build` 验证通过。
+
+---
+
 ## 2026-12-02（APK 年份跳转定位、全局用户信息同步、原生视频播放与传输一键重试失败）
 
 ### 变更内容
