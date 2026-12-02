@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-02（修复 media_metadata.dart 可空 LatLng 编译报错）
+
+### 变更内容
+- `clients/mobile/lib/services/media_metadata.dart`：将 `ll.latitude` / `ll.longitude` 修复为 `ll?.latitude ?? 0.0` / `ll?.longitude ?? 0.0` 以兼容 `photo_manager 3.12.0` 返回的可空 `LatLng?`，修复 CI Run `#46800843454` `flutter test` 编译错误。
+
+### 验证结果
+- 已推送 `dev` 并合入 `main` 重新触发 GitHub Actions CI。
+
+---
+
 ## 2026-12-02（APK 图片详情增加地理坐标展示）
 
 ### 变更内容
