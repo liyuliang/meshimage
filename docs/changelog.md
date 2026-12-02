@@ -4,6 +4,17 @@
 
 ---
 
+## 2026-12-02（对齐 main 修复并修复 Flutter 断点下载空安全编译错误）
+
+### 变更内容
+- **合入 `main` 上游修复**：将 `main` 分支的 Kubernetes PVC 持久化配置（`deploy/k8s/03-control-plane.yaml`）与 Web 图片 404 防循环加载修复（`server/internal/gateway/native/ui/myphoto.html`）对齐合并至 `dev`。
+- **修复 Flutter 断点下载空安全错误**：`clients/mobile/lib/services/transfer_manager.dart` 在 `_runDownloadTask` 中将打开的 `RandomAccessFile` 先绑定到局部非空变量 `fileHandle` 再写入/刷盘/关闭，修复 GitHub Actions `flutter test` 中 `RandomAccessFile?` 空安全提升失败导致的编译中断。
+
+### 验证结果
+- 已执行 `make test-server && make build`（服务端测试与多端编译打包通过）；将合并推送 `main` 由 GitHub Actions CI 验证 `flutter test` 及全平台构建发布。
+
+---
+
 ## 2026-12-02（依据 iOS 18 相册与 iCloud Photos 设计规范重构 APK 与 MyPhoto Web 端）
 
 ### 变更内容

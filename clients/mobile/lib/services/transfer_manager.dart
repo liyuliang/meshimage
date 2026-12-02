@@ -555,14 +555,15 @@ class TransferManager extends ChangeNotifier {
       }
       task.transferredBytes = offset;
 
-      raf = await partFile.open(mode: isPartial ? FileMode.append : FileMode.write);
+      final fileHandle = await partFile.open(mode: isPartial ? FileMode.append : FileMode.write);
+      raf = fileHandle;
       var windowBytes = 0;
       final sw = Stopwatch()..start();
 
       await for (final chunk in streamed.stream) {
         if (_pauseFlags[task.id] == true) {
-          await raf.flush();
-          await raf.close();
+          await fileHandle.flush();
+          await fileHandle.close();
           raf = null;
           task.status = TransferStatus.paused;
           task.speedBytesPerSec = 0;
@@ -571,7 +572,7 @@ class TransferManager extends ChangeNotifier {
           await _persist();
           return;
         }
-        await raf.writeFrom(chunk);
+        await fileHandle.writeFrom(chunk);
         task.transferredBytes += chunk.length;
         windowBytes += chunk.length;
         if (sw.elapsedMilliseconds >= 250) {
@@ -581,8 +582,8 @@ class TransferManager extends ChangeNotifier {
           notifyListeners();
         }
       }
-      await raf.flush();
-      await raf.close();
+      await fileHandle.flush();
+      await fileHandle.close();
       raf = null;
 
       await partFile.rename(targetPath);
