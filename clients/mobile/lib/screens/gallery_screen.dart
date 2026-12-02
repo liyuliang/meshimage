@@ -173,7 +173,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
     double lead = 44,
   }) {
     if (sections.isEmpty) {
-      return const _TimelineSection(key: '', label: '', shortLabel: '', assets: []);
+      return _TimelineSection(key: '', label: '', shortLabel: '', assets: const []);
     }
     if (maxExtent <= 0) {
       if (fraction != null && sections.length > 1) {

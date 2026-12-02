@@ -27,7 +27,7 @@
   3. **Web MyPhoto Canvas 懒抽帧回填**：
      - `renderThumbMedia` 与 Lightbox 播放器在无封面视频触发 `onloadeddata` / `onseeked` 时通过 `backfillWebVideoCover` 限流截取首帧并回填服务端 `thumb_sm_hash`。
 - **测试与验证结果**：
-  - 执行 `make test-server`、`clients/desktop` `go test -count=1 ./...`、`clients/web` `npm test` 与 `make build` 验证通过；Flutter 测试与 APK 打包交由 `main` CI 流水线执行。
+  - 执行 `make test-server`、`clients/desktop` `go test -count=1 ./...`、`clients/web` `npm test` 与 `make build` 验证通过；并修复 `gallery_screen.dart` 与 `cached_media_image.dart` 中非 `const` 表达式误标 `const` 导致的 Flutter 编译错误，交由 `main` CI 流水线全量测试与多端构建。
 
 ---
 

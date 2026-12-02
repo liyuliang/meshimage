@@ -127,11 +127,11 @@ class _CachedMediaImageState extends State<CachedMediaImage> {
         },
         child: Container(
           color: IOSTheme.bgElev,
-          child: const Column(
+          child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(CupertinoIcons.arrow_clockwise, color: IOSTheme.textFaint, size: 18),
-              SizedBox(height: 4),
+              const SizedBox(height: 4),
               Text('点击重试', style: TextStyle(color: IOSTheme.textFaint, fontSize: 10)),
             ],
           ),
@@ -152,7 +152,7 @@ class _CachedMediaImageState extends State<CachedMediaImage> {
         if (widget.errorBuilder != null) return widget.errorBuilder!(context);
         return Container(
           color: IOSTheme.bgElev,
-          child: const Icon(CupertinoIcons.photo, color: IOSTheme.textFaint),
+          child: Icon(CupertinoIcons.photo, color: IOSTheme.textFaint),
         );
       },
     );
