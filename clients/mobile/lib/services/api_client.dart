@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
+import 'media_metadata.dart';
 
 class UserProfile {
   final int id;
@@ -54,55 +55,86 @@ class MediaAsset {
   final int id;
   final String originalFilename;
   final String mediaType;
+  final String assetCategory;
+  final String mimeType;
   final String storageTier;
   final String restoreStatus;
   final int sizeBytes;
+  final int width;
+  final int height;
+  final int durationMs;
   final bool isScreenshot;
   final String pairedVideoHash;
+  final String primaryObjectHash;
+  final String deviceId;
   final String capturedAt;
   final String uploadedAt;
   final String createdAt;
+  final String archiveAfterAt;
 
   MediaAsset({
     required this.id,
     required this.originalFilename,
     required this.mediaType,
+    this.assetCategory = '',
+    this.mimeType = '',
     required this.storageTier,
     required this.restoreStatus,
     required this.sizeBytes,
+    this.width = 0,
+    this.height = 0,
+    this.durationMs = 0,
     required this.isScreenshot,
     required this.pairedVideoHash,
+    this.primaryObjectHash = '',
+    this.deviceId = '',
     this.capturedAt = '',
     this.uploadedAt = '',
     this.createdAt = '',
+    this.archiveAfterAt = '',
   });
 
   DateTime get displayTime {
     for (final raw in [capturedAt, uploadedAt, createdAt]) {
       if (raw.isNotEmpty) {
         final dt = DateTime.tryParse(raw);
-        if (dt != null) return dt.toLocal();
+        if (dt != null && dt.year >= 1971) return dt.toLocal();
       }
     }
     return DateTime.fromMillisecondsSinceEpoch(0);
+  }
+
+  bool get hasCapturedTime {
+    if (capturedAt.isEmpty) return false;
+    final dt = DateTime.tryParse(capturedAt);
+    return dt != null && dt.year >= 1971;
   }
 
   factory MediaAsset.fromJson(Map<String, dynamic> json) {
     final cap = (json['captured_at'] ?? json['CapturedAt'] ?? '') as String;
     final up = (json['uploaded_at'] ?? json['UploadedAt'] ?? '') as String;
     final cr = (json['created_at'] ?? json['CreatedAt'] ?? '') as String;
+    final arch = (json['archive_after_at'] ?? json['ArchiveAfterAt'] ?? '') as String;
     return MediaAsset(
       id: (json['id'] ?? json['ID'] ?? 0) as int,
       originalFilename: (json['original_filename'] ?? json['OriginalFilename'] ?? '') as String,
       mediaType: (json['media_type'] ?? json['MediaType'] ?? 'photo') as String,
+      assetCategory: (json['asset_category'] ?? json['AssetCategory'] ?? '') as String,
+      mimeType: (json['mime_type'] ?? json['MimeType'] ?? '') as String,
       storageTier: (json['storage_tier'] ?? json['StorageTier'] ?? 'STANDARD') as String,
       restoreStatus: (json['restore_status'] ?? json['RestoreStatus'] ?? 'NONE') as String,
       sizeBytes: (json['size_bytes'] ?? json['SizeBytes'] ?? 0) as int,
+      width: (json['width'] ?? json['Width'] ?? 0) as int,
+      height: (json['height'] ?? json['Height'] ?? 0) as int,
+      durationMs: (json['duration_ms'] ?? json['DurationMs'] ?? 0) as int,
       isScreenshot: (json['is_screenshot'] ?? json['IsScreenshot'] ?? false) as bool,
       pairedVideoHash: (json['paired_video_hash'] ?? json['PairedVideoHash'] ?? '') as String,
+      primaryObjectHash: (json['primary_object_hash'] ?? json['PrimaryObjectHash'] ?? '') as String,
+      deviceId: (json['device_id'] ?? json['DeviceId'] ?? '') as String,
       capturedAt: cap,
       uploadedAt: up,
       createdAt: cr.isNotEmpty ? cr : (cap.isNotEmpty ? cap : up),
+      archiveAfterAt: arch,
     );
   }
 
@@ -202,9 +234,14 @@ class MeshImageApiClient {
     required Uint8List bytes,
     String mediaType = 'IMAGE',
     bool isScreenshot = false,
+    DateTime? capturedAt,
+    int width = 0,
+    int height = 0,
+    int durationMs = 0,
   }) async {
     final hash = sha256.convert(bytes).toString();
     final ct = mediaType.toUpperCase() == 'VIDEO' ? 'video/mp4' : 'image/jpeg';
+    final effectiveCapturedAt = capturedAt ?? extractMediaCreationTime(bytes, mediaType: mediaType);
     String storageNodeId = '';
     final existing = await batchCheck([hash]);
     if (!existing.contains(hash)) {
@@ -255,6 +292,10 @@ class MeshImageApiClient {
         'primary_object_hash': hash,
         'size_bytes': bytes.length,
         'is_screenshot': isScreenshot,
+        if (width > 0) 'width': width,
+        if (height > 0) 'height': height,
+        if (durationMs > 0) 'duration_ms': durationMs,
+        if (effectiveCapturedAt != null) 'captured_at': effectiveCapturedAt.toUtc().toIso8601String(),
         if (storageNodeId.isNotEmpty) 'storage_node_id': storageNodeId,
       }),
     );

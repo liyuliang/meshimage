@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../services/api_client.dart';
 import '../services/media_cache.dart';
 import '../theme/ios_theme.dart';
+import '../widgets/asset_metadata_sheet.dart';
 import '../widgets/cached_media_image.dart';
 import 'asset_viewer_screen.dart';
 import 'local_picker_screen.dart';
@@ -35,7 +36,6 @@ class GalleryScreen extends StatefulWidget {
 
 class _GalleryScreenState extends State<GalleryScreen> {
   final ScrollController _scrollCtrl = ScrollController();
-  final TextEditingController _searchCtrl = TextEditingController();
 
   List<MediaAsset> _assets = [];
   bool _loading = false;
@@ -66,18 +66,15 @@ class _GalleryScreenState extends State<GalleryScreen> {
     _bubbleHideTimer?.cancel();
     _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
-    _searchCtrl.dispose();
     super.dispose();
   }
 
   List<MediaAsset> get _filteredAssets {
-    final q = _searchCtrl.text.trim().toLowerCase();
     final list = _assets.where((a) {
       final mt = a.mediaType.toLowerCase();
       if (_filter == 'photo' && mt == 'video') return false;
       if (_filter == 'video' && mt != 'video') return false;
       if (_filter == 'screenshot' && !a.isScreenshot) return false;
-      if (q.isNotEmpty && !a.originalFilename.toLowerCase().contains(q)) return false;
       return true;
     }).toList();
     list.sort((a, b) {
@@ -213,42 +210,6 @@ class _GalleryScreenState extends State<GalleryScreen> {
     }
   }
 
-  Future<void> _renameAsset(MediaAsset asset) async {
-    final ctrl = TextEditingController(text: asset.originalFilename);
-    final newName = await showCupertinoDialog<String>(
-      context: context,
-      builder: (dlgCtx) => CupertinoAlertDialog(
-        title: Text(IOSTheme.tr('重命名', 'Rename')),
-        content: Padding(
-          padding: const EdgeInsets.only(top: 10),
-          child: CupertinoTextField(
-            controller: ctrl,
-            autofocus: true,
-            placeholder: IOSTheme.tr('文件名', 'Filename'),
-          ),
-        ),
-        actions: [
-          CupertinoDialogAction(
-            child: Text(IOSTheme.tr('取消', 'Cancel')),
-            onPressed: () => Navigator.of(dlgCtx).pop(),
-          ),
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            child: Text(IOSTheme.tr('保存', 'Save')),
-            onPressed: () => Navigator.of(dlgCtx).pop(ctrl.text.trim()),
-          ),
-        ],
-      ),
-    );
-    if (newName == null || newName.isEmpty || newName == asset.originalFilename) return;
-    try {
-      await widget.api.updateAsset(assetId: asset.id, actorId: widget.userId, originalFilename: newName);
-      await _sync();
-    } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    }
-  }
-
   Future<void> _deleteAssets(List<int> ids) async {
     if (ids.isEmpty) return;
     final confirmed = await showCupertinoDialog<bool>(
@@ -293,9 +254,9 @@ class _GalleryScreenState extends State<GalleryScreen> {
           CupertinoActionSheetAction(
             onPressed: () {
               Navigator.of(sheetCtx).pop();
-              _renameAsset(asset);
+              showAssetMetadataSheet(context, asset);
             },
-            child: Text(IOSTheme.tr('重命名', 'Rename')),
+            child: Text(IOSTheme.tr('详情', 'Info')),
           ),
           CupertinoActionSheetAction(
             isDestructiveAction: true,
@@ -408,34 +369,22 @@ class _GalleryScreenState extends State<GalleryScreen> {
       child: SafeArea(
         child: Column(
           children: [
-            // iPhone-style filter & search bar
+            // iPhone-style filter bar
             Container(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
               decoration: BoxDecoration(
                 color: IOSTheme.bgPanel,
                 border: Border(bottom: BorderSide(color: IOSTheme.border, width: 0.6)),
               ),
-              child: Column(
+              child: Row(
                 children: [
-                  Row(
-                    children: [
-                      _filterPill('all', IOSTheme.tr('全部', 'All')),
-                      const SizedBox(width: 6),
-                      _filterPill('photo', IOSTheme.tr('照片', 'Photos')),
-                      const SizedBox(width: 6),
-                      _filterPill('video', IOSTheme.tr('视频', 'Videos')),
-                      const SizedBox(width: 6),
-                      _filterPill('screenshot', IOSTheme.tr('截屏', 'Screenshots')),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  CupertinoSearchTextField(
-                    controller: _searchCtrl,
-                    placeholder: IOSTheme.tr('搜索文件名', 'Search'),
-                    style: TextStyle(fontSize: 13, color: IOSTheme.textPrimary),
-                    backgroundColor: IOSTheme.bgBase,
-                    onChanged: (_) => setState(() {}),
-                  ),
+                  _filterPill('all', IOSTheme.tr('全部', 'All')),
+                  const SizedBox(width: 6),
+                  _filterPill('photo', IOSTheme.tr('照片', 'Photos')),
+                  const SizedBox(width: 6),
+                  _filterPill('video', IOSTheme.tr('视频', 'Videos')),
+                  const SizedBox(width: 6),
+                  _filterPill('screenshot', IOSTheme.tr('截屏', 'Screenshots')),
                 ],
               ),
             ),

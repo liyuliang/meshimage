@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../services/api_client.dart';
+import '../services/media_metadata.dart';
 import '../theme/ios_theme.dart';
 import 'local_picker_screen.dart';
 
@@ -54,12 +55,17 @@ class _BackupScreenState extends State<BackupScreen> {
         final filename = entity.title ?? 'asset_${entity.id}';
         final isScreenshot = filename.toLowerCase().contains('screenshot') ||
             (entity.relativePath?.toLowerCase().contains('screenshot') ?? false);
+        final createdAt = await resolveAssetCreationTime(entity, bytes);
         await widget.api.uploadBytesAndCommit(
           userId: widget.userId,
           filename: filename,
           bytes: bytes,
           mediaType: entity.type == AssetType.video ? 'VIDEO' : 'IMAGE',
           isScreenshot: isScreenshot,
+          capturedAt: createdAt,
+          width: entity.width,
+          height: entity.height,
+          durationMs: entity.type == AssetType.video ? entity.duration * 1000 : 0,
         );
         uploaded++;
         if (mounted) {

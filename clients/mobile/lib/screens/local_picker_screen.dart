@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'package:flutter/cupertino.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../services/api_client.dart';
+import '../services/media_metadata.dart';
 
 class LocalPickerScreen extends StatefulWidget {
   final MeshImageApiClient api;
@@ -73,11 +74,20 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
         if (bytes == null) continue;
         done++;
         setState(() => _status = '正在上传 $done / ${chosen.length}: ${item.title ?? item.id}');
+        final createdAt = await resolveAssetCreationTime(item, bytes);
+        final fname = item.title ?? 'photo_${item.id}.jpg';
+        final isScreenshot = fname.toLowerCase().contains('screenshot') ||
+            (item.relativePath?.toLowerCase().contains('screenshot') ?? false);
         await widget.api.uploadBytesAndCommit(
           userId: widget.userId,
-          filename: item.title ?? 'photo_${item.id}.jpg',
+          filename: fname,
           bytes: bytes,
           mediaType: item.type == AssetType.video ? 'video' : 'photo',
+          isScreenshot: isScreenshot,
+          capturedAt: createdAt,
+          width: item.width,
+          height: item.height,
+          durationMs: item.type == AssetType.video ? item.duration * 1000 : 0,
         );
       }
       if (mounted) {

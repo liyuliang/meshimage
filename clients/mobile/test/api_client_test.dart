@@ -8,6 +8,7 @@ import 'package:meshimage_mobile/screens/server_setup_screen.dart';
 import 'package:meshimage_mobile/services/api_client.dart';
 import 'package:meshimage_mobile/services/hot_update.dart';
 import 'package:meshimage_mobile/services/media_cache.dart';
+import 'package:meshimage_mobile/services/media_metadata.dart';
 import 'package:meshimage_mobile/services/oidc_service.dart';
 import 'package:meshimage_mobile/theme/ios_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -253,5 +254,98 @@ void main() {
 
     await api.deleteAssets(actorId: 7, assetIds: [12]);
     expect(deletedIds, [12]);
+  });
+
+  test('extractMediaCreationTime parses JPEG EXIF DateTimeOriginal and MP4 mvhd creation_time', () async {
+    // 1. Synthetic JPEG with Big-Endian TIFF ExifIFD DateTimeOriginal = 2022:07:15 09:30:45
+    final tiff = BytesBuilder()
+      ..add([0x4D, 0x4D, 0x00, 0x2A, 0x00, 0x00, 0x00, 0x08]) // MM 42 offset=8
+      ..add([0x00, 0x01]) // IFD0 count=1
+      ..add([0x87, 0x69, 0x00, 0x04, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 26]) // ExifIFD @ 26
+      ..add([0x00, 0x00, 0x00, 0x00])
+      ..add([0x00, 0x01]) // ExifIFD count=1
+      ..add([0x90, 0x03, 0x00, 0x02, 0x00, 0x00, 0x00, 20, 0x00, 0x00, 0x00, 44]) // DateTimeOriginal @ 44
+      ..add([0x00, 0x00, 0x00, 0x00])
+      ..add(ascii.encode('2022:07:15 09:30:45\x00'));
+    final tiffBytes = tiff.toBytes();
+    final app1Len = 2 + 6 + tiffBytes.length;
+    final jpeg = BytesBuilder()
+      ..add([0xFF, 0xD8, 0xFF, 0xE1, (app1Len >> 8) & 0xFF, app1Len & 0xFF])
+      ..add(ascii.encode('Exif'))
+      ..add([0x00, 0x00])
+      ..add(tiffBytes)
+      ..add([0xFF, 0xD9]);
+    final jpegBytes = jpeg.toBytes();
+    final exifDt = extractMediaCreationTime(jpegBytes, mediaType: 'photo');
+    expect(exifDt, isNotNull);
+    final exifLocal = exifDt!.toLocal();
+    expect(exifLocal.year, 2022);
+    expect(exifLocal.month, 7);
+    expect(exifLocal.day, 15);
+    expect(exifLocal.hour, 9);
+    expect(exifLocal.minute, 30);
+
+    // 2. Synthetic MP4 with moov/mvhd creation_time = 2021-03-10T12:00:00Z
+    final targetMp4 = DateTime.utc(2021, 3, 10, 12, 0, 0);
+    final mp4Secs = targetMp4.difference(DateTime.utc(1904, 1, 1)).inSeconds;
+    final mp4 = BytesBuilder()
+      ..add([0x00, 0x00, 0x00, 12])
+      ..add(ascii.encode('ftyp'))
+      ..add(ascii.encode('isom'))
+      ..add([0x00, 0x00, 0x00, 28])
+      ..add(ascii.encode('moov'))
+      ..add([0x00, 0x00, 0x00, 20])
+      ..add(ascii.encode('mvhd'))
+      ..add([0x00, 0x00, 0x00, 0x00])
+      ..add([(mp4Secs >> 24) & 0xFF, (mp4Secs >> 16) & 0xFF, (mp4Secs >> 8) & 0xFF, mp4Secs & 0xFF])
+      ..add([0x00, 0x00, 0x00, 0x00]);
+    final mp4Dt = extractMediaCreationTime(mp4.toBytes(), mediaType: 'video');
+    expect(mp4Dt, targetMp4);
+
+    // 3. uploadBytesAndCommit auto-attaches captured_at from EXIF bytes and displayTime prefers captured_at
+    String? committedCapturedAt;
+    final mock = MockClient((req) async {
+      if (req.url.path == '/app/v1/backup/batch-check') {
+        return http.Response(jsonEncode({'existing': []}), 200);
+      }
+      if (req.url.path == '/app/v1/backup/upload-init') {
+        return http.Response(jsonEncode({'direct_upload': false, 'upload_path': '/api/v1/objects'}), 200);
+      }
+      if (req.url.path == '/api/v1/objects' && req.method == 'PUT') {
+        return http.Response('', 201);
+      }
+      if (req.url.path == '/app/v1/backup/commit') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        committedCapturedAt = body['captured_at'] as String?;
+        return http.Response(jsonEncode({'id': 21}), 201);
+      }
+      return http.Response('not found', 404);
+    });
+    final api = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', token: 'jwt-abc', client: mock);
+    await api.uploadBytesAndCommit(userId: 1, filename: 'old_photo.jpg', bytes: jpegBytes);
+    expect(committedCapturedAt, isNotNull);
+    expect(DateTime.parse(committedCapturedAt!).toLocal().year, 2022);
+
+    final asset = MediaAsset.fromJson({
+      'id': 21,
+      'original_filename': 'old_photo.jpg',
+      'media_type': 'photo',
+      'mime_type': 'image/jpeg',
+      'width': 4032,
+      'height': 3024,
+      'duration_ms': 0,
+      'primary_object_hash': 'abc123def456',
+      'device_id': 'Pixel-9',
+      'captured_at': '2021-03-10T12:00:00Z',
+      'uploaded_at': '2026-12-02T00:00:00Z',
+    });
+    expect(asset.hasCapturedTime, isTrue);
+    expect(asset.displayTime.toUtc().year, 2021);
+    expect(asset.displayTime.toUtc().month, 3);
+    expect(asset.mimeType, 'image/jpeg');
+    expect(asset.width, 4032);
+    expect(asset.height, 3024);
+    expect(asset.primaryObjectHash, 'abc123def456');
+    expect(asset.deviceId, 'Pixel-9');
   });
 }
