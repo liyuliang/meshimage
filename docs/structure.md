@@ -1,26 +1,29 @@
 # MeshImage 项目文件结构设计（`structure.md`）
 
-按 **「先分端（公共契约 / 服务端 / 节点端 / 客户端 / 部署），再分模块」** 的原则组织工程目录，对应架构设计见 [architecture.md](./architecture.md) 与 [app.md](./app.md)。
+按 **「基座（MeshImage）与上层应用（MyPhoto）严格分层 + 分端分模块」** 的原则组织工程目录，对应架构设计见 [architecture.md](./architecture.md) 与 [app.md](./app.md)。
+
+- **MeshImage 基座（底层存储能力）**：`api/`、`server/cmd/storage-agent/`、`server/internal/control/*`、`server/internal/driver/*`、`server/internal/gateway/{s3adapter,ossadapter}` 及 `native` 中的基座运维路由（`/api/v1/nodes/*`, `/api/v1/objects`, `/api/v1/external-storages/*`）。
+- **MyPhoto 上层应用（云相册与客户端）**：`server/internal/app/*`、`native` 中的应用路由（`/app/v1/*`, `/media/v1/*`, `MyPhoto Web :8081`）与 `clients/*`（APK 移动端/桌面端/Web 相册）。
 
 ```text
 meshimage/
 ├── api/                                # 【公共契约层】跨端统一接口定义
-│   ├── openapi/                        # 北向 HTTP REST 规范（应用层、管理后台、S3/OSS 适配）
+│   ├── openapi/                        # 北向 HTTP REST 规范（MeshImage 基座接口 + MyPhoto 应用接口）
 │   └── proto/                          # 控制面 <-> Storage Agent 内部 gRPC / mTLS 协议定义
 │
 ├── server/                             # 【服务端】（Go Monorepo，编译为两个独立单二进制）
 │   ├── go.mod
 │   ├── cmd/
-│   │   ├── control-plane/              # 入口 1：控制面 + API Gateway（可部署在轻量云主机）
-│   │   └── storage-agent/              # 入口 2：异构节点代理（跑在自建 NAS / 大盘服务器）
+│   │   ├── control-plane/              # 入口 1：MeshImage 控制面 + API Gateway（可部署在轻量云主机）
+│   │   └── storage-agent/              # 入口 2：MeshImage 异构节点代理（跑在自建 NAS / 大盘服务器）
 │   │
 │   ├── internal/
-│   │   ├── gateway/                    # [模块] 北向接入与协议适配层
-│   │   │   ├── native/                 # 原生 REST 路由、JWT/RBAC 鉴权、双 Web UI (ui/index.html meshimage-admin & ui/myphoto.html MyPhoto)
-│   │   │   ├── s3adapter/              # AWS S3 SigV4 协议适配器
-│   │   │   └── ossadapter/             # 阿里云 OSS 协议适配器
+│   │   ├── gateway/                    # [接入与适配]
+│   │   │   ├── native/                 # 按基座(/api/v1/* meshimage-admin) 与应用(/app/v1/* & /media/v1/* MyPhoto)严格划分路由
+│   │   │   ├── s3adapter/              # [MeshImage 基座] AWS S3 SigV4 协议适配器
+│   │   │   └── ossadapter/             # [MeshImage 基座] 阿里云 OSS 协议适配器
 │   │   │
-│   │   ├── control/                    # [模块] 分布式存储核心控制面
+│   │   ├── control/                    # [MeshImage 基座] 分布式存储核心控制面（不感知相册语义）
 │   │   │   ├── node/                   # 节点注册、心跳接收、角色管理(STORAGE_ONLY/CACHE_ONLY/HYBRID)
 │   │   │   ├── scheduler/              # 异构动态加权调度（85% 水位熔断 + 跨地区故障域隔离）
 │   │   │   ├── evaluator/              # 下线预评估引擎（容量/故障域/可达性/耗时 4 项检查）
@@ -28,41 +31,41 @@ meshimage/
 │   │   │   ├── cache/                  # ECS 本地缩略图 LRU 缓存管理
 │   │   │   └── config/                 # 系统配置(system_configs)、YAML 配置加载与加密凭据(storage_credentials)管理
 │   │   │
-│   │   ├── driver/                     # [模块] 南向统一存储抽象层 (StorageDriver)
+│   │   ├── driver/                     # [MeshImage 基座] 南向统一存储抽象层 (StorageDriver)
 │   │   │   ├── driver.go               # 接口定义 (Put/Get/ChangeStorageClass/RestoreObject/ProbeHealth)
 │   │   │   ├── meshagent/              # 自建 Storage Agent 驱动 (gRPC/mTLS)
 │   │   │   ├── aliyunoss/              # 阿里云 OSS 驱动（含 Presign直传、1分钟 Archive 解冻）
 │   │   │   ├── awss3/                  # AWS S3 / MinIO / R2 兼容驱动
 │   │   │   └── localcache/             # 本地磁盘高速缓存驱动
 │   │   │
-│   │   ├── app/                        # [模块] 相册备份应用业务层
-│   │   │   ├── auth/                   # 用户、设备注册与配额管理
+│   │   ├── app/                        # [MyPhoto 上层应用] 云相册应用业务层（仅通过对象 Hash 对接 MeshImage）
+│   │   │   ├── auth/                   # 用户、Logto OIDC、设备注册与配额管理
 │   │   │   ├── group/                  # 用户群组、角色权限(can_restore)与零拷贝共享
-│   │   │   ├── backup/                 # 批量秒传校验、直传签发、Live Photo 配对提交、截图标记
-│   │   │   ├── album/                  # 增量游标同步、逻辑地址签发、按规格读取、相似图/视频(pHash)聚类
+│   │   │   ├── backup/                 # 批量秒传校验、直传签发、Live Photo 配对、原图时间/分辨率/地点/格式元数据入库
+│   │   │   ├── album/                  # 增量同步、年月日时间线与 8 大分类相册（相机/视频/截图/人物/地点/文档/卡证/自拍）
 │   │   │   ├── lifecycle/              # 6个月(180天)自动转 Archive 定时任务 + 归档解冻状态轮询
 │   │   │   └── trash/                  # 软删除回收站与避开 OSS 60 天违约金的延迟物理销毁
 │   │   │
-│   │   └── store/                      # [模块] 元数据持久化层 (PostgreSQL / SQLite)
-│   │       ├── migrations/             # 建表迁移脚本（001..004: nodes/objects/media_assets/configs/oidc/tier_region_storage）
+│   │   └── store/                      # [持久化层] PostgreSQL 建表迁移
+│   │       ├── migrations/             # 001..005 (基座表 nodes/objects 与应用表 users/media_assets 严格分表)
 │   │       └── repo/                   # 各模块数据访问实现
 │   │
-│   └── agent/                          # [模块] Storage Agent 专用实现（独立于控制面）
+│   └── agent/                          # [MeshImage 基座] Storage Agent 专用实现
 │       ├── cas/                        # 内容寻址本地分片/整图落盘 (objects/ab/cd/<sha256>)
 │       ├── heartbeat/                  # 磁盘容量、I/O Wait、带宽采集与定时上报
 │       ├── transfer/                   # 流式读写与节点间 P2P 限速迁移服务端
 │       └── scrubber/                   # 定时本地静默坏块校验 (SHA-256 Scrubbing)
 │
-├── clients/                            # 【客户端】（多端按平台拆分，共享端侧核心逻辑）
-│   ├── mobile/                         # 移动端相册备份 App（Flutter 暗/亮双主题 + 中英文切换 + 原生桥接）
+├── clients/                            # 【MyPhoto 上层应用客户端】（基于 MeshImage 底座构建）
+│   ├── mobile/                         # MyPhoto 移动端相册 App（Flutter 暗/亮双主题 + 中英双语）
 │   │   ├── pubspec.yaml                # Flutter 工程配置（cupertino_icons / photo_manager / http / crypto / shared_preferences）
 │   │   ├── lib/
-│   │   │   ├── main.dart               # 应用入口、主题/语言响应式根容器与会话持久化
+│   │   │   ├── main.dart               # 应用入口：底部导航拆分「图片 / 相册 / 群组 / 备份 / 设置」
 │   │   │   ├── theme/ios_theme.dart    # CloudShelf Design System 黑夜/白天双主题与中英双语(tr)控制
-│   │   │   ├── services/               # api_client.dart / hot_update.dart / oidc_service.dart (PKCE) / media_cache.dart (磁盘图片缓存)
-│   │   │   ├── widgets/                # cached_media_image.dart (缩略图与原图持久化缓存展示组件)
-│   │   │   └── screens/                # server_setup / pre_login_settings / gallery / asset_viewer / groups / backup / settings / local_picker
-│   │   ├── android/                    # 内置全屏 WebView OIDC、FileProvider 后台静默更新、持久化 Release 签名
+│   │   │   ├── services/               # api_client.dart / media_metadata.dart (EXIF/GPS/分辨率/格式解析) / hot_update / oidc / media_cache
+│   │   │   ├── widgets/                # cached_media_image.dart / asset_metadata_sheet.dart
+│   │   │   └── screens/                # gallery (图片-年月日时间线) / albums (相册-8大分类组) / asset_viewer / groups / backup / settings / local_picker
+│   │   ├── android/                    # 内置全屏 WebView OIDC、ACCESS_MEDIA_LOCATION 权限、FileProvider 后台静默更新
 │   │   ├── test/                       # Flutter 单元测试 (api_client_test.dart)
 │   │   └── native-bridge/              # iOS (PhotoKitBridge.swift) / Android (MediaStoreBridge.kt) 原生相册参考实现
 │   │

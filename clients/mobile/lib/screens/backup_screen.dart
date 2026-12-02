@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/cupertino.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../services/api_client.dart';
@@ -32,48 +33,80 @@ class _BackupScreenState extends State<BackupScreen> {
   Future<void> _runIncrementalBackup() async {
     setState(() {
       _running = true;
-      _status = IOSTheme.tr('请求系统相册权限...', 'Requesting photo permission...');
+      _status = IOSTheme.tr('请求相册与位置元信息权限...', 'Requesting permissions...');
     });
     try {
-      final perm = await PhotoManager.requestPermissionExtend();
-      if (!perm.isAuth) {
-        setState(() => _status = IOSTheme.tr('未获得相册读取权限，请去系统设置授权', 'Photo permission denied'));
+      final perm = await PhotoManager.requestPermissionExtend(
+        requestOption: const PermissionRequestOption(
+          androidPermission: AndroidPermission(
+            type: RequestType.common,
+            mediaLocation: true,
+          ),
+        ),
+      );
+      if (!perm.hasAccess) {
+        setState(() => _status = IOSTheme.tr('未获得相册权限，请去系统设置授权', 'Photo permission denied'));
         return;
       }
 
-      final paths = await PhotoManager.getAssetPathList(onlyAll: true);
+      final paths = await PhotoManager.getAssetPathList(type: RequestType.common, onlyAll: true);
       if (paths.isEmpty) {
-        setState(() => _status = IOSTheme.tr('相册为空', 'No local photos found'));
+        setState(() => _status = IOSTheme.tr('本机相册为空', 'No local media found'));
         return;
       }
 
-      final recentAssets = await paths.first.getAssetListPaged(page: 0, size: 50);
+      final allAlbum = paths.first;
+      final totalCount = await allAlbum.assetCountAsync;
+      if (totalCount == 0) {
+        setState(() => _status = IOSTheme.tr('本机相册为空', 'No local media found'));
+        return;
+      }
+
+      const pageSize = 200;
       var uploaded = 0;
-      for (final entity in recentAssets) {
-        final bytes = await entity.originBytes;
-        if (bytes == null) continue;
-        final filename = entity.title ?? 'asset_${entity.id}';
-        final isScreenshot = filename.toLowerCase().contains('screenshot') ||
-            (entity.relativePath?.toLowerCase().contains('screenshot') ?? false);
-        final createdAt = await resolveAssetCreationTime(entity, bytes);
-        await widget.api.uploadBytesAndCommit(
-          userId: widget.userId,
-          filename: filename,
-          bytes: bytes,
-          mediaType: entity.type == AssetType.video ? 'VIDEO' : 'IMAGE',
-          isScreenshot: isScreenshot,
-          capturedAt: createdAt,
-          width: entity.width,
-          height: entity.height,
-          durationMs: entity.type == AssetType.video ? entity.duration * 1000 : 0,
-        );
-        uploaded++;
-        if (mounted) {
-          setState(() => _status = '${IOSTheme.tr('已备份', 'Backed up')} $uploaded / ${recentAssets.length}');
+      for (var page = 0; page * pageSize < totalCount; page++) {
+        final batch = await allAlbum.getAssetListPaged(page: page, size: pageSize);
+        if (batch.isEmpty) break;
+        for (final entity in batch) {
+          Uint8List? bytes = await entity.originBytes;
+          if (bytes == null) {
+            final f = await entity.originFile;
+            if (f != null) {
+              bytes = await f.readAsBytes();
+            }
+          }
+          if (bytes == null) continue;
+          final filename = entity.title ?? (entity.type == AssetType.video ? 'video_${entity.id}.mp4' : 'asset_${entity.id}.jpg');
+          final meta = await resolveAssetMetadata(entity, bytes);
+          final isScreenshot = meta.albumGroup == 'screenshot' ||
+              filename.toLowerCase().contains('screenshot') ||
+              (entity.relativePath?.toLowerCase().contains('screenshot') ?? false);
+          await widget.api.uploadBytesAndCommit(
+            userId: widget.userId,
+            filename: filename,
+            bytes: bytes,
+            mediaType: entity.type == AssetType.video ? 'VIDEO' : 'IMAGE',
+            isScreenshot: isScreenshot,
+            capturedAt: meta.capturedAt,
+            width: meta.width,
+            height: meta.height,
+            durationMs: meta.durationMs,
+            format: meta.format,
+            mimeType: meta.mimeType,
+            latitude: meta.latitude,
+            longitude: meta.longitude,
+            location: meta.location,
+            exif: meta.exif,
+            albumGroup: meta.albumGroup,
+          );
+          uploaded++;
+          if (mounted) {
+            setState(() => _status = '${IOSTheme.tr('已备份', 'Backed up')} $uploaded / $totalCount');
+          }
         }
       }
       if (mounted) {
-        setState(() => _status = '${IOSTheme.tr('增量备份完成：共处理', 'Backup complete: processed')} $uploaded ${IOSTheme.tr('项', 'items')}');
+        setState(() => _status = '${IOSTheme.tr('全量增量备份完成：共处理', 'Backup complete: processed')} $uploaded ${IOSTheme.tr('项', 'items')}');
       }
     } catch (e) {
       if (mounted) setState(() => _status = '${IOSTheme.tr('备份异常', 'Backup failed')}: $e');
@@ -101,7 +134,7 @@ class _BackupScreenState extends State<BackupScreen> {
                 CupertinoListTile(
                   backgroundColor: IOSTheme.bgPanel,
                   title: Text(IOSTheme.tr('手动上传', 'Manual Upload'), style: TextStyle(color: IOSTheme.textPrimary)),
-                  subtitle: Text(IOSTheme.tr('选择照片或视频', 'Pick photos or videos'), style: TextStyle(color: IOSTheme.textDim, fontSize: 12)),
+                  subtitle: Text(IOSTheme.tr('浏览本机全部图片与视频', 'Pick from all local photos & videos'), style: TextStyle(color: IOSTheme.textDim, fontSize: 12)),
                   trailing: const CupertinoListTileChevron(),
                   onTap: () {
                     Navigator.of(context).push(

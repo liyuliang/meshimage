@@ -4,6 +4,40 @@
 
 ---
 
+## 2026-12-02（APK 图片详情增加地理坐标展示）
+
+### 变更内容
+- `clients/mobile/lib/services/api_client.dart`：
+  - `MediaAsset.fromJson` 支持从顶层 `latitude` / `longitude` 及 `exif_json` 兜底提取经纬度，并新增 `hasCoordinates` 与 `displayCoordinates`（展示十进制度数与 `°N/°S, °E/°W` 经纬度格式）。
+- `clients/mobile/lib/widgets/asset_metadata_sheet.dart`：
+  - 详情弹窗在「地点」下方新增「地理坐标（Coordinates）」展示行，清晰呈现媒体文件的经纬度坐标。
+- `clients/mobile/test/api_client_test.dart`：补充 `displayCoordinates` 与 `exif_json` 坐标兜底解析单元测试。
+
+### 验证结果
+- 已提交并推送至 `dev` 分支（Windows 本地未安装 Flutter SDK，`flutter test` 与 APK 编译将在合入 `main` 后由 GitHub Actions CI 执行）。
+
+---
+
+## 2026-12-02（MeshImage 基座与 MyPhoto 应用解耦、全量媒体选择、全元信息解析及「图片/相册」双栏拆分）
+
+### 变更内容
+- **架构严格分层与文档留痕**：
+  - `docs/architecture.md`、`docs/app.md`、`docs/structure.md`：正式明确 **MeshImage（底层存储基座）** 与 **MyPhoto（上层智能云相册应用）** 的单向依赖与零语义耦合规范。
+  - `server/internal/gateway/native/myphoto_app.go`（新增）& `router.go`：拆分并显式隔离 MyPhoto 应用扩展端点（`/app/v1/albums/categories`、`/app/v1/meta/architecture`），MeshImage 底座 `/api/v1/objects` 改以传输层提示头解耦接收调度信息。
+- **MyPhoto 元信息扩展（时间、分辨率、地点、格式）**：
+  - `server/internal/store/migrations/005_myphoto_metadata.sql`（新增）& `server/internal/app/album/{model.go,service.go}`：`media_assets` 表与模型新增 `format`、`location`、`latitude`、`longitude`、`exif_json` 与 `album_group` 智能分类字段（严禁污染基座 `objects` 表）。
+  - `clients/mobile/lib/services/media_metadata.dart` & `api_client.dart` & `android/app/src/main/AndroidManifest.xml`：新增 `ACCESS_MEDIA_LOCATION` 权限；上传前完整解析原图/视频创建拍摄时间（EXIF `DateTimeOriginal` / MP4 `mvhd` / `AssetEntity.createDateTime`）、像素分辨率（JPEG SOF+Orientation / PNG IHDR / WebP / GIF / MP4 tkhd）、GPS 坐标地点与格式 MIME 后再提交入库；「详情」弹窗与图库统一展示原图时间而非上传时间。
+- **修复手机全部图片与视频选择**：
+  - `clients/mobile/lib/screens/local_picker_screen.dart` & `backup_screen.dart`：显式使用 `RequestType.common` + `mediaLocation: true`，兼容部分授权提示「全部授权」，支持切换设备相册目录，并通过 200/页自动滚动加载与「加载全部」遍历手机全部图片与视频，不再截断于 120 项。
+- **APK 底部导航「图片」与「相册」拆分**：
+  - `clients/mobile/lib/main.dart`、`gallery_screen.dart`、`albums_screen.dart`（新增）：底部拆分为「图片」（纯粹按 **年月日** 分区及右侧丝滑时间线）与「相册」（按 **相机 / 视频 / 截图 / 人物 / 地点 / 文档 / 卡证 / 自拍** 8 大分类组区分，其中「地点」支持按地理坐标聚合展示）。
+- `server/internal/gateway/native/router_test.go` & `clients/mobile/test/api_client_test.dart`：新增 `TestMyPhotoMetadataAndSmartCategories` 及 PNG/JPEG 分辨率、GPS 与 8 分类匹配测试。
+
+### 验证结果
+- 已执行 `make test-server && make build`（服务端全量 Go 单元测试与二进制构建通过；Windows 本地无 Flutter SDK，`flutter test` 与新版 APK 打包在合入 `main` 后由 GitHub Actions CI 执行）。
+
+---
+
 ## 2026-12-02（APK 图库移除搜索与编辑，新增详情元信息弹窗）
 
 ### 变更内容

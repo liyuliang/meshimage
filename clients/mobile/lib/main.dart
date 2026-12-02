@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'screens/albums_screen.dart';
 import 'screens/backup_screen.dart';
 import 'screens/gallery_screen.dart';
 import 'screens/groups_screen.dart';
@@ -120,7 +121,7 @@ class _MeshImageAppState extends State<MeshImageApp> {
 
         if (_api == null) {
           return CupertinoApp(
-            title: 'MeshImage',
+            title: 'MyPhoto',
             theme: IOSTheme.buildTheme(),
             home: ServerSetupScreen(
               initialUrl: _serverUrl ?? '',
@@ -133,7 +134,7 @@ class _MeshImageAppState extends State<MeshImageApp> {
         }
 
         return CupertinoApp(
-          title: 'MeshImage',
+          title: 'MyPhoto',
           theme: IOSTheme.buildTheme(),
           home: CupertinoTabScaffold(
             tabBar: CupertinoTabBar(
@@ -144,7 +145,11 @@ class _MeshImageAppState extends State<MeshImageApp> {
               items: [
                 BottomNavigationBarItem(
                   icon: const Icon(CupertinoIcons.photo_on_rectangle),
-                  label: IOSTheme.tr('图库', 'Photos'),
+                  label: IOSTheme.tr('图片', 'Photos'),
+                ),
+                BottomNavigationBarItem(
+                  icon: const Icon(CupertinoIcons.rectangle_stack_fill),
+                  label: IOSTheme.tr('相册', 'Albums'),
                 ),
                 BottomNavigationBarItem(
                   icon: const Icon(CupertinoIcons.person_2_fill),
@@ -165,8 +170,10 @@ class _MeshImageAppState extends State<MeshImageApp> {
                 case 0:
                   return CupertinoTabView(builder: (_) => GalleryScreen(api: _api!, userId: _userId));
                 case 1:
-                  return CupertinoTabView(builder: (_) => GroupsScreen(api: _api!, userId: _userId));
+                  return CupertinoTabView(builder: (_) => AlbumsScreen(api: _api!, userId: _userId));
                 case 2:
+                  return CupertinoTabView(builder: (_) => GroupsScreen(api: _api!, userId: _userId));
+                case 3:
                   return CupertinoTabView(builder: (_) => BackupScreen(api: _api!, userId: _userId));
                 default:
                   return CupertinoTabView(

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math/bits"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -47,6 +48,12 @@ type CommitRequest struct {
 	Height            int           `json:"height"`
 	DurationMs        int           `json:"duration_ms"`
 	PHash             uint64        `json:"phash"`
+	Format            string        `json:"format"`
+	Location          string        `json:"location"`
+	Latitude          *float64      `json:"latitude"`
+	Longitude         *float64      `json:"longitude"`
+	ExifJSON          string        `json:"exif_json"`
+	AlbumGroup        string        `json:"album_group"`
 	CapturedAt        *time.Time    `json:"captured_at"`
 }
 
@@ -155,6 +162,7 @@ func NewServiceWithDB(db *sql.DB) (*Service, error) {
 		       COALESCE(thumb_sm_hash,''), COALESCE(thumb_md_hash,''),
 		       access_path, thumb_sm_path, thumb_md_path, COALESCE(paired_video_path,''),
 		       COALESCE(width,0), COALESCE(height,0), COALESCE(duration_ms,0), COALESCE(phash,0),
+		       COALESCE(format,''), COALESCE(location,''), latitude, longitude, COALESCE(exif_json::text,'{}'), COALESCE(album_group,'camera'),
 		       captured_at, uploaded_at, archive_after_at, is_deleted, deleted_at, purge_after_at
 		FROM media_assets`)
 	if err != nil {
@@ -169,6 +177,7 @@ func NewServiceWithDB(db *sql.DB) (*Service, error) {
 			&a.ThumbSMHash, &a.ThumbMDHash,
 			&a.AccessPath, &a.ThumbSMPath, &a.ThumbMDPath, &a.PairedVideoPath,
 			&a.Width, &a.Height, &a.DurationMs, &phash,
+			&a.Format, &a.Location, &a.Latitude, &a.Longitude, &a.ExifJSON, &a.AlbumGroup,
 			&a.CapturedAt, &a.UploadedAt, &a.ArchiveAfterAt, &a.IsDeleted, &a.DeletedAt, &a.PurgeAfterAt,
 		); err != nil {
 			_ = aRows.Close()
@@ -549,6 +558,23 @@ func (s *Service) CommitAsset(req CommitRequest) (*MediaAsset, error) {
 	if req.AssetCategory == CategoryScreenshot {
 		req.IsScreenshot = true
 	}
+	format := strings.ToUpper(strings.TrimSpace(req.Format))
+	if format == "" {
+		format = inferMediaFormat(req.MimeType, req.OriginalFilename)
+	}
+	location := strings.TrimSpace(req.Location)
+	if location == "" && req.Latitude != nil && req.Longitude != nil {
+		location = fmt.Sprintf("%.4f, %.4f", *req.Latitude, *req.Longitude)
+	}
+	exifJSON := strings.TrimSpace(req.ExifJSON)
+	if exifJSON == "" {
+		exifJSON = "{}"
+	}
+	albumGroup := classifySmartAlbumGroup(req)
+	if albumGroup == AlbumGroupScreenshot {
+		req.IsScreenshot = true
+		req.AssetCategory = CategoryScreenshot
+	}
 
 	now := time.Now().UTC()
 	archiveDays := DefaultArchiveDays
@@ -581,6 +607,12 @@ func (s *Service) CommitAsset(req CommitRequest) (*MediaAsset, error) {
 		Height:            req.Height,
 		DurationMs:        req.DurationMs,
 		PHash:             req.PHash,
+		Format:            format,
+		Location:          location,
+		Latitude:          req.Latitude,
+		Longitude:         req.Longitude,
+		ExifJSON:          exifJSON,
+		AlbumGroup:        albumGroup,
 		StorageTier:       "STANDARD",
 		RestoreStatus:     "NONE",
 		CapturedAt:        req.CapturedAt,
@@ -600,12 +632,14 @@ func (s *Service) CommitAsset(req CommitRequest) (*MediaAsset, error) {
 				owner_id, device_id, media_type, asset_category, mime_type, original_filename,
 				is_animated, is_screenshot, primary_object_hash, paired_video_hash,
 				thumb_sm_hash, thumb_md_hash, access_path, thumb_sm_path, thumb_md_path, paired_video_path,
-				width, height, duration_ms, phash, captured_at, uploaded_at, archive_after_at
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
+				width, height, duration_ms, phash, format, location, latitude, longitude, exif_json, album_group,
+				captured_at, uploaded_at, archive_after_at
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)`,
 			asset.OwnerID, asset.DeviceID, string(asset.MediaType), string(asset.AssetCategory), asset.MimeType, asset.OriginalFilename,
 			asset.IsAnimated, asset.IsScreenshot, asset.PrimaryObjectHash, asset.PairedVideoHash,
 			asset.ThumbSMHash, asset.ThumbMDHash, asset.AccessPath, asset.ThumbSMPath, asset.ThumbMDPath, asset.PairedVideoPath,
-			asset.Width, asset.Height, asset.DurationMs, int64(asset.PHash), asset.CapturedAt, asset.UploadedAt, asset.ArchiveAfterAt,
+			asset.Width, asset.Height, asset.DurationMs, int64(asset.PHash), asset.Format, asset.Location, asset.Latitude, asset.Longitude, asset.ExifJSON, asset.AlbumGroup,
+			asset.CapturedAt, asset.UploadedAt, asset.ArchiveAfterAt,
 		)
 		_, _ = s.db.Exec(`UPDATE users SET used_bytes = $1 WHERE id = $2`, u.UsedBytes, u.ID)
 	}
@@ -1024,4 +1058,138 @@ func (s *Service) CanAccessAsset(userID, assetID int64) bool {
 		}
 	}
 	return false
+}
+
+func inferMediaFormat(mimeType, filename string) string {
+	ext := strings.TrimPrefix(strings.ToUpper(filepath.Ext(filename)), ".")
+	if ext != "" {
+		if ext == "JPG" {
+			return "JPEG"
+		}
+		return ext
+	}
+	mt := strings.ToLower(mimeType)
+	switch {
+	case strings.Contains(mt, "jpeg"):
+		return "JPEG"
+	case strings.Contains(mt, "heic"):
+		return "HEIC"
+	case strings.Contains(mt, "heif"):
+		return "HEIF"
+	case strings.Contains(mt, "png"):
+		return "PNG"
+	case strings.Contains(mt, "webp"):
+		return "WEBP"
+	case strings.Contains(mt, "gif"):
+		return "GIF"
+	case strings.Contains(mt, "quicktime"):
+		return "MOV"
+	case strings.Contains(mt, "mp4"):
+		return "MP4"
+	default:
+		return "RAW"
+	}
+}
+
+func classifySmartAlbumGroup(req CommitRequest) string {
+	g := strings.ToLower(strings.TrimSpace(req.AlbumGroup))
+	switch g {
+	case AlbumGroupCamera, AlbumGroupVideo, AlbumGroupScreenshot, AlbumGroupPeople, AlbumGroupLocation, AlbumGroupDocument, AlbumGroupIDCard, AlbumGroupSelfie:
+		return g
+	}
+	lowerName := strings.ToLower(req.OriginalFilename)
+	lowerExif := strings.ToLower(req.ExifJSON)
+	if req.IsScreenshot || req.AssetCategory == CategoryScreenshot || strings.Contains(lowerName, "screenshot") {
+		return AlbumGroupScreenshot
+	}
+	if req.MediaType == MediaVideo {
+		return AlbumGroupVideo
+	}
+	for _, kw := range []string{"idcard", "passport", "license", "cert", "bankcard", "身份证", "护照", "驾驶证", "行驶证", "卡证", "证件"} {
+		if strings.Contains(lowerName, kw) {
+			return AlbumGroupIDCard
+		}
+	}
+	for _, kw := range []string{"doc", "scan", "receipt", "invoice", "contract", "whiteboard", "文档", "扫描", "发票", "合同"} {
+		if strings.Contains(lowerName, kw) {
+			return AlbumGroupDocument
+		}
+	}
+	for _, kw := range []string{"selfie", "front", "自拍"} {
+		if strings.Contains(lowerName, kw) || strings.Contains(lowerExif, kw) {
+			return AlbumGroupSelfie
+		}
+	}
+	for _, kw := range []string{"people", "portrait", "face", "person", "人像", "人物"} {
+		if strings.Contains(lowerName, kw) || strings.Contains(lowerExif, kw) {
+			return AlbumGroupPeople
+		}
+	}
+	return AlbumGroupCamera
+}
+
+// assetBelongsToCategory checks whether an asset falls under one of MyPhoto's 8 album categories.
+func assetBelongsToCategory(a *MediaAsset, category string) bool {
+	cat := strings.ToLower(strings.TrimSpace(category))
+	group := strings.ToLower(strings.TrimSpace(a.AlbumGroup))
+	switch cat {
+	case AlbumGroupCamera:
+		return a.MediaType != MediaVideo && !a.IsScreenshot && (group == "" || group == AlbumGroupCamera)
+	case AlbumGroupVideo:
+		return a.MediaType == MediaVideo || group == AlbumGroupVideo
+	case AlbumGroupScreenshot:
+		return a.IsScreenshot || a.AssetCategory == CategoryScreenshot || group == AlbumGroupScreenshot
+	case AlbumGroupPeople:
+		return group == AlbumGroupPeople || group == AlbumGroupSelfie
+	case AlbumGroupLocation:
+		return (a.Latitude != nil && a.Longitude != nil) || strings.TrimSpace(a.Location) != "" || group == AlbumGroupLocation
+	case AlbumGroupDocument:
+		return group == AlbumGroupDocument
+	case AlbumGroupIDCard:
+		return group == AlbumGroupIDCard
+	case AlbumGroupSelfie:
+		return group == AlbumGroupSelfie
+	default:
+		return false
+	}
+}
+
+// GetAlbumCategories returns summary counts & cover assets for MyPhoto's 8 category albums.
+func (s *Service) GetAlbumCategories(userID int64) []AlbumCategorySummary {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	defs := []struct {
+		key   string
+		title string
+	}{
+		{AlbumGroupCamera, "相机"},
+		{AlbumGroupVideo, "视频"},
+		{AlbumGroupScreenshot, "截图"},
+		{AlbumGroupPeople, "人物"},
+		{AlbumGroupLocation, "地点"},
+		{AlbumGroupDocument, "文档"},
+		{AlbumGroupIDCard, "卡证"},
+		{AlbumGroupSelfie, "自拍"},
+	}
+	summaries := make([]AlbumCategorySummary, len(defs))
+	for i, d := range defs {
+		summaries[i] = AlbumCategorySummary{Key: d.key, Title: d.title}
+	}
+
+	for id := s.nextAssetID - 1; id >= 1; id-- {
+		a, ok := s.assets[id]
+		if !ok || a.IsDeleted || a.OwnerID != userID {
+			continue
+		}
+		for i := range summaries {
+			if assetBelongsToCategory(a, summaries[i].Key) {
+				summaries[i].Count++
+				if summaries[i].CoverAssetID == 0 {
+					summaries[i].CoverAssetID = a.ID
+				}
+			}
+		}
+	}
+	return summaries
 }

@@ -1,6 +1,36 @@
-# MeshImage 分布式图片存储系统架构设计
+# MeshImage 分布式存储基座与架构设计
 
-> 相关文档：应用层相册备份与共享设计见 [app.md](./app.md)；阿里云 OSS 及多云费用测算见 [cost.md](./cost.md)；项目目录结构见 [structure.md](./structure.md)；开发路线图见 [roadmap.md](./roadmap.md)。
+> 相关文档：上层相册应用（**MyPhoto**）设计见 [app.md](./app.md)；阿里云 OSS 及多云费用测算见 [cost.md](./cost.md)；项目目录结构见 [structure.md](./structure.md)；开发路线图见 [roadmap.md](./roadmap.md)。
+
+## 0. 核心分层定位：MeshImage 基座 vs MyPhoto 上层应用（强制解耦规范）
+
+本项目严格划分为 **底层存储基座（MeshImage）** 与 **上层相册应用（MyPhoto）** 两个独立抽象层，**禁止反向依赖与语义耦合**：
+
+| 层级 | 定位与职责 | 核心模块与数据模型 | 严禁越界（边界约束） |
+| :--- | :--- | :--- | :--- |
+| **MeshImage（基座 / 底层能力）** | 通用分布式内容寻址对象存储底座：负责异构节点调度、心跳、下线评估与迁移、外置云存储驱动（OSS/S3/MinIO）、对象读写、冷热层切换与签名直传、运维控制台 `meshimage-admin`（`:8080`）。 | `server/internal/control/*`<br/>`server/internal/driver/*`<br/>`server/internal/gateway/{s3adapter,ossadapter}`<br/>`/api/v1/nodes/*`、`/api/v1/objects`、`/api/v1/external-storages/*`<br/>表：`nodes`、`objects`、`object_locations` | **严禁感知**用户相册、拍摄时间、地点、分辨率、人物、文档、卡证、自拍等任何业务元信息。 |
+| **MyPhoto（上层应用）** | 构建在 MeshImage 基座之上的个人/家庭云相册应用：覆盖 **MyPhoto Web（`:8081`）** 与 **MyPhoto 移动客户端（APK）**。负责用户认证配额、群组共享、照片/视频原始元信息解析（时间、分辨率、地点、格式、EXIF）、年月日时间线（图片）与智能分类相册（相机/视频/截图/人物/地点/文档/卡证/自拍）。 | `server/internal/app/album/*`<br/>`server/internal/app/auth/*`<br/>`/app/v1/*`、`/media/v1/*`<br/>`clients/mobile/`、`ui/myphoto.html`<br/>表：`users`、`user_groups`、`media_assets` | 不直接操控物理节点磁盘或绕过网关访问底座私有表；仅通过内容哈希（`primary_object_hash`）与基座对象能力对接。 |
+
+```mermaid
+flowchart TB
+    subgraph AppLayer["上层应用：MyPhoto（Web :8081 / Android & iOS APK）"]
+        PhotosUI["图片（年月日时间线） & 相册（相机/视频/截图/人物/地点/文档/卡证/自拍）"]
+        AppSvc["MyPhoto 业务服务（internal/app/album & /app/v1/*）<br/>原图时间 · 分辨率 · 地点 GPS · 格式 · EXIF · 配额 · 群组"]
+        PhotosUI --> AppSvc
+    end
+
+    subgraph BaseLayer["底层基座：MeshImage（Storage Core / :8080 控制台）"]
+        ObjGW["存储网关与适配器（/api/v1/objects · /s3 · /oss · StorageDriver）"]
+        Ctrl["控制面（节点管理 · 权重调度 · 下线评估 · 迁移编排）"]
+        Pool[("物理存储池（Storage Agent / 阿里云 OSS / AWS S3 / 本地节点）")]
+        ObjGW <--> Ctrl
+        ObjGW --> Pool
+    end
+
+    AppSvc -->|"仅通过内容 SHA-256 哈希 & 对象接口单向调用"| ObjGW
+```
+
+---
 
 ## 1. 需求与约束分析
 

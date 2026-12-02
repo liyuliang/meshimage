@@ -1,29 +1,29 @@
-# MeshImage 应用端设计文档：手机相册备份与共享（`app.md`）
+# MyPhoto 上层应用设计文档：基于 MeshImage 存储基座的智能云相册（`app.md`）
 
-本文档定义构建在 `MeshImage` 分布式存储底座（详见 [architecture.md](./architecture.md)）之上的**应用层（App / 桌面端 / 移动端相册业务层）**设计（费用测算见 [cost.md](./cost.md)），重点解决：
-1. **6 个月自动归档存储（`ARCHIVE`，~1 分钟快速解冻）**（结合 `CACHE_ONLY` 缓存节点 + `STORAGE_ONLY` 阿里云 OSS 方案）；
-2. **用户、用户群组与群组零拷贝共享文件**；
-3. **iPhone 照片/视频（HEIC/MOV）、动图（GIF/WebP/APNG）、实况图（Live Photo）** 多媒体格式兼容；
-4. **应用层元数据抽象**（记录内容类型、逻辑访问地址、EXIF 等业务属性，与底层物理存储完全解耦）。
+本文档定义构建在 **MeshImage 分布式存储基座**（详见 [architecture.md](./architecture.md)）之上的**上层应用 —— MyPhoto**（覆盖 MyPhoto Web `:8081`、移动客户端 APK 及桌面同步端），严格遵循 **「MeshImage 是底层存储底座，MyPhoto 是上层应用，两者单向依赖、零语义耦合」** 的原则：
+1. **严格分层解耦**：`MeshImage` 底座仅负责内容寻址对象（`objects`）存放、多云驱动与节点调度；`MyPhoto` 应用层全权持有**原图时间、分辨率、地点（GPS）、格式（JPEG/HEIC/MP4/MOV）、EXIF 信息、用户配额与 8 大分类相册视图**。
+2. **6 个月自动归档存储（`ARCHIVE`，~1 分钟快速解冻）**（结合 `CACHE_ONLY` 缓存节点 + `STORAGE_ONLY` 阿里云 OSS 方案）；
+3. **用户、用户群组与群组零拷贝共享文件**；
+4. **iPhone 照片/视频（HEIC/MOV）、动图（GIF/WebP/APNG）、实况图（Live Photo）** 与多终端全量媒体元信息同步。
 
 ---
 
-## 1. 应用层与底层存储的职责分层
+## 1. 应用层（MyPhoto）与存储基座（MeshImage）的职责边界
 
-为了不让业务耦合底层存储节点或 OSS 路径，在 `ARCHITECTURE.md` 的存储层（`objects`）之上再抽象一层**应用层媒体资产模型（`media_assets`）**：
+为了不让应用业务耦合底层存储节点或 OSS 路径，在 `MeshImage` 基座的存储层（`objects`）之上构建独立的 **MyPhoto 应用层媒体资产模型（`media_assets`）**：
 
 ```mermaid
 flowchart TB
-    Client["iOS / Android / 桌面端 / Web"] --> AppAPI["应用层 API (用户 / 相册 / 群组共享)"]
-    AppAPI --> AppMeta[("应用层元数据<br/>users / groups / media_assets / group_shares")]
-    AppAPI -->|"生成逻辑访问地址 & 鉴权签名"| StorageGW["MeshImage 存储网关 (Gateway)"]
-    StorageGW --> StorageMeta[("存储层元数据<br/>objects / object_variants / object_locations")]
-    StorageGW --> ECSCache["控制面缓存节点 (CACHE_ONLY)"]
-    StorageGW --> OSS["阿里云 OSS 存储节点 (标准 + 归档存储)"]
+    Client["MyPhoto 客户端（APK / Web :8081 / 桌面端）<br/>图片（年月日时间线） · 相册（8大分类组）"] --> AppAPI["MyPhoto 应用网关 (/app/v1/* & /media/v1/*)"]
+    AppAPI --> AppMeta[("MyPhoto 应用元数据<br/>users / groups / media_assets<br/>(时间 · 分辨率 · 地点 · 格式 · EXIF · album_group)")]
+    AppAPI -->|"仅传 primary_object_hash 与抽象读写/签名请求"| StorageGW["MeshImage 存储基座 (/api/v1/objects · Migrator · StorageDriver)"]
+    StorageGW --> StorageMeta[("MeshImage 底座元数据<br/>nodes / objects / object_locations")]
+    StorageGW --> ECSCache["缓存节点 (CACHE_ONLY)"]
+    StorageGW --> OSS["云对象存储 / 存储节点 (OSS / S3 / Storage Agent)"]
 ```
 
-- **底层存储层（`objects`）**：只关心内容 `SHA-256`、字节大小、冷热层级（`STANDARD` / `ARCHIVE`）及物理节点位置，**不感知用户、群组和文件名**。
-- **应用层（`media_assets`）**：记录这张媒体在业务视角下的**内容类型、逻辑地址、所属用户/群组、拍摄时间、Live Photo 配对关系**等，实现「同一张图多人备份/群组共享时，底层只存 1 份」。
+- **MeshImage 基座（`control/*`, `driver/*`, `objects`）**：只关心内容 `SHA-256`、字节大小、冷热层级（`STANDARD` / `ARCHIVE`）及物理节点位置，**严禁感知用户、群组、相册分类、拍摄时间或地理坐标**。
+- **MyPhoto 应用（`internal/app/*`, `media_assets`, 移动端 APK）**：记录媒体在相册视角下的**原图创建时间（`captured_at`）、分辨率（`width × height`）、格式（`format` / `mime_type`）、地理坐标/地点（`latitude`/`longitude`/`location`）、EXIF 与智能相册分组（相机 / 视频 / 截图 / 人物 / 地点 / 文档 / 卡证 / 自拍）**，实现「底层仅按 Hash 存 1 份，上层支持多维度相册与时间线视图」。
 
 ---
 

@@ -254,12 +254,12 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
                             IOSTheme.brandMark(size: 50, radius: 14),
                             const SizedBox(height: 14),
                             Text(
-                              'MeshImage',
+                              'MyPhoto',
                               style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              IOSTheme.tr('个人云相册', 'Cloud Album'),
+                              IOSTheme.tr('个人云相册 · 基于 MeshImage 存储基座', 'Cloud Album · Powered by MeshImage'),
                               textAlign: TextAlign.center,
                               style: TextStyle(fontSize: 12, color: IOSTheme.textDim, height: 1.4),
                             ),

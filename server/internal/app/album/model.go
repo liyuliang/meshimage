@@ -22,6 +22,18 @@ const (
 	CategorySavedImage AssetCategory = "saved_image"
 )
 
+// SmartAlbumGroup defines MyPhoto application-layer album categories.
+const (
+	AlbumGroupCamera     = "camera"
+	AlbumGroupVideo      = "video"
+	AlbumGroupScreenshot = "screenshot"
+	AlbumGroupPeople     = "people"
+	AlbumGroupLocation   = "location"
+	AlbumGroupDocument   = "document"
+	AlbumGroupIDCard     = "idcard"
+	AlbumGroupSelfie     = "selfie"
+)
+
 // GroupRole defines a member's permission level inside a shared group.
 type GroupRole string
 
@@ -93,6 +105,12 @@ type MediaAsset struct {
 	Height            int           `json:"height,omitempty"`
 	DurationMs        int           `json:"duration_ms,omitempty"`
 	PHash             uint64        `json:"phash,omitempty"`
+	Format            string        `json:"format,omitempty"`
+	Location          string        `json:"location,omitempty"`
+	Latitude          *float64      `json:"latitude,omitempty"`
+	Longitude         *float64      `json:"longitude,omitempty"`
+	ExifJSON          string        `json:"exif_json,omitempty"`
+	AlbumGroup        string        `json:"album_group,omitempty"`
 	StorageTier       string        `json:"storage_tier"`
 	RestoreStatus     string        `json:"restore_status"`
 	CapturedAt        *time.Time    `json:"captured_at,omitempty"`
@@ -107,4 +125,12 @@ type MediaAsset struct {
 type SimilarGroup struct {
 	RecommendedKeepID int64        `json:"recommended_keep_id"`
 	Assets            []MediaAsset `json:"assets"`
+}
+
+// AlbumCategorySummary summarizes an upper-layer MyPhoto smart album bucket.
+type AlbumCategorySummary struct {
+	Key          string `json:"key"`
+	Title        string `json:"title"`
+	Count        int    `json:"count"`
+	CoverAssetID int64  `json:"cover_asset_id,omitempty"`
 }

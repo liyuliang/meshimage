@@ -63,6 +63,12 @@ class MediaAsset {
   final int width;
   final int height;
   final int durationMs;
+  final String format;
+  final String location;
+  final double? latitude;
+  final double? longitude;
+  final String exifJson;
+  final String albumGroup;
   final bool isScreenshot;
   final String pairedVideoHash;
   final String primaryObjectHash;
@@ -84,6 +90,12 @@ class MediaAsset {
     this.width = 0,
     this.height = 0,
     this.durationMs = 0,
+    this.format = '',
+    this.location = '',
+    this.latitude,
+    this.longitude,
+    this.exifJson = '',
+    this.albumGroup = 'camera',
     required this.isScreenshot,
     required this.pairedVideoHash,
     this.primaryObjectHash = '',
@@ -115,6 +127,24 @@ class MediaAsset {
     final up = (json['uploaded_at'] ?? json['UploadedAt'] ?? '') as String;
     final cr = (json['created_at'] ?? json['CreatedAt'] ?? '') as String;
     final arch = (json['archive_after_at'] ?? json['ArchiveAfterAt'] ?? '') as String;
+    final latRaw = json['latitude'] ?? json['Latitude'];
+    final lngRaw = json['longitude'] ?? json['Longitude'];
+    var lat = latRaw is num ? latRaw.toDouble() : null;
+    var lng = lngRaw is num ? lngRaw.toDouble() : null;
+    final exifStr = (json['exif_json'] ?? json['ExifJSON'] ?? '') as String;
+    if ((lat == null || lng == null) && exifStr.isNotEmpty && exifStr != '{}') {
+      try {
+        final decoded = jsonDecode(exifStr);
+        if (decoded is Map) {
+          final eLat = decoded['latitude'];
+          final eLng = decoded['longitude'];
+          if (eLat is num && eLng is num) {
+            lat ??= eLat.toDouble();
+            lng ??= eLng.toDouble();
+          }
+        }
+      } catch (_) {}
+    }
     return MediaAsset(
       id: (json['id'] ?? json['ID'] ?? 0) as int,
       originalFilename: (json['original_filename'] ?? json['OriginalFilename'] ?? '') as String,
@@ -127,6 +157,12 @@ class MediaAsset {
       width: (json['width'] ?? json['Width'] ?? 0) as int,
       height: (json['height'] ?? json['Height'] ?? 0) as int,
       durationMs: (json['duration_ms'] ?? json['DurationMs'] ?? 0) as int,
+      format: (json['format'] ?? json['Format'] ?? '') as String,
+      location: (json['location'] ?? json['Location'] ?? '') as String,
+      latitude: lat,
+      longitude: lng,
+      exifJson: exifStr,
+      albumGroup: (json['album_group'] ?? json['AlbumGroup'] ?? 'camera') as String,
       isScreenshot: (json['is_screenshot'] ?? json['IsScreenshot'] ?? false) as bool,
       pairedVideoHash: (json['paired_video_hash'] ?? json['PairedVideoHash'] ?? '') as String,
       primaryObjectHash: (json['primary_object_hash'] ?? json['PrimaryObjectHash'] ?? '') as String,
@@ -136,6 +172,51 @@ class MediaAsset {
       createdAt: cr.isNotEmpty ? cr : (cap.isNotEmpty ? cap : up),
       archiveAfterAt: arch,
     );
+  }
+
+  bool get hasCoordinates =>
+      latitude != null && longitude != null && (latitude!.abs() > 0.0001 || longitude!.abs() > 0.0001);
+
+  bool get hasLocation => location.trim().isNotEmpty || hasCoordinates;
+
+  String get displayCoordinates {
+    if (!hasCoordinates) return '';
+    return '${latitude!.toStringAsFixed(6)}, ${longitude!.toStringAsFixed(6)} (${formatCoordinates(latitude!, longitude!)})';
+  }
+
+  String get displayLocation {
+    if (location.trim().isNotEmpty) return location.trim();
+    if (hasCoordinates) {
+      return formatCoordinates(latitude!, longitude!);
+    }
+    return '';
+  }
+
+  /// Checks whether this asset belongs to one of MyPhoto's 8 album categories.
+  bool matchesAlbumCategory(String categoryKey) {
+    final key = categoryKey.toLowerCase();
+    final grp = albumGroup.toLowerCase();
+    final mt = mediaType.toLowerCase();
+    switch (key) {
+      case 'camera':
+        return mt != 'video' && !isScreenshot && (grp.isEmpty || grp == 'camera');
+      case 'video':
+        return mt == 'video' || grp == 'video';
+      case 'screenshot':
+        return isScreenshot || assetCategory.toLowerCase() == 'screenshot' || grp == 'screenshot';
+      case 'people':
+        return grp == 'people' || grp == 'selfie';
+      case 'location':
+        return hasLocation || grp == 'location';
+      case 'document':
+        return grp == 'document';
+      case 'idcard':
+        return grp == 'idcard';
+      case 'selfie':
+        return grp == 'selfie';
+      default:
+        return false;
+    }
   }
 
   bool get isArchivePendingRestore => storageTier == 'ARCHIVE' && restoreStatus != 'RESTORED';
@@ -238,10 +319,39 @@ class MeshImageApiClient {
     int width = 0,
     int height = 0,
     int durationMs = 0,
+    String format = '',
+    String mimeType = '',
+    double? latitude,
+    double? longitude,
+    String location = '',
+    Map<String, dynamic>? exif,
+    String albumGroup = '',
   }) async {
     final hash = sha256.convert(bytes).toString();
-    final ct = mediaType.toUpperCase() == 'VIDEO' ? 'video/mp4' : 'image/jpeg';
-    final effectiveCapturedAt = capturedAt ?? extractMediaCreationTime(bytes, mediaType: mediaType);
+    final extracted = extractFullMediaMetadata(
+      bytes,
+      filename: filename,
+      mediaType: mediaType,
+      isScreenshot: isScreenshot,
+    );
+    final effectiveCapturedAt = capturedAt ?? extracted.capturedAt;
+    final effectiveWidth = width > 0 ? width : extracted.width;
+    final effectiveHeight = height > 0 ? height : extracted.height;
+    final effectiveDurationMs = durationMs > 0 ? durationMs : extracted.durationMs;
+    final effectiveFormat = format.isNotEmpty ? format : extracted.format;
+    final effectiveMime = mimeType.isNotEmpty
+        ? mimeType
+        : (extracted.mimeType.isNotEmpty
+            ? extracted.mimeType
+            : (mediaType.toUpperCase() == 'VIDEO' ? 'video/mp4' : 'image/jpeg'));
+    final effectiveLat = latitude ?? extracted.latitude;
+    final effectiveLng = longitude ?? extracted.longitude;
+    final effectiveLocation = location.isNotEmpty
+        ? location
+        : ((effectiveLat != null && effectiveLng != null) ? formatCoordinates(effectiveLat, effectiveLng) : extracted.location);
+    final effectiveExif = (exif != null && exif.isNotEmpty) ? exif : extracted.exif;
+    final effectiveGroup = albumGroup.isNotEmpty ? albumGroup : extracted.albumGroup;
+    final ct = effectiveMime;
     String storageNodeId = '';
     final existing = await batchCheck([hash]);
     if (!existing.contains(hash)) {
@@ -289,12 +399,18 @@ class MeshImageApiClient {
         'original_filename': filename,
         'media_type': mediaType.toUpperCase() == 'VIDEO' ? 'video' : 'photo',
         'mime_type': ct,
+        'format': effectiveFormat,
         'primary_object_hash': hash,
         'size_bytes': bytes.length,
-        'is_screenshot': isScreenshot,
-        if (width > 0) 'width': width,
-        if (height > 0) 'height': height,
-        if (durationMs > 0) 'duration_ms': durationMs,
+        'is_screenshot': isScreenshot || effectiveGroup == 'screenshot',
+        if (effectiveWidth > 0) 'width': effectiveWidth,
+        if (effectiveHeight > 0) 'height': effectiveHeight,
+        if (effectiveDurationMs > 0) 'duration_ms': effectiveDurationMs,
+        if (effectiveLocation.isNotEmpty) 'location': effectiveLocation,
+        if (effectiveLat != null) 'latitude': effectiveLat,
+        if (effectiveLng != null) 'longitude': effectiveLng,
+        if (effectiveExif.isNotEmpty) 'exif_json': jsonEncode(effectiveExif),
+        if (effectiveGroup.isNotEmpty) 'album_group': effectiveGroup,
         if (effectiveCapturedAt != null) 'captured_at': effectiveCapturedAt.toUtc().toIso8601String(),
         if (storageNodeId.isNotEmpty) 'storage_node_id': storageNodeId,
       }),

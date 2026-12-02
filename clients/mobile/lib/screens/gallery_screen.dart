@@ -40,7 +40,6 @@ class _GalleryScreenState extends State<GalleryScreen> {
   List<MediaAsset> _assets = [];
   bool _loading = false;
   String? _error;
-  String _filter = 'all'; // all | photo | video | screenshot
   bool _selectMode = false;
   final Set<int> _selectedIds = {};
 
@@ -70,13 +69,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
   }
 
   List<MediaAsset> get _filteredAssets {
-    final list = _assets.where((a) {
-      final mt = a.mediaType.toLowerCase();
-      if (_filter == 'photo' && mt == 'video') return false;
-      if (_filter == 'video' && mt != 'video') return false;
-      if (_filter == 'screenshot' && !a.isScreenshot) return false;
-      return true;
-    }).toList();
+    final list = List<MediaAsset>.from(_assets);
     list.sort((a, b) {
       final cmp = b.displayTime.compareTo(a.displayTime);
       return cmp != 0 ? cmp : b.id.compareTo(a.id);
@@ -92,12 +85,13 @@ class _GalleryScreenState extends State<GalleryScreen> {
     final today = DateTime(now.year, now.month, now.day);
     final d = DateTime(dt.year, dt.month, dt.day);
     final diff = today.difference(d).inDays;
-    if (diff == 0) return IOSTheme.tr('今天', 'Today');
-    if (diff == 1) return IOSTheme.tr('昨天', 'Yesterday');
-    if (dt.year == now.year) {
-      return IOSTheme.tr('${dt.month}月${dt.day}日', '${dt.month}/${dt.day}');
-    }
-    return IOSTheme.tr('${dt.year}年${dt.month}月${dt.day}日', '${dt.year}-${dt.month}-${dt.day}');
+    final ymd = IOSTheme.tr(
+      '${dt.year}年${dt.month}月${dt.day}日',
+      '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}',
+    );
+    if (diff == 0) return '$ymd · ${IOSTheme.tr('今天', 'Today')}';
+    if (diff == 1) return '$ymd · ${IOSTheme.tr('昨天', 'Yesterday')}';
+    return ymd;
   }
 
   String _formatShortLabel(DateTime dt) {
@@ -275,29 +269,6 @@ class _GalleryScreenState extends State<GalleryScreen> {
     );
   }
 
-  Widget _filterPill(String key, String label) {
-    final active = _filter == key;
-    return GestureDetector(
-      onTap: () => setState(() => _filter = key),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: active ? IOSTheme.accentBlue : IOSTheme.bgElev,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: active ? IOSTheme.accentBlue : IOSTheme.border, width: 0.8),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-            color: active ? CupertinoColors.white : IOSTheme.textDim,
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.of(context).size.width;
@@ -313,7 +284,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              IOSTheme.tr('图库', 'Photos'),
+              IOSTheme.tr('图片', 'Photos'),
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
             ),
             const SizedBox(width: 6),
@@ -369,25 +340,6 @@ class _GalleryScreenState extends State<GalleryScreen> {
       child: SafeArea(
         child: Column(
           children: [
-            // iPhone-style filter bar
-            Container(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-              decoration: BoxDecoration(
-                color: IOSTheme.bgPanel,
-                border: Border(bottom: BorderSide(color: IOSTheme.border, width: 0.6)),
-              ),
-              child: Row(
-                children: [
-                  _filterPill('all', IOSTheme.tr('全部', 'All')),
-                  const SizedBox(width: 6),
-                  _filterPill('photo', IOSTheme.tr('照片', 'Photos')),
-                  const SizedBox(width: 6),
-                  _filterPill('video', IOSTheme.tr('视频', 'Videos')),
-                  const SizedBox(width: 6),
-                  _filterPill('screenshot', IOSTheme.tr('截屏', 'Screenshots')),
-                ],
-              ),
-            ),
             Expanded(
               child: LayoutBuilder(
                 builder: (context, constraints) {

@@ -339,8 +339,16 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 	})
 
 	mux.HandleFunc("PUT /api/v1/objects", func(w http.ResponseWriter, r *http.Request) {
-		if u, ok := authUserFromCtx(r.Context()); ok && u.PinnedStorageID != "" {
-			rec, err := svc.PutObjectToNode(r.Context(), r.Body, r.Header.Get("Content-Type"), u.PinnedStorageID)
+		// MeshImage base layer reads generic storage placement hints from transport headers/query,
+		// with optional MyPhoto user affinity injected only at the gateway boundary.
+		pinnedNodeID := strings.TrimSpace(r.Header.Get("X-Storage-Node-ID"))
+		if pinnedNodeID == "" {
+			if u, ok := authUserFromCtx(r.Context()); ok && u.PinnedStorageID != "" {
+				pinnedNodeID = u.PinnedStorageID
+			}
+		}
+		if pinnedNodeID != "" {
+			rec, err := svc.PutObjectToNode(r.Context(), r.Body, r.Header.Get("Content-Type"), pinnedNodeID)
 			if err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
@@ -354,7 +362,10 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 				replicas = parsed
 			}
 		}
-		region := r.URL.Query().Get("region")
+		region := strings.TrimSpace(r.URL.Query().Get("region"))
+		if region == "" {
+			region = strings.TrimSpace(r.Header.Get("X-Storage-Region"))
+		}
 		if region == "" {
 			if u, ok := authUserFromCtx(r.Context()); ok && u.LastLoginRegion != "" && u.LastLoginRegion != "local-lan" && u.LastLoginRegion != "public-unknown" {
 				region = u.LastLoginRegion
@@ -646,6 +657,11 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 				raw["captured_at"] = cat
 			}
 		}
+		if exifObj, ok := raw["exif_json"].(map[string]any); ok {
+			if eb, err := json.Marshal(exifObj); err == nil {
+				raw["exif_json"] = string(eb)
+			}
+		}
 		b, _ := json.Marshal(raw)
 		var req album.CommitRequest
 		if err := json.Unmarshal(b, &req); err != nil {
@@ -695,6 +711,9 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		uid = resolveActorID(r, uid)
 		writeJSON(w, http.StatusOK, map[string]any{"groups": appSvc.FindSimilarGroups(uid)})
 	})
+
+	// Upper-layer MyPhoto smart albums & architecture boundary metadata
+	registerMyPhotoAppExtensions(mux, appSvc, resolveActorID)
 
 	mux.HandleFunc("POST /app/v1/assets/batch-delete", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
