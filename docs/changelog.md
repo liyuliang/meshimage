@@ -4,6 +4,20 @@
 
 ---
 
+## 2026-12-02（修复「图片-年」视图滚动条拉到底部年份指示偏移问题）
+
+- **改动范围**：
+  - `clients/mobile/lib/screens/gallery_screen.dart`
+  - `server/internal/gateway/native/ui/myphoto.html`
+- **问题定位与修复说明**：
+  - APK `gallery_screen.dart` 原 `_onScroll` / `_scrubToFraction` 直接将列表偏移量 `off` 与区段起始位移 `startOffset` 比较，且手势高度误用容器全高 `railHeight` 导致拖动不到底部且最后一个年份（如 `2022`）卡片位于底屏时无法命中，气泡误停在倒数第二个年份（如 `2023`）。
+  - 新增 `_resolveSectionForScroll` 按比例探测并支持底端吸附（`off >= maxExtent - 2` / `frac >= 0.995`），同时改用 `LayoutBuilder` 测得滚动条真实可拖高度映射 `0.0..1.0`，且「年」视图直接展示年份标签。
+  - Web `myphoto.html` 的 `setupTimelineScrubber` 同步改为基于轨道可用高度 `rect.height - 34` 计算 `frac` 并按 `Math.round(frac * (N - 1))` 精确定位至末个分区（`2022年`）。
+- **测试与验证结果**：
+  - 执行 `make test-server`、`clients/desktop` `go test -count=1 ./...`、`clients/web` `npm test` 与 `make build` 验证通过。
+
+---
+
 ## 2026-12-02（原图上下滑动切换、文案精简与视频倍速播放）
 
 - **改动范围**：

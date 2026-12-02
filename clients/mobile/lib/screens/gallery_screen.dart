@@ -159,9 +159,43 @@ class _GalleryScreenState extends State<GalleryScreen> {
     for (final s in sections) {
       s.startOffset = offset;
       final rows = _scale == 'year' ? 1 : (s.assets.length + cols - 1) ~/ cols;
-      offset += _scale == 'year' ? 236.0 : (_headerHeight + rows * (tileW + _gridSpacing) + 4);
+      offset += _scale == 'year' ? 234.0 : (_headerHeight + rows * (tileW + _gridSpacing) + 4);
     }
     return sections;
+  }
+
+  _TimelineSection _resolveSectionForScroll({
+    required double offset,
+    required double maxExtent,
+    required List<_TimelineSection> sections,
+    double? fraction,
+    double lead = 44,
+  }) {
+    if (sections.isEmpty) {
+      return const _TimelineSection(key: '', label: '', shortLabel: '', assets: []);
+    }
+    if (maxExtent <= 0) {
+      if (fraction != null && sections.length > 1) {
+        final idx = (fraction.clamp(0.0, 1.0) * (sections.length - 1)).round();
+        return sections[idx];
+      }
+      return sections.first;
+    }
+    final frac = (fraction ?? (offset / maxExtent)).clamp(0.0, 1.0);
+    if (frac >= 0.995 || offset >= maxExtent - 2) {
+      return sections.last;
+    }
+    final lastStart = sections.last.startOffset;
+    final probe = (lastStart > maxExtent) ? frac * (lastStart + 16) : (offset + lead);
+    var chosen = sections.first;
+    for (final s in sections) {
+      if (s.startOffset <= probe) {
+        chosen = s;
+      } else {
+        break;
+      }
+    }
+    return chosen;
   }
 
   void _onScroll() {
@@ -170,14 +204,12 @@ class _GalleryScreenState extends State<GalleryScreen> {
     final off = _scrollCtrl.offset.clamp(0.0, maxExt > 0 ? maxExt : 0.0);
     final width = MediaQuery.of(context).size.width;
     final sections = _buildSections(width);
-    var label = '';
-    for (final s in sections) {
-      if (s.startOffset <= off + 44) {
-        label = s.label;
-      } else {
-        break;
-      }
-    }
+    final sec = _resolveSectionForScroll(
+      offset: off,
+      maxExtent: maxExt,
+      sections: sections,
+    );
+    final label = sec.label;
     setState(() {
       _scrolled = off > 28;
       if (label.isNotEmpty) {
@@ -201,28 +233,30 @@ class _GalleryScreenState extends State<GalleryScreen> {
     });
   }
 
-  void _scrubToFraction(double frac, double railHeight, List<_TimelineSection> sections) {
+  void _scrubToFraction(double frac, List<_TimelineSection> sections) {
     if (!_scrollCtrl.hasClients) return;
     final maxExt = _scrollCtrl.position.maxScrollExtent;
     final clamped = frac.clamp(0.0, 1.0);
     final targetOffset = clamped * maxExt;
     _scrollCtrl.jumpTo(targetOffset);
 
-    String label = _activeTimeLabel;
-    for (final s in sections) {
-      if (s.startOffset <= targetOffset + 80) {
-        label = '${s.shortLabel} · ${s.label}';
-      } else {
-        break;
-      }
-    }
+    final sec = _resolveSectionForScroll(
+      offset: targetOffset,
+      maxExtent: maxExt,
+      sections: sections,
+      fraction: clamped,
+      lead: 80,
+    );
+    final label = sec.label.isEmpty
+        ? _activeTimeLabel
+        : (_scale == 'year' ? sec.label : '${sec.shortLabel} · ${sec.label}');
     if (label != _activeTimeLabel) {
       HapticFeedback.selectionClick();
     }
     setState(() {
       _scrubFraction = clamped;
       _activeTimeLabel = label;
-      _stickyLabel = label;
+      _stickyLabel = sec.label.isNotEmpty ? sec.label : label;
       _showTimeBubble = true;
     });
   }
@@ -1021,60 +1055,66 @@ class _GalleryScreenState extends State<GalleryScreen> {
                         ),
 
                       // Right-edge silky-smooth draggable timeline scrubber
-                      if (sections.isNotEmpty && railHeight > 40)
+                      if (sections.isNotEmpty && railHeight > 100)
                         Positioned(
                           top: 4,
                           bottom: 64,
                           right: 2,
                           width: 22,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.translucent,
-                            onVerticalDragStart: (d) {
-                              setState(() => _scrubbing = true);
-                              _bubbleHideTimer?.cancel();
-                              _scrubToFraction(d.localPosition.dy / railHeight, railHeight, sections);
-                            },
-                            onVerticalDragUpdate: (d) {
-                              _scrubToFraction(d.localPosition.dy / railHeight, railHeight, sections);
-                            },
-                            onVerticalDragEnd: (_) {
-                              setState(() => _scrubbing = false);
-                              _scheduleBubbleHide();
-                            },
-                            child: Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                Center(
-                                  child: Container(
-                                    width: 3.5,
-                                    height: double.infinity,
-                                    margin: const EdgeInsets.symmetric(vertical: 8),
-                                    decoration: BoxDecoration(
-                                      color: IOSTheme.borderStrong.withOpacity(_scrubbing ? 0.85 : 0.4),
-                                      borderRadius: BorderRadius.circular(4),
+                          child: LayoutBuilder(
+                            builder: (_, railBox) {
+                              final usable = (railBox.maxHeight - 38).clamp(1.0, double.infinity);
+                              double dyToFrac(double dy) => ((dy - 19) / usable).clamp(0.0, 1.0);
+                              return GestureDetector(
+                                behavior: HitTestBehavior.translucent,
+                                onVerticalDragStart: (d) {
+                                  setState(() => _scrubbing = true);
+                                  _bubbleHideTimer?.cancel();
+                                  _scrubToFraction(dyToFrac(d.localPosition.dy), sections);
+                                },
+                                onVerticalDragUpdate: (d) {
+                                  _scrubToFraction(dyToFrac(d.localPosition.dy), sections);
+                                },
+                                onVerticalDragEnd: (_) {
+                                  setState(() => _scrubbing = false);
+                                  _scheduleBubbleHide();
+                                },
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    Center(
+                                      child: Container(
+                                        width: 3.5,
+                                        height: double.infinity,
+                                        margin: const EdgeInsets.symmetric(vertical: 8),
+                                        decoration: BoxDecoration(
+                                          color: IOSTheme.borderStrong.withOpacity(_scrubbing ? 0.85 : 0.4),
+                                          borderRadius: BorderRadius.circular(4),
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                ),
-                                Positioned(
-                                  top: 8 + _scrubFraction * (railHeight - 102).clamp(1.0, double.infinity),
-                                  right: 3,
-                                  child: Container(
-                                    width: _scrubbing ? 10 : 7,
-                                    height: 30,
-                                    decoration: BoxDecoration(
-                                      gradient: const LinearGradient(colors: [IOSTheme.accentBlue, IOSTheme.accentPurple]),
-                                      borderRadius: BorderRadius.circular(999),
+                                    Positioned(
+                                      top: 4 + _scrubFraction * usable,
+                                      right: 3,
+                                      child: Container(
+                                        width: _scrubbing ? 10 : 7,
+                                        height: 30,
+                                        decoration: BoxDecoration(
+                                          gradient: const LinearGradient(colors: [IOSTheme.accentBlue, IOSTheme.accentPurple]),
+                                          borderRadius: BorderRadius.circular(999),
+                                        ),
+                                      ),
                                     ),
-                                  ),
+                                  ],
                                 ),
-                              ],
-                            ),
+                              );
+                            },
                           ),
                         ),
 
                       if (_showTimeBubble && _activeTimeLabel.isNotEmpty)
                         Positioned(
-                          top: 8 + _scrubFraction * (railHeight - 110).clamp(1.0, double.infinity),
+                          top: 8 + _scrubFraction * (railHeight - 106).clamp(1.0, double.infinity),
                           right: 30,
                           child: IgnorePointer(
                             child: IOSTheme.frostedPill(

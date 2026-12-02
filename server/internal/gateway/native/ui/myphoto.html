@@ -2216,10 +2216,11 @@
       function scrub(clientY) {
         if (!timelineSections.length) return;
         const rect = rail.getBoundingClientRect();
-        const frac = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
-        thumb.style.top = (frac * Math.max(1, rect.height - 34)) + 'px';
+        const usable = Math.max(1, rect.height - 34);
+        const frac = Math.max(0, Math.min(1, (clientY - rect.top - 17) / usable));
+        thumb.style.top = (frac * usable) + 'px';
         window.scrollTo(0, frac * Math.max(1, document.documentElement.scrollHeight - window.innerHeight));
-        const idx = Math.min(timelineSections.length - 1, Math.floor(frac * timelineSections.length));
+        const idx = timelineSections.length <= 1 ? 0 : Math.min(timelineSections.length - 1, Math.round(frac * (timelineSections.length - 1)));
         bubble.textContent = timelineSections[idx].label; bubble.style.display = 'block';
         bubble.style.top = Math.max(70, Math.min(window.innerHeight - 60, clientY - 16)) + 'px';
       }
