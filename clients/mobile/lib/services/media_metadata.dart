@@ -196,8 +196,8 @@ Future<ExtractedMediaMetadata> resolveAssetMetadata(AssetEntity entity, Uint8Lis
   if (lat == null || lng == null) {
     try {
       final ll = await entity.latlngAsync();
-      final lt = ll.latitude ?? 0.0;
-      final lg = ll.longitude ?? 0.0;
+      final lt = ll?.latitude ?? 0.0;
+      final lg = ll?.longitude ?? 0.0;
       if (lt.abs() > 0.0001 || lg.abs() > 0.0001) {
         lat = lt;
         lng = lg;
