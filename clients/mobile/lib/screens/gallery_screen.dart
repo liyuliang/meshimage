@@ -467,6 +467,30 @@ class _GalleryScreenState extends State<GalleryScreen> {
     );
   }
 
+  void _toggleSelectAll() {
+    final all = _filteredAssets;
+    final allSelected = all.isNotEmpty && all.every((a) => _selectedIds.contains(a.id));
+    setState(() {
+      if (allSelected) {
+        _selectedIds.clear();
+      } else {
+        _selectedIds.addAll(all.map((e) => e.id));
+      }
+    });
+  }
+
+  void _toggleSectionSelection(_TimelineSection sec) {
+    final secIds = sec.assets.map((e) => e.id).toList();
+    final allInSec = secIds.isNotEmpty && secIds.every(_selectedIds.contains);
+    setState(() {
+      if (allInSec) {
+        _selectedIds.removeAll(secIds);
+      } else {
+        _selectedIds.addAll(secIds);
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.of(context).size.width;
@@ -511,7 +535,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 4),
               minSize: 28,
               onPressed: () async {
-                final uploaded = await Navigator.of(context).push<int>(
+                final uploaded = await Navigator.of(context, rootNavigator: true).push<int>(
                   CupertinoPageRoute(
                     builder: (_) => LocalPickerScreen(api: widget.api, userId: widget.userId),
                   ),
@@ -608,7 +632,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                           label: IOSTheme.tr('选择设备照片上传', 'Upload Media'),
                                           icon: CupertinoIcons.plus,
                                           onPressed: () async {
-                                            final uploaded = await Navigator.of(context).push<int>(
+                                            final uploaded = await Navigator.of(context, rootNavigator: true).push<int>(
                                               CupertinoPageRoute(
                                                 builder: (_) => LocalPickerScreen(api: widget.api, userId: widget.userId),
                                               ),
@@ -699,22 +723,59 @@ class _GalleryScreenState extends State<GalleryScreen> {
                           else
                             for (final sec in sections) ...[
                               SliverToBoxAdapter(
-                                child: Container(
-                                  height: _headerHeight,
-                                  padding: const EdgeInsets.fromLTRB(12, 10, 22, 4),
-                                  alignment: Alignment.centerLeft,
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Text(
-                                        sec.label,
-                                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
-                                      ),
-                                      Text(
-                                        '${sec.assets.length}',
-                                        style: TextStyle(fontSize: 12, color: IOSTheme.textFaint),
-                                      ),
-                                    ],
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: _selectMode ? () => _toggleSectionSelection(sec) : null,
+                                  child: Container(
+                                    height: _headerHeight,
+                                    padding: const EdgeInsets.fromLTRB(12, 10, 22, 4),
+                                    alignment: Alignment.centerLeft,
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if (_selectMode) ...[
+                                              Builder(builder: (_) {
+                                                final allInSec = sec.assets.isNotEmpty &&
+                                                    sec.assets.every((a) => _selectedIds.contains(a.id));
+                                                return Container(
+                                                  width: 20,
+                                                  height: 20,
+                                                  margin: const EdgeInsets.only(right: 8),
+                                                  decoration: BoxDecoration(
+                                                    shape: BoxShape.circle,
+                                                    color: allInSec ? IOSTheme.accentBlue : CupertinoColors.transparent,
+                                                    border: Border.all(
+                                                      color: allInSec ? IOSTheme.accentBlue : IOSTheme.borderStrong,
+                                                      width: 1.5,
+                                                    ),
+                                                  ),
+                                                  child: allInSec
+                                                      ? const Icon(CupertinoIcons.check_mark, size: 12, color: CupertinoColors.white)
+                                                      : null,
+                                                );
+                                              }),
+                                            ],
+                                            Text(
+                                              sec.label,
+                                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
+                                            ),
+                                          ],
+                                        ),
+                                        Text(
+                                          _selectMode
+                                              ? '${sec.assets.where((a) => _selectedIds.contains(a.id)).length}/${sec.assets.length}'
+                                              : '${sec.assets.length}',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: _selectMode ? IOSTheme.accentBlue : IOSTheme.textFaint,
+                                            fontWeight: _selectMode ? FontWeight.w600 : FontWeight.w400,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -736,7 +797,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                           });
                                           return;
                                         }
-                                        final changed = await Navigator.of(context).push<bool>(
+                                        final changed = await Navigator.of(context, rootNavigator: true).push<bool>(
                                           CupertinoPageRoute(
                                             builder: (_) => AssetViewerScreen(
                                               api: widget.api,
@@ -954,7 +1015,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
             // Multi-select batch action bar
             if (_selectMode)
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                 decoration: BoxDecoration(
                   color: IOSTheme.barBackground,
                   border: Border(top: BorderSide(color: IOSTheme.border, width: 0.6)),
@@ -962,9 +1023,29 @@ class _GalleryScreenState extends State<GalleryScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      IOSTheme.tr('已选择 ${_selectedIds.length} 项', '${_selectedIds.length} selected'),
-                      style: TextStyle(color: IOSTheme.textDim, fontSize: 13),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          minSize: 30,
+                          color: IOSTheme.bgElev,
+                          borderRadius: BorderRadius.circular(16),
+                          onPressed: _toggleSelectAll,
+                          child: Text(
+                            (_filteredAssets.isNotEmpty &&
+                                    _filteredAssets.every((a) => _selectedIds.contains(a.id)))
+                                ? IOSTheme.tr('取消全选', 'Deselect All')
+                                : IOSTheme.tr('全选', 'Select All'),
+                            style: const TextStyle(color: IOSTheme.accentBlue, fontSize: 13, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          IOSTheme.tr('已选 ${_selectedIds.length} 项', '${_selectedIds.length} selected'),
+                          style: TextStyle(color: IOSTheme.textDim, fontSize: 13),
+                        ),
+                      ],
                     ),
                     CupertinoButton(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),

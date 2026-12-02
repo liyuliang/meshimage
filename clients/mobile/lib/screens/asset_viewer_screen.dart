@@ -82,9 +82,28 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
     }
   }
 
+  Future<void> _openInfoSheet() async {
+    if (!_asset.hasLocation || !_asset.hasCoordinates) {
+      try {
+        final fresh = await widget.api.getAsset(_asset.id);
+        if (mounted) {
+          setState(() {
+            if (fresh.hasLocation || fresh.hasCoordinates) {
+              _mutated = true;
+            }
+            _asset = fresh;
+          });
+        }
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    await showAssetMetadataSheet(context, _asset);
+  }
+
   @override
   Widget build(BuildContext context) {
     final variant = _asset.isArchivePendingRestore ? 'thumb_md' : 'original';
+    final bottomInset = MediaQuery.of(context).padding.bottom;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -124,7 +143,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
           onTap: () => setState(() => _chromeVisible = !_chromeVisible),
           onVerticalDragEnd: (details) {
             if ((details.primaryVelocity ?? 0) < -300) {
-              showAssetMetadataSheet(context, _asset);
+              _openInfoSheet();
             }
           },
           child: Stack(
@@ -169,7 +188,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
                 Positioned(
                   left: 20,
                   right: 20,
-                  bottom: 92,
+                  bottom: bottomInset + 92,
                   child: IOSTheme.frostedPill(
                     padding: const EdgeInsets.all(14),
                     child: Column(
@@ -195,7 +214,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
                 Positioned(
                   left: 24,
                   right: 24,
-                  bottom: 24,
+                  bottom: bottomInset + 20,
                   child: Center(
                     child: IOSTheme.frostedPill(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -205,7 +224,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
                           CupertinoButton(
                             padding: const EdgeInsets.symmetric(horizontal: 14),
                             minSize: 32,
-                            onPressed: () => showAssetMetadataSheet(context, _asset),
+                            onPressed: _openInfoSheet,
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -255,7 +274,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
                 Positioned(
                   left: 20,
                   right: 20,
-                  bottom: 84,
+                  bottom: bottomInset + 84,
                   child: Center(
                     child: IOSTheme.frostedPill(
                       child: Text(_statusMsg!, style: const TextStyle(color: CupertinoColors.systemYellow, fontSize: 12)),

@@ -886,6 +886,76 @@ func (s *Service) UpdateAsset(actorID, assetID int64, originalFilename string, i
 	return &cp, nil
 }
 
+// BackfillAssetMetadata fills previously missing media metadata fields (EXIF time, dimensions, GPS/location, thumbnails).
+func (s *Service) BackfillAssetMetadata(assetID int64, patch CommitRequest) (*MediaAsset, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	a, ok := s.assets[assetID]
+	if !ok || a.IsDeleted {
+		return nil, false
+	}
+	changed := false
+	if (a.CapturedAt == nil || a.CapturedAt.IsZero()) && patch.CapturedAt != nil && !patch.CapturedAt.IsZero() {
+		t := patch.CapturedAt.UTC()
+		a.CapturedAt = &t
+		changed = true
+	}
+	if (a.Width == 0 || a.Height == 0) && patch.Width > 0 && patch.Height > 0 {
+		a.Width = patch.Width
+		a.Height = patch.Height
+		changed = true
+	}
+	if a.DurationMs == 0 && patch.DurationMs > 0 {
+		a.DurationMs = patch.DurationMs
+		changed = true
+	}
+	if strings.TrimSpace(a.Format) == "" && strings.TrimSpace(patch.Format) != "" {
+		a.Format = strings.ToUpper(strings.TrimSpace(patch.Format))
+		changed = true
+	}
+	if strings.TrimSpace(a.MimeType) == "" && strings.TrimSpace(patch.MimeType) != "" {
+		a.MimeType = strings.TrimSpace(patch.MimeType)
+		changed = true
+	}
+	if (a.Latitude == nil || a.Longitude == nil) && patch.Latitude != nil && patch.Longitude != nil {
+		lat, lng := *patch.Latitude, *patch.Longitude
+		a.Latitude = &lat
+		a.Longitude = &lng
+		changed = true
+	}
+	if strings.TrimSpace(a.Location) == "" && strings.TrimSpace(patch.Location) != "" {
+		a.Location = strings.TrimSpace(patch.Location)
+		changed = true
+	}
+	if (a.ExifJSON == "" || a.ExifJSON == "{}") && strings.TrimSpace(patch.ExifJSON) != "" && patch.ExifJSON != "{}" {
+		a.ExifJSON = patch.ExifJSON
+		changed = true
+	}
+	if a.ThumbSMHash == "" && patch.ThumbSMHash != "" {
+		a.ThumbSMHash = patch.ThumbSMHash
+		changed = true
+	}
+	if a.ThumbMDHash == "" && patch.ThumbMDHash != "" {
+		a.ThumbMDHash = patch.ThumbMDHash
+		changed = true
+	}
+	if changed && s.db != nil {
+		_, _ = s.db.Exec(`
+			UPDATE media_assets SET
+				captured_at = $1, width = $2, height = $3, duration_ms = $4,
+				format = $5, mime_type = $6, location = $7, latitude = $8, longitude = $9,
+				exif_json = $10, thumb_sm_hash = $11, thumb_md_hash = $12
+			WHERE id = $13`,
+			a.CapturedAt, a.Width, a.Height, a.DurationMs,
+			a.Format, a.MimeType, a.Location, a.Latitude, a.Longitude,
+			a.ExifJSON, a.ThumbSMHash, a.ThumbMDHash, a.ID,
+		)
+	}
+	cp := *a
+	return &cp, changed
+}
+
 // BatchDelete soft-deletes assets and sets purge_after_at to avoid OSS 60-day early-deletion penalties.
 func (s *Service) BatchDelete(actorID int64, assetIDs []int64, now time.Time) (immediatePurge []int64, delayedPurge []int64) {
 	s.mu.Lock()

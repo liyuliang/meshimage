@@ -83,6 +83,10 @@ class _BackupScreenState extends State<BackupScreen> {
           if (bytes == null) continue;
           final filename = entity.title ?? (entity.type == AssetType.video ? 'video_${entity.id}.mp4' : 'asset_${entity.id}.jpg');
           final meta = await resolveAssetMetadata(entity, bytes);
+          Uint8List? thumbBytes;
+          try {
+            thumbBytes = await entity.thumbnailDataWithSize(const ThumbnailSize.square(360), quality: 80);
+          } catch (_) {}
           final isScreenshot = meta.albumGroup == 'screenshot' ||
               filename.toLowerCase().contains('screenshot') ||
               (entity.relativePath?.toLowerCase().contains('screenshot') ?? false);
@@ -105,6 +109,7 @@ class _BackupScreenState extends State<BackupScreen> {
             exif: meta.exif,
             albumGroup: meta.albumGroup,
             localPath: origFile?.path ?? '',
+            thumbBytes: thumbBytes,
           );
           queued++;
           if (mounted) {

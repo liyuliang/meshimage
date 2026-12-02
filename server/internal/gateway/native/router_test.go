@@ -4,12 +4,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/liyuliang/meshimage/server/agent"
@@ -1005,5 +1011,85 @@ func TestChunkedResumableUploadAndRangeDownload(t *testing.T) {
 	_ = rngResp.Body.Close()
 	if !bytes.Equal(part, payload[100:200]) {
 		t.Fatalf("range slice mismatch: len=%d", len(part))
+	}
+}
+
+func TestMediaMetadataExtractionAndThumbGeneration(t *testing.T) {
+	// Build minimal 800x600 JPEG with Shanghai GPS EXIF inside APP1
+	srcImg := image.NewRGBA(image.Rect(0, 0, 800, 600))
+	for y := 0; y < 600; y++ {
+		for x := 0; x < 800; x++ {
+			srcImg.Set(x, y, color.RGBA{R: uint8(x % 256), G: uint8(y % 256), B: 180, A: 255})
+		}
+	}
+	var jpgBuf bytes.Buffer
+	if err := jpeg.Encode(&jpgBuf, srcImg, &jpeg.Options{Quality: 85}); err != nil {
+		t.Fatalf("encode jpeg: %v", err)
+	}
+	rawJpg := jpgBuf.Bytes()
+
+	// Construct minimal big-endian TIFF EXIF with GPSInfo IFD (31.2304N, 121.4737E)
+	var tiff bytes.Buffer
+	tiff.Write([]byte{'M', 'M', 0x00, 0x2A})
+	_ = binary.Write(&tiff, binary.BigEndian, uint32(8))
+	// IFD0 at 8: 1 entry (GPSInfo 0x8825 -> offset 26)
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(1))
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(0x8825))
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(4))
+	_ = binary.Write(&tiff, binary.BigEndian, uint32(1))
+	_ = binary.Write(&tiff, binary.BigEndian, uint32(26))
+	_ = binary.Write(&tiff, binary.BigEndian, uint32(0)) // next IFD
+	// GPS IFD at 26: 4 entries -> 26 + 2 + 4*12 + 4 = 80
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(4))
+	// LatRef N
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(0x0001))
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(2))
+	_ = binary.Write(&tiff, binary.BigEndian, uint32(2))
+	tiff.Write([]byte{'N', 0, 0, 0})
+	// Lat rationals at 80 (3*8=24 bytes)
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(0x0002))
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(5))
+	_ = binary.Write(&tiff, binary.BigEndian, uint32(3))
+	_ = binary.Write(&tiff, binary.BigEndian, uint32(80))
+	// LngRef E
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(0x0003))
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(2))
+	_ = binary.Write(&tiff, binary.BigEndian, uint32(2))
+	tiff.Write([]byte{'E', 0, 0, 0})
+	// Lng rationals at 104
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(0x0004))
+	_ = binary.Write(&tiff, binary.BigEndian, uint16(5))
+	_ = binary.Write(&tiff, binary.BigEndian, uint32(3))
+	_ = binary.Write(&tiff, binary.BigEndian, uint32(104))
+	_ = binary.Write(&tiff, binary.BigEndian, uint32(0))
+	// Write rationals: 31 deg, 13.824 min -> 31, 13824/1000, 0; 121 deg, 28.422 min
+	for _, r := range [][2]uint32{{31, 1}, {13824, 1000}, {0, 1}, {121, 1}, {28422, 1000}, {0, 1}} {
+		_ = binary.Write(&tiff, binary.BigEndian, r[0])
+		_ = binary.Write(&tiff, binary.BigEndian, r[1])
+	}
+	var app1 bytes.Buffer
+	app1.Write([]byte{0xFF, 0xE1})
+	_ = binary.Write(&app1, binary.BigEndian, uint16(2+6+tiff.Len()))
+	app1.Write([]byte("Exif\x00\x00"))
+	app1.Write(tiff.Bytes())
+
+	withExif := append([]byte{0xFF, 0xD8}, app1.Bytes()...)
+	withExif = append(withExif, rawJpg[2:]...)
+
+	extracted := extractMetadataFromBytes(withExif, "shanghai.jpg", "photo")
+	if extracted.Latitude == nil || extracted.Longitude == nil {
+		t.Fatalf("expected GPS coordinates extracted from JPEG EXIF")
+	}
+	if math.Abs(*extracted.Latitude-31.2304) > 0.01 || math.Abs(*extracted.Longitude-121.4737) > 0.01 {
+		t.Fatalf("unexpected GPS coords: (%v, %v)", *extracted.Latitude, *extracted.Longitude)
+	}
+	if !strings.Contains(extracted.Location, "上海") {
+		t.Fatalf("expected reverse geocoded city name containing 上海, got %q", extracted.Location)
+	}
+
+	// Verify server-side JPEG thumbnail resize
+	resized := resizeMaxEdge(srcImg, 320)
+	if resized.Bounds().Dx() != 320 || resized.Bounds().Dy() != 240 {
+		t.Fatalf("expected 320x240 thumbnail, got %dx%d", resized.Bounds().Dx(), resized.Bounds().Dy())
 	}
 }

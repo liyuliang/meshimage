@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:photo_manager/photo_manager.dart';
 
@@ -98,6 +99,9 @@ ExtractedMediaMetadata extractFullMediaMetadata(
       durationMs = bmff.durationMs;
       format = bmff.format;
       mimeType = bmff.mimeType;
+      latitude = bmff.latitude;
+      longitude = bmff.longitude;
+      exif.addAll(bmff.exif);
     }
   }
 
@@ -107,7 +111,7 @@ ExtractedMediaMetadata extractFullMediaMetadata(
     mimeType = inferred.$2;
   }
 
-  final locStr = (latitude != null && longitude != null) ? formatCoordinates(latitude, longitude) : '';
+  final locStr = (latitude != null && longitude != null) ? lookupOfflineCityLocation(latitude, longitude) : '';
   if (relativePath != null && relativePath.isNotEmpty) {
     exif['relative_path'] = relativePath;
   }
@@ -190,7 +194,7 @@ Future<ExtractedMediaMetadata> resolveAssetMetadata(AssetEntity entity, Uint8Lis
     durationMs = entity.duration * 1000;
   }
 
-  // 4. Location GPS: embedded EXIF GPS -> fallback PhotoManager latlngAsync()
+  // 4. Location GPS: embedded EXIF/MP4/HEIC GPS -> fallback PhotoManager latlngAsync()
   var lat = parsed.latitude;
   var lng = parsed.longitude;
   if (lat == null || lng == null) {
@@ -204,7 +208,7 @@ Future<ExtractedMediaMetadata> resolveAssetMetadata(AssetEntity entity, Uint8Lis
       }
     } catch (_) {}
   }
-  final locStr = (lat != null && lng != null) ? formatCoordinates(lat, lng) : parsed.location;
+  final locStr = (lat != null && lng != null) ? lookupOfflineCityLocation(lat, lng) : parsed.location;
 
   // 5. Format / MIME type
   var mimeType = parsed.mimeType;
@@ -287,6 +291,69 @@ String formatCoordinates(double lat, double lng) {
   final ns = lat >= 0 ? 'N' : 'S';
   final ew = lng >= 0 ? 'E' : 'W';
   return '${lat.abs().toStringAsFixed(4)}°$ns, ${lng.abs().toStringAsFixed(4)}°$ew';
+}
+
+const List<(String, double, double)> _offlineCities = [
+  ('中国 · 北京市', 39.9042, 116.4074),
+  ('中国 · 上海市', 31.2304, 121.4737),
+  ('中国 · 广州市', 23.1291, 113.2644),
+  ('中国 · 深圳市', 22.5431, 114.0579),
+  ('中国 · 杭州市', 30.2741, 120.1551),
+  ('中国 · 成都市', 30.5728, 104.0668),
+  ('中国 · 武汉市', 30.5928, 114.3055),
+  ('中国 · 南京市', 32.0603, 118.7969),
+  ('中国 · 西安市', 34.3416, 108.9398),
+  ('中国 · 重庆市', 29.5630, 106.5516),
+  ('中国 · 苏州市', 31.2989, 120.5853),
+  ('中国 · 天津市', 39.3434, 117.3616),
+  ('中国 · 长沙市', 28.2282, 112.9388),
+  ('中国 · 郑州市', 34.7466, 113.6253),
+  ('中国 · 青岛市', 36.0671, 120.3826),
+  ('中国 · 厦门市', 24.4798, 118.0894),
+  ('中国 · 合肥市', 31.8206, 117.2272),
+  ('中国 · 昆明市', 24.8801, 102.8329),
+  ('中国 · 沈阳市', 41.8057, 123.4315),
+  ('中国 · 大连市', 38.9140, 121.6147),
+  ('中国 · 福州市', 26.0745, 119.2965),
+  ('中国 · 济南市', 36.6512, 117.1201),
+  ('中国 · 宁波市', 29.8683, 121.5440),
+  ('中国 · 无锡市', 31.4912, 120.3119),
+  ('中国 · 东莞市', 23.0207, 113.7518),
+  ('中国 · 佛山市', 23.0215, 113.1214),
+  ('中国 · 珠海市', 22.2710, 113.5767),
+  ('中国 · 海口市', 20.0440, 110.1983),
+  ('中国 · 三亚市', 18.2528, 109.5119),
+  ('中国 · 香港', 22.3193, 114.1694),
+  ('中国 · 澳门', 22.1987, 113.5439),
+  ('中国 · 台北市', 25.0330, 121.5654),
+  ('日本 · 东京', 35.6762, 139.6503),
+  ('韩国 · 首尔', 37.5665, 126.9780),
+  ('新加坡', 1.3521, 103.8198),
+  ('英国 · 伦敦', 51.5072, -0.1276),
+  ('法国 · 巴黎', 48.8566, 2.3522),
+  ('美国 · 纽约', 40.7128, -74.0060),
+  ('美国 · 旧金山', 37.7749, -122.4194),
+  ('澳大利亚 · 悉尼', -33.8688, 151.2093),
+];
+
+String lookupOfflineCityLocation(double lat, double lng) {
+  if (lat.abs() < 0.0001 && lng.abs() < 0.0001) return '';
+  var bestDist = 999999.0;
+  var bestCity = '';
+  for (final c in _offlineCities) {
+    final dLat = lat - c.$2;
+    final dLng = (lng - c.$3) * math.cos(lat * math.pi / 180.0);
+    final dist = math.sqrt(dLat * dLat + dLng * dLng);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestCity = c.$1;
+    }
+  }
+  final coords = formatCoordinates(lat, lng);
+  if (bestCity.isNotEmpty && bestDist <= 0.65) {
+    return '$bestCity ($coords)';
+  }
+  return coords;
 }
 
 /// Formats a local [DateTime] into concise `YYYY-MM-DD HH:mm` text.
@@ -388,6 +455,23 @@ _ParsedJpeg _parseJpegMetadata(Uint8List bytes) {
           bytes[headerStart + 4] == 0x00 &&
           bytes[headerStart + 5] == 0x00) {
         orientation = _parseTiffIntoOut(bytes, bd, headerStart + 6, pos + segLen, out) ?? orientation;
+      } else if (out.latitude == null || out.longitude == null) {
+        final xmpHeader = ascii.decode(bytes.sublist(headerStart, math.min(pos + segLen, headerStart + 32)), allowInvalid: true);
+        if (xmpHeader.contains('ns.adobe.com/xap/1.0/')) {
+          final xmpText = utf8.decode(bytes.sublist(headerStart, pos + segLen), allowMalformed: true);
+          final latM = RegExp(r'exif:GPSLatitude[=>"\s]+([0-9]+),([0-9.]+)([NS])').firstMatch(xmpText);
+          final lngM = RegExp(r'exif:GPSLongitude[=>"\s]+([0-9]+),([0-9.]+)([EW])').firstMatch(xmpText);
+          if (latM != null && lngM != null) {
+            var lat = double.parse(latM.group(1)!) + double.parse(latM.group(2)!) / 60.0;
+            var lng = double.parse(lngM.group(1)!) + double.parse(lngM.group(2)!) / 60.0;
+            if (latM.group(3) == 'S') lat = -lat;
+            if (lngM.group(3) == 'W') lng = -lng;
+            if (lat.abs() > 0.0001 || lng.abs() > 0.0001) {
+              out.latitude = lat;
+              out.longitude = lng;
+            }
+          }
+        }
       }
     } else if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
       // SOF frame header: length(2), precision(1), height(2), width(2)
@@ -491,14 +575,20 @@ Map<int, _TiffTagVal> _readIfdTags(
         final raw = ascii.decode(bytes.sublist(strStart, strStart + valCount), allowInvalid: true);
         result[tag] = _TiffTagVal(asciiValue: raw.replaceAll('\x00', '').trim());
       }
-    } else if (type == 5 && valCount > 0 && valCount <= 8) {
+    } else if ((type == 5 || type == 10) && valCount > 0 && valCount <= 8) {
       final ratStart = tiffStart + bd.getUint32(entry + 8, endian);
       if (ratStart >= tiffStart && ratStart + valCount * 8 <= segEnd) {
         final vals = <double>[];
         for (var r = 0; r < valCount; r++) {
-          final num = bd.getUint32(ratStart + r * 8, endian);
-          final den = bd.getUint32(ratStart + r * 8 + 4, endian);
-          vals.add(den == 0 ? 0.0 : num / den);
+          if (type == 10) {
+            final num = bd.getInt32(ratStart + r * 8, endian);
+            final den = bd.getInt32(ratStart + r * 8 + 4, endian);
+            vals.add(den == 0 ? 0.0 : num / den);
+          } else {
+            final num = bd.getUint32(ratStart + r * 8, endian);
+            final den = bd.getUint32(ratStart + r * 8 + 4, endian);
+            vals.add(den == 0 ? 0.0 : num / den);
+          }
         }
         result[tag] = _TiffTagVal(rationals: vals);
       }
@@ -556,6 +646,9 @@ class _ParsedBmff {
   int durationMs = 0;
   String format = 'MP4';
   String mimeType = 'video/mp4';
+  double? latitude;
+  double? longitude;
+  final Map<String, dynamic> exif = {};
 }
 
 _ParsedBmff _parseIsoBmffMetadata(Uint8List bytes) {
@@ -575,6 +668,47 @@ _ParsedBmff _parseIsoBmffMetadata(Uint8List bytes) {
     }
   }
   _scanBmffRange(bytes, bd, 0, bytes.length, 0, out);
+
+  // Scan embedded Exif (common in HEIC/HEIF) or ©xyz ISO-6709 GPS (common in MP4/MOV)
+  final scanLimit = math.min(bytes.length, 1024 * 1024);
+  if (out.latitude == null || out.longitude == null || out.capturedAt == null) {
+    for (var i = 0; i + 14 <= scanLimit; i++) {
+      if (bytes[i] == 0x45 &&
+          bytes[i + 1] == 0x78 &&
+          bytes[i + 2] == 0x69 &&
+          bytes[i + 3] == 0x66 &&
+          bytes[i + 4] == 0x00 &&
+          bytes[i + 5] == 0x00) {
+        final jpgTmp = _ParsedJpeg();
+        _parseTiffIntoOut(bytes, bd, i + 6, math.min(bytes.length, i + 6 + 65536), jpgTmp);
+        out.capturedAt ??= jpgTmp.capturedAt;
+        if (jpgTmp.latitude != null && jpgTmp.longitude != null) {
+          out.latitude = jpgTmp.latitude;
+          out.longitude = jpgTmp.longitude;
+        }
+        out.exif.addAll(jpgTmp.exif);
+        break;
+      }
+    }
+  }
+  if (out.latitude == null || out.longitude == null) {
+    for (var i = 0; i + 12 <= bytes.length; i++) {
+      if (bytes[i] == 0xA9 && bytes[i + 1] == 0x78 && bytes[i + 2] == 0x79 && bytes[i + 3] == 0x7A) {
+        final end = math.min(bytes.length, i + 64);
+        final snippet = ascii.decode(bytes.sublist(i + 4, end), allowInvalid: true);
+        final m = RegExp(r'([+-]\d{1,3}\.\d+)([+-]\d{1,3}\.\d+)').firstMatch(snippet);
+        if (m != null) {
+          final lat = double.tryParse(m.group(1)!);
+          final lng = double.tryParse(m.group(2)!);
+          if (lat != null && lng != null && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180 && (lat.abs() > 0.0001 || lng.abs() > 0.0001)) {
+            out.latitude = lat;
+            out.longitude = lng;
+            break;
+          }
+        }
+      }
+    }
+  }
   return out;
 }
 
@@ -598,8 +732,10 @@ void _scanBmffRange(Uint8List bytes, ByteData bd, int start, int end, int depth,
 
     final contentStart = pos + headerLen;
     final boxEnd = pos + boxSize;
-    if (boxType == 'moov' || boxType == 'trak') {
+    if (boxType == 'moov' || boxType == 'trak' || boxType == 'udta') {
       _scanBmffRange(bytes, bd, contentStart, boxEnd, depth + 1, out);
+    } else if (boxType == 'meta' && contentStart + 4 < boxEnd) {
+      _scanBmffRange(bytes, bd, contentStart + 4, boxEnd, depth + 1, out);
     } else if (boxType == 'mvhd' && contentStart + 8 <= boxEnd) {
       final version = bytes[contentStart];
       int? creationSecs;

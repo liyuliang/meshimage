@@ -715,7 +715,7 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
           return GestureDetector(
             onLongPress: () => _showTileMenu(asset),
             onTap: () async {
-              final changed = await Navigator.of(context).push<bool>(
+              final changed = await Navigator.of(context, rootNavigator: true).push<bool>(
                 CupertinoPageRoute(
                   builder: (_) => AssetViewerScreen(
                     api: widget.api,

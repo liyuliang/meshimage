@@ -660,6 +660,7 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 				return
 			}
 		}
+		enrichCommitRequestFromStorage(r.Context(), svc, &req)
 		asset, err := appSvc.CommitAsset(req)
 		if err != nil {
 			status := http.StatusBadRequest
@@ -688,7 +689,30 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			writeJSON(w, status, map[string]string{"error": err.Error()})
 			return
 		}
+		probeBudget := 12
+		for i := range assets {
+			backfillAssetFromStorageIfNeeded(r.Context(), svc, appSvc, &assets[i], &probeBudget)
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"assets": assets})
+	})
+
+	mux.HandleFunc("GET /app/v1/assets/{id}", func(w http.ResponseWriter, r *http.Request) {
+		aid, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if opts.RequireAuth {
+			if u, ok := authUserFromCtx(r.Context()); ok {
+				if !appSvc.CanAccessAsset(u.ID, aid) {
+					writeJSON(w, http.StatusForbidden, map[string]string{"error": "access denied"})
+					return
+				}
+			}
+		}
+		asset, err := appSvc.GetAsset(aid)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		backfillAssetFromStorageIfNeeded(r.Context(), svc, appSvc, asset, nil)
+		writeJSON(w, http.StatusOK, asset)
 	})
 
 	mux.HandleFunc("GET /app/v1/albums/similar-groups", func(w http.ResponseWriter, r *http.Request) {
@@ -1065,6 +1089,12 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 				"thumb_md_path":    asset.ThumbMDPath,
 			})
 			return
+		}
+
+		if (variant == "thumb_sm" && asset.ThumbSMHash == "") || (variant == "thumb_md" && asset.ThumbMDHash == "") {
+			if serveGeneratedThumbnail(w, r, svc, asset, variant) {
+				return
+			}
 		}
 
 		if directMap := directTransferNodesMap(); len(directMap) > 0 {

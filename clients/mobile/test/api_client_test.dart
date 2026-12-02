@@ -487,4 +487,24 @@ void main() {
     expect(groups.first.recommendedKeepId, 102);
     expect(groups.first.assets.length, 2);
   });
+
+  test('lookupOfflineCityLocation and MP4 xyz GPS extraction work offline', () {
+    expect(lookupOfflineCityLocation(31.2304, 121.4737), contains('上海市'));
+    expect(lookupOfflineCityLocation(0.0, 0.0), isEmpty);
+
+    // Minimal MP4 ftyp + udta + ©xyz ISO-6709 GPS atom
+    final payload = <int>[
+      0, 0, 0, 16, ...ascii.encode('ftyp'), ...ascii.encode('mp42'), 0, 0, 0, 0,
+      0, 0, 0, 32, 0xA9, ...ascii.encode('xyz'), 0, 20, 0x15, 0xC7,
+      ...ascii.encode('+31.2304+121.4737+012.0/'),
+    ];
+    final meta = extractFullMediaMetadata(
+      Uint8List.fromList(payload),
+      filename: 'clip.mp4',
+      mediaType: 'video',
+    );
+    expect(meta.latitude, closeTo(31.2304, 0.001));
+    expect(meta.longitude, closeTo(121.4737, 0.001));
+    expect(meta.location, contains('上海市'));
+  });
 }

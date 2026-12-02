@@ -348,7 +348,9 @@ class MeshImageApiClient {
     final effectiveLng = longitude ?? extracted.longitude;
     final effectiveLocation = location.isNotEmpty
         ? location
-        : ((effectiveLat != null && effectiveLng != null) ? formatCoordinates(effectiveLat, effectiveLng) : extracted.location);
+        : ((effectiveLat != null && effectiveLng != null)
+            ? lookupOfflineCityLocation(effectiveLat, effectiveLng)
+            : extracted.location);
     final effectiveExif = (exif != null && exif.isNotEmpty) ? exif : extracted.exif;
     final effectiveGroup = albumGroup.isNotEmpty ? albumGroup : extracted.albumGroup;
     final ct = effectiveMime;
@@ -573,6 +575,15 @@ class MeshImageApiClient {
     final base = '$_cleanBase/media/v1/assets/$assetId/$variant';
     if (token.isEmpty) return base;
     return '$base?token=${Uri.encodeQueryComponent(token)}';
+  }
+
+  Future<MediaAsset> getAsset(int assetId) async {
+    final res = await _http.get(
+      Uri.parse('$_cleanBase/app/v1/assets/$assetId'),
+      headers: _headers(json: false),
+    );
+    if (res.statusCode >= 300) throw Exception('getAsset failed: ${res.statusCode}');
+    return MediaAsset.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
   }
 
   Future<List<SimilarGroup>> getSimilarGroups({required int userId}) async {

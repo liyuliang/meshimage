@@ -179,6 +179,15 @@
       backdrop-filter: blur(10px);
       display: flex; align-items: center; justify-content: space-between;
     }
+    .sticky-date.selectable { cursor: pointer; }
+    .sticky-date.selectable:hover .section-title { color: var(--accent); }
+    .date-check {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 18px; height: 18px; border-radius: 50%;
+      border: 1.5px solid var(--border-strong); margin-right: 8px;
+      font-size: 11px; color: #fff; vertical-align: text-bottom;
+    }
+    .date-check.checked { background: var(--accent); border-color: var(--accent); }
     .section-title { font-size: 15px; font-weight: 700; color: var(--text); }
     .section-count { font-size: 12px; color: var(--text-faint); }
 
@@ -206,7 +215,7 @@
       position: relative; aspect-ratio: 1 / 1; border-radius: 3px; overflow: hidden;
       background: var(--bg-elev); cursor: pointer;
     }
-    .media-card img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.2s; }
+    .media-card img, .media-card video { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.2s; }
     .media-card:hover img { transform: scale(1.03); }
     .media-card.selected { outline: 3px solid var(--accent); outline-offset: -3px; }
     .media-pill {
@@ -278,6 +287,13 @@
       background: var(--bg-panel); border: 1px solid var(--border); border-radius: 16px;
       padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
     }
+    .tx-row-main { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
+    .tx-thumb {
+      width: 46px; height: 46px; border-radius: 10px; object-fit: cover; flex-shrink: 0;
+      background: var(--bg-elev); border: 1px solid var(--border); display: flex;
+      align-items: center; justify-content: center; overflow: hidden; font-size: 18px;
+    }
+    .tx-thumb img, .tx-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
     .progress-track { height: 7px; border-radius: 999px; background: var(--bg-base); overflow: hidden; }
     .progress-fill {
       height: 100%; border-radius: 999px;
@@ -437,6 +453,7 @@
           <input id="uploadInput" type="file" accept="image/*,video/*" multiple class="hidden" onchange="queueWebUploads(this.files)" />
           <button class="btn primary" onclick="document.getElementById('uploadInput').click()">+ 上传</button>
           <button id="selectModeBtn" class="btn" onclick="toggleSelectMode()">选择</button>
+          <button id="selectAllBtn" class="btn hidden" onclick="toggleSelectAll()">全选</button>
           <button id="batchDelBtn" class="btn danger hidden" onclick="deleteSelected()">删除 (<span id="selCount">0</span>)</button>
           <button class="btn ghost" onclick="toggleTheme()" id="themeBtn" title="切换深浅主题">🌙</button>
           <a id="adminLink" href="#" onclick="window.open(location.protocol+'//'+location.hostname+':8080/','_blank');return false;" class="btn ghost hidden">基座</a>
@@ -666,6 +683,40 @@
       return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
     }
 
+    const WEB_CITIES = [
+      ['中国 · 北京市', 39.9042, 116.4074], ['中国 · 上海市', 31.2304, 121.4737], ['中国 · 广州市', 23.1291, 113.2644],
+      ['中国 · 深圳市', 22.5431, 114.0579], ['中国 · 杭州市', 30.2741, 120.1551], ['中国 · 成都市', 30.5728, 104.0668],
+      ['中国 · 武汉市', 30.5928, 114.3055], ['中国 · 南京市', 32.0603, 118.7969], ['中国 · 西安市', 34.3416, 108.9398],
+      ['中国 · 重庆市', 29.5630, 106.5516], ['中国 · 苏州市', 31.2989, 120.5853], ['中国 · 天津市', 39.3434, 117.3616],
+      ['中国 · 长沙市', 28.2282, 112.9388], ['中国 · 青岛市', 36.0671, 120.3826], ['中国 · 厦门市', 24.4798, 118.0894],
+      ['中国 · 昆明市', 24.8801, 102.8329], ['中国 · 香港', 22.3193, 114.1694], ['中国 · 台北市', 25.0330, 121.5654],
+      ['日本 · 东京', 35.6762, 139.6503], ['新加坡', 1.3521, 103.8198], ['美国 · 纽约', 40.7128, -74.0060],
+    ];
+    function formatCoordsWeb(lat, lng) {
+      return `${Math.abs(lat).toFixed(4)}°${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lng).toFixed(4)}°${lng >= 0 ? 'E' : 'W'}`;
+    }
+    function lookupCityWeb(lat, lng) {
+      if (lat == null || lng == null || (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001)) return '';
+      let bestDist = 999, bestName = '';
+      for (const [name, clat, clng] of WEB_CITIES) {
+        const dLat = lat - clat, dLng = (lng - clng) * Math.cos(lat * Math.PI / 180);
+        const d = Math.hypot(dLat, dLng);
+        if (d < bestDist) { bestDist = d; bestName = name; }
+      }
+      const coords = formatCoordsWeb(lat, lng);
+      return (bestName && bestDist <= 0.65) ? `${bestName} (${coords})` : coords;
+    }
+
+    async function canvasToThumbBytes(el, w, h) {
+      if (!w || !h) return null;
+      const maxEdge = 360, scale = Math.min(1, maxEdge / Math.max(w, h));
+      const tw = Math.max(1, Math.round(w * scale)), th = Math.max(1, Math.round(h * scale));
+      const c = document.createElement('canvas'); c.width = tw; c.height = th;
+      const ctx = c.getContext('2d'); ctx.drawImage(el, 0, 0, tw, th);
+      const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.8));
+      return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+    }
+
     async function extractBrowserMediaMetadata(file, u8) {
       const meta = {
         capturedAt: file.lastModified ? new Date(file.lastModified).toISOString() : null,
@@ -673,6 +724,7 @@
         format: (file.name.split('.').pop() || '').toUpperCase() || 'RAW',
         mimeType: file.type || 'application/octet-stream',
         albumGroup: (file.type || '').startsWith('video/') ? 'video' : 'camera',
+        thumbBytes: null,
       };
       const lower = (file.name || '').toLowerCase();
       if (lower.includes('screenshot')) meta.albumGroup = 'screenshot';
@@ -683,16 +735,30 @@
       if ((file.type || '').startsWith('image/')) {
         await new Promise(resolve => {
           const url = URL.createObjectURL(file); const img = new Image();
-          img.onload = () => { meta.width = img.naturalWidth; meta.height = img.naturalHeight; URL.revokeObjectURL(url); resolve(); };
+          img.onload = async () => {
+            meta.width = img.naturalWidth; meta.height = img.naturalHeight;
+            try { meta.thumbBytes = await canvasToThumbBytes(img, img.naturalWidth, img.naturalHeight); } catch {}
+            URL.revokeObjectURL(url); resolve();
+          };
           img.onerror = () => { URL.revokeObjectURL(url); resolve(); };
           img.src = url;
         });
       } else if ((file.type || '').startsWith('video/')) {
         await new Promise(resolve => {
           const url = URL.createObjectURL(file); const v = document.createElement('video');
-          v.preload = 'metadata';
-          v.onloadedmetadata = () => { meta.width = v.videoWidth || 0; meta.height = v.videoHeight || 0; URL.revokeObjectURL(url); resolve(); };
-          v.onerror = () => { URL.revokeObjectURL(url); resolve(); };
+          v.muted = true; v.playsInline = true; v.preload = 'metadata';
+          let settled = false;
+          const finish = () => { if (!settled) { settled = true; URL.revokeObjectURL(url); resolve(); } };
+          v.onloadedmetadata = () => {
+            meta.width = v.videoWidth || 0; meta.height = v.videoHeight || 0;
+            try { v.currentTime = Math.min(0.1, (v.duration || 1) / 2); } catch { finish(); }
+          };
+          v.onseeked = async () => {
+            try { meta.thumbBytes = await canvasToThumbBytes(v, v.videoWidth, v.videoHeight); } catch {}
+            finish();
+          };
+          v.onerror = finish;
+          setTimeout(finish, 2500);
           v.src = url;
         });
       }
@@ -702,64 +768,117 @@
         if (parsed.capturedAt) meta.capturedAt = parsed.capturedAt;
         if (parsed.lat != null && parsed.lng != null) {
           meta.latitude = parsed.lat; meta.longitude = parsed.lng;
-          meta.location = `${Math.abs(parsed.lat).toFixed(4)}°${parsed.lat >= 0 ? 'N' : 'S'}, ${Math.abs(parsed.lng).toFixed(4)}°${parsed.lng >= 0 ? 'E' : 'W'}`;
+          meta.location = lookupCityWeb(parsed.lat, parsed.lng);
         }
+      } else if (u8.length > 16) {
+        const bmff = parseBmffMetaQuick(u8);
+        if (bmff.lat != null && bmff.lng != null) {
+          meta.latitude = bmff.lat; meta.longitude = bmff.lng;
+          meta.location = lookupCityWeb(bmff.lat, bmff.lng);
+        }
+        if (bmff.capturedAt) meta.capturedAt = bmff.capturedAt;
       }
       return meta;
     }
 
+    function parseTiffBlockWeb(u8, dv, t0, limit) {
+      if (t0 + 8 > limit) return {};
+      const le = u8[t0] === 0x49 && u8[t0+1] === 0x49;
+      if (!le && !(u8[t0] === 0x4D && u8[t0+1] === 0x4D)) return {};
+      const readIfd = (off) => {
+        const tags = {}; if (off < t0 || off + 2 > limit) return tags;
+        const cnt = dv.getUint16(off, le);
+        for (let i = 0; i < cnt; i++) {
+          const e = off + 2 + i * 12; if (e + 12 > limit) break;
+          const tag = dv.getUint16(e, le), type = dv.getUint16(e + 2, le), valCnt = dv.getUint32(e + 4, le);
+          if (type === 4 && valCnt === 1) tags[tag] = dv.getUint32(e + 8, le);
+          else if (type === 2 && valCnt > 0 && valCnt <= 64) {
+            const so = valCnt <= 4 ? e + 8 : t0 + dv.getUint32(e + 8, le);
+            if (so >= t0 && so + valCnt <= limit) tags[tag] = new TextDecoder().decode(u8.slice(so, so + valCnt)).replace(/\0/g, '').trim();
+          } else if ((type === 5 || type === 10) && valCnt >= 3 && valCnt <= 8) {
+            const ro = t0 + dv.getUint32(e + 8, le), rats = [];
+            if (ro >= t0 && ro + valCnt * 8 <= limit) {
+              for (let r = 0; r < 3; r++) {
+                const n = type === 10 ? dv.getInt32(ro + r*8, le) : dv.getUint32(ro + r*8, le);
+                const d = type === 10 ? dv.getInt32(ro + r*8 + 4, le) : dv.getUint32(ro + r*8 + 4, le);
+                rats.push(d ? n / d : 0);
+              }
+              tags[tag] = rats;
+            }
+          }
+        }
+        return tags;
+      };
+      const ifd0 = readIfd(t0 + dv.getUint32(t0 + 4, le));
+      let capturedAt = null, lat = null, lng = null;
+      if (ifd0[0x8769]) {
+        const ex = readIfd(t0 + ifd0[0x8769]);
+        const rawDt = ex[0x9003] || ex[0x9004] || ifd0[0x0132];
+        if (rawDt && /^\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}/.test(rawDt)) {
+          const dt = new Date(rawDt.slice(0,10).replace(/:/g,'-') + 'T' + rawDt.slice(11,19));
+          if (!isNaN(dt.getTime())) capturedAt = dt.toISOString();
+        }
+      }
+      if (ifd0[0x8825]) {
+        const gps = readIfd(t0 + ifd0[0x8825]);
+        if (Array.isArray(gps[2]) && Array.isArray(gps[4])) {
+          lat = gps[2][0] + gps[2][1]/60 + gps[2][2]/3600;
+          lng = gps[4][0] + gps[4][1]/60 + gps[4][2]/3600;
+          if ((gps[1] || '').toUpperCase() === 'S') lat = -lat;
+          if ((gps[3] || '').toUpperCase() === 'W') lng = -lng;
+          if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) { lat = null; lng = null; }
+        }
+      }
+      return { capturedAt, lat, lng };
+    }
+
     function parseJpegExifQuick(u8) {
       const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
-      let pos = 2;
-      while (pos + 4 < u8.length) {
-        if (u8[pos] !== 0xFF) { pos++; continue; }
-        const marker = u8[pos + 1];
+      let pos = 2, out = {};
+      while (pos + 2 <= u8.length) {
+        while (pos < u8.length && u8[pos] !== 0xFF) pos++;
+        while (pos < u8.length && u8[pos] === 0xFF) pos++;
+        if (pos >= u8.length) break;
+        const marker = u8[pos++];
         if (marker === 0xDA || marker === 0xD9) break;
-        const len = dv.getUint16(pos + 2, false);
-        if (marker === 0xE1 && len > 16 && u8[pos+4] === 0x45 && u8[pos+5] === 0x78 && u8[pos+6] === 0x69 && u8[pos+7] === 0x66) {
-          const t0 = pos + 10, le = u8[t0] === 0x49 && u8[t0+1] === 0x49;
-          const readIfd = (off) => {
-            const tags = {}; if (off < t0 || off + 2 > pos + 2 + len) return tags;
-            const cnt = dv.getUint16(off, le);
-            for (let i = 0; i < cnt; i++) {
-              const e = off + 2 + i * 12; if (e + 12 > pos + 2 + len) break;
-              const tag = dv.getUint16(e, le), type = dv.getUint16(e + 2, le), valCnt = dv.getUint32(e + 4, le);
-              if (type === 4 && valCnt === 1) tags[tag] = dv.getUint32(e + 8, le);
-              else if (type === 2 && valCnt > 0 && valCnt <= 32) {
-                const so = valCnt <= 4 ? e + 8 : t0 + dv.getUint32(e + 8, le);
-                tags[tag] = new TextDecoder().decode(u8.slice(so, so + valCnt)).replace(/\0/g, '').trim();
-              } else if (type === 5 && valCnt >= 3) {
-                const ro = t0 + dv.getUint32(e + 8, le), rats = [];
-                for (let r = 0; r < 3; r++) { const n = dv.getUint32(ro + r*8, le), d = dv.getUint32(ro + r*8 + 4, le); rats.push(d ? n / d : 0); }
-                tags[tag] = rats;
-              }
-            }
-            return tags;
-          };
-          const ifd0 = readIfd(t0 + dv.getUint32(t0 + 4, le));
-          let capturedAt = null, lat = null, lng = null;
-          if (ifd0[0x8769]) {
-            const ex = readIfd(t0 + ifd0[0x8769]);
-            const rawDt = ex[0x9003] || ex[0x9004] || ifd0[0x0132];
-            if (rawDt && /^\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}/.test(rawDt)) {
-              const dt = new Date(rawDt.slice(0,10).replace(/:/g,'-') + 'T' + rawDt.slice(11,19));
-              if (!isNaN(dt.getTime())) capturedAt = dt.toISOString();
-            }
-          }
-          if (ifd0[0x8825]) {
-            const gps = readIfd(t0 + ifd0[0x8825]);
-            if (Array.isArray(gps[2]) && Array.isArray(gps[4])) {
-              lat = gps[2][0] + gps[2][1]/60 + gps[2][2]/3600;
-              lng = gps[4][0] + gps[4][1]/60 + gps[4][2]/3600;
-              if ((gps[1] || '').toUpperCase() === 'S') lat = -lat;
-              if ((gps[3] || '').toUpperCase() === 'W') lng = -lng;
-            }
-          }
-          return { capturedAt, lat, lng };
+        if (marker === 0x00 || marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+        if (pos + 2 > u8.length) break;
+        const len = dv.getUint16(pos, false);
+        if (len < 2 || pos + len > u8.length) break;
+        if (marker === 0xE1 && len > 16 && u8[pos+2] === 0x45 && u8[pos+3] === 0x78 && u8[pos+4] === 0x69 && u8[pos+5] === 0x66) {
+          const parsed = parseTiffBlockWeb(u8, dv, pos + 8, pos + len);
+          out = { ...out, ...parsed };
         }
-        pos += 2 + len;
+        pos += len;
       }
-      return {};
+      return out;
+    }
+
+    function parseBmffMetaQuick(u8) {
+      const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+      const out = {};
+      const scanLim = Math.min(u8.length, 1024 * 1024);
+      for (let i = 0; i + 16 < scanLim; i++) {
+        if (u8[i]===0x45 && u8[i+1]===0x78 && u8[i+2]===0x69 && u8[i+3]===0x66 && u8[i+4]===0 && u8[i+5]===0) {
+          const res = parseTiffBlockWeb(u8, dv, i + 6, Math.min(u8.length, i + 65536));
+          if (res.lat != null) { out.lat = res.lat; out.lng = res.lng; }
+          if (res.capturedAt) out.capturedAt = res.capturedAt;
+          break;
+        }
+      }
+      if (out.lat == null) {
+        for (let i = 0; i + 12 < u8.length; i++) {
+          if (u8[i]===0xA9 && u8[i+1]===0x78 && u8[i+2]===0x79 && u8[i+3]===0x7A) {
+            const snip = new TextDecoder().decode(u8.slice(i + 4, Math.min(u8.length, i + 64)));
+            const m = snip.match(/([+-]\d{1,3}\.\d+)([+-]\d{1,3}\.\d+)/);
+            if (m) {
+              const lat = parseFloat(m[1]), lng = parseFloat(m[2]);
+              if (Math.abs(lat) > 0.0001 || Math.abs(lng) > 0.0001) { out.lat = lat; out.lng = lng; break; }
+            }
+          }
+        }
+      }
+      return out;
     }
 
     async function doLogtoLogin() {
@@ -889,36 +1008,83 @@
       }).join('');
     }
 
-    function toggleSelectMode() {
-      selectMode = !selectMode;
-      selectedIds.clear();
-      document.getElementById('selectModeBtn').textContent = selectMode ? '完成' : '选择';
-      document.getElementById('batchDelBtn').classList.toggle('hidden', !selectMode);
-      document.getElementById('selCount').textContent = '0';
-      renderPhotosTimeline();
-    }
-
-    function renderCardHtml(a) {
-      const isSel = selectedIds.has(a.id);
-      const thumbUrl = `/media/v1/assets/${a.id}/thumb_sm?token=${encodeURIComponent(authToken)}`;
-      const fallbackUrl = `/media/v1/assets/${a.id}/original?token=${encodeURIComponent(authToken)}`;
-      const badge = a.media_type === 'video' ? '▶ VIDEO' : '';
-      return `<div class="media-card ${isSel ? 'selected' : ''}" onclick="onCardClick(${a.id})">
-        ${selectMode ? `<div class="media-check">${isSel ? '✓' : ''}</div>` : ''}
-        ${badge && timelineScale === 'day' ? `<div class="media-pill">${badge}</div>` : ''}
-        ${timelineScale === 'day' ? `<button class="media-info-btn" onclick="event.stopPropagation();openInspectorForId(${a.id})">详情</button>` : ''}
-        <img loading="lazy" src="${thumbUrl}" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='${fallbackUrl}'}else{this.onerror=null;this.style.opacity='0.3'}" alt="${a.original_filename || ''}" />
-      </div>`;
-    }
-
-    function renderPhotosTimeline() {
-      const filtered = allAssets.filter(a => {
+    function getFilteredAssets() {
+      return allAssets.filter(a => {
         if (mediaFilter === 'photo' && a.media_type === 'video') return false;
         if (mediaFilter === 'video' && a.media_type !== 'video') return false;
         if (mediaFilter === 'no_shot' && a.is_screenshot) return false;
         return true;
       });
+    }
+
+    function updateSelectControls() {
+      const visible = getFilteredAssets();
+      const allSelected = visible.length > 0 && visible.every(a => selectedIds.has(a.id));
+      document.getElementById('selectModeBtn').textContent = selectMode ? '完成' : '选择';
+      document.getElementById('selectAllBtn').classList.toggle('hidden', !selectMode);
+      document.getElementById('selectAllBtn').textContent = allSelected ? '取消全选' : '全选';
+      document.getElementById('batchDelBtn').classList.toggle('hidden', !selectMode);
+      document.getElementById('selCount').textContent = String(selectedIds.size);
+    }
+
+    function toggleSelectMode() {
+      selectMode = !selectMode;
+      selectedIds.clear();
+      updateSelectControls();
+      renderPhotosTimeline();
+    }
+
+    function toggleSelectAll() {
+      const visible = getFilteredAssets();
+      const allSelected = visible.length > 0 && visible.every(a => selectedIds.has(a.id));
+      if (allSelected) {
+        selectedIds.clear();
+      } else {
+        visible.forEach(a => selectedIds.add(a.id));
+      }
+      updateSelectControls();
+      renderPhotosTimeline();
+    }
+
+    function toggleSelectSection(secKey) {
+      if (!selectMode) return;
+      const sec = timelineSections.find(s => s.key === secKey);
+      if (!sec || !sec.items.length) return;
+      const allInSec = sec.items.every(a => selectedIds.has(a.id));
+      if (allInSec) {
+        sec.items.forEach(a => selectedIds.delete(a.id));
+      } else {
+        sec.items.forEach(a => selectedIds.add(a.id));
+      }
+      updateSelectControls();
+      renderPhotosTimeline();
+    }
+
+    function renderThumbMedia(a, variant = 'thumb_sm') {
+      const tok = encodeURIComponent(authToken);
+      const origUrl = `/media/v1/assets/${a.id}/original?token=${tok}`;
+      const thumbUrl = `/media/v1/assets/${a.id}/${variant}?token=${tok}`;
+      if (a.media_type === 'video' && !a.thumb_sm_hash) {
+        return `<video muted preload="metadata" playsinline src="${origUrl}#t=0.1"></video>`;
+      }
+      return `<img loading="lazy" src="${thumbUrl}" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='${origUrl}'}else{this.onerror=null;this.style.opacity='0.35'}" alt="${a.original_filename || ''}" />`;
+    }
+
+    function renderCardHtml(a) {
+      const isSel = selectedIds.has(a.id);
+      const badge = a.media_type === 'video' ? '▶ VIDEO' : '';
+      return `<div class="media-card ${isSel ? 'selected' : ''}" onclick="onCardClick(${a.id})">
+        ${selectMode ? `<div class="media-check">${isSel ? '✓' : ''}</div>` : ''}
+        ${badge && timelineScale === 'day' ? `<div class="media-pill">${badge}</div>` : ''}
+        ${timelineScale === 'day' ? `<button class="media-info-btn" onclick="event.stopPropagation();openInspectorForId(${a.id})">详情</button>` : ''}
+        ${renderThumbMedia(a, 'thumb_sm')}
+      </div>`;
+    }
+
+    function renderPhotosTimeline() {
+      const filtered = getFilteredAssets();
       document.getElementById('photosCount').textContent = String(filtered.length);
+      if (selectMode) updateSelectControls();
       const wrap = document.getElementById('photosTimelineContainer');
       const empty = document.getElementById('photosEmpty');
       const rail = document.getElementById('timelineRail');
@@ -952,9 +1118,8 @@
       if (timelineScale === 'year') {
         wrap.innerHTML = `<div class="year-grid">${timelineSections.map(s => {
           const c = s.items[0];
-          const url = `/media/v1/assets/${c.id}/thumb_md?token=${encodeURIComponent(authToken)}`;
           return `<div class="year-card" onclick="setScale('month', document.querySelector('[data-scale=month]'))">
-            <img src="${url}" />
+            ${renderThumbMedia(c, 'thumb_md')}
             <div class="year-overlay">
               <div><div style="font-size:26px;font-weight:800">${s.label}</div><div style="font-size:12px;opacity:0.8">${s.items.length} 项</div></div>
               <span>查看 →</span>
@@ -963,13 +1128,19 @@
         }).join('')}</div>`;
       } else {
         const cls = timelineScale === 'month' ? 'gallery-grid month-grid' : 'gallery-grid';
-        wrap.innerHTML = timelineSections.map(s => `
-          <div id="sec-${s.key}" class="sticky-date">
-            <span class="section-title">${s.label}</span>
-            <span class="section-count">${s.items.length} 项</span>
-          </div>
-          <div class="${cls}">${s.items.map(renderCardHtml).join('')}</div>
-        `).join('');
+        wrap.innerHTML = timelineSections.map(s => {
+          const allInSec = selectMode && s.items.length > 0 && s.items.every(a => selectedIds.has(a.id));
+          const selInSec = selectMode ? s.items.filter(a => selectedIds.has(a.id)).length : 0;
+          return `
+            <div id="sec-${s.key}" class="sticky-date ${selectMode ? 'selectable' : ''}" ${selectMode ? `onclick="toggleSelectSection('${s.key}')"` : ''}>
+              <span class="section-title">
+                ${selectMode ? `<span class="date-check ${allInSec ? 'checked' : ''}">${allInSec ? '✓' : ''}</span>` : ''}${s.label}
+              </span>
+              <span class="section-count">${selectMode ? `${selInSec}/${s.items.length} (点日期全选)` : `${s.items.length} 项`}</span>
+            </div>
+            <div class="${cls}">${s.items.map(renderCardHtml).join('')}</div>
+          `;
+        }).join('');
       }
       if (currentView === 'photos') rail.classList.remove('hidden');
     }
@@ -993,9 +1164,7 @@
       document.getElementById('albumsGrid').innerHTML = ALBUM_CATEGORIES.map(c => {
         const items = allAssets.filter(a => matchesCategory(a, c.key));
         const cover = items[0];
-        const coverHtml = cover
-          ? `<img src="/media/v1/assets/${cover.id}/thumb_md?token=${encodeURIComponent(authToken)}" alt="${c.title}" />`
-          : `<div class="album-empty">${c.icon}</div>`;
+        const coverHtml = cover ? renderThumbMedia(cover, 'thumb_md') : `<div class="album-empty">${c.icon}</div>`;
         return `<div class="album-card" onclick="navigate('albums','${c.key}')">
           ${coverHtml}
           <div class="album-overlay"><span style="font-size:15px;font-weight:700">${c.icon} ${c.title}</span><span class="badge accent">${items.length}</span></div>
@@ -1044,8 +1213,8 @@
             <button class="btn danger" onclick="cleanSimilarGroup([${delIds.join(',')}])">清理冗余（仅留最佳）</button>
           </div>
           <div style="display:flex;gap:8px;overflow-x:auto">
-            ${(g.assets||[]).map(a => `<div style="position:relative;width:110px;height:110px;flex-shrink:0;border-radius:8px;overflow:hidden">
-              <img style="width:100%;height:100%;object-fit:cover" src="/media/v1/assets/${a.id}/thumb_sm?token=${encodeURIComponent(authToken)}" />
+            ${(g.assets||[]).map(a => `<div style="position:relative;width:110px;height:110px;flex-shrink:0;border-radius:8px;overflow:hidden;background:var(--bg-elev)">
+              ${renderThumbMedia(a, 'thumb_sm')}
               ${a.id === g.recommended_keep_id ? `<span class="media-pill" style="background:var(--success)">保留</span>` : ''}
             </div>`).join('')}
           </div>
@@ -1069,14 +1238,14 @@
       if (selectMode) {
         if (selectedIds.has(id)) selectedIds.delete(id);
         else selectedIds.add(id);
-        document.getElementById('selCount').textContent = String(selectedIds.size);
+        updateSelectControls();
         renderPhotosTimeline();
         return;
       }
       openLightbox(a);
     }
 
-    function openLightbox(a, showInspector = false) {
+    async function openLightbox(a, showInspector = false) {
       lightboxAsset = a;
       const origUrl = `/media/v1/assets/${a.id}/original?token=${encodeURIComponent(authToken)}`;
       document.getElementById('lbTitle').textContent = a.original_filename || ('#' + a.id);
@@ -1088,6 +1257,19 @@
       fillInspector(a);
       document.getElementById('inspectorDrawer').classList.toggle('hidden', !showInspector);
       document.getElementById('lightbox').classList.add('open');
+
+      if (!a.location || a.latitude == null || a.longitude == null) {
+        try {
+          const fresh = await api(`/app/v1/assets/${a.id}`);
+          if (fresh && fresh.id === a.id && lightboxAsset && lightboxAsset.id === a.id) {
+            Object.assign(a, fresh);
+            lightboxAsset = a;
+            const fdt = assetDisplayDate(a);
+            document.getElementById('lbSub').textContent = `${fmtFullDate(fdt.toISOString())}${a.width ? ` · ${a.width}×${a.height}` : ''}${a.location ? ` · ${a.location}` : ''}`;
+            fillInspector(a);
+          }
+        } catch {}
+      }
     }
     function openInspectorForId(id) {
       const a = allAssets.find(x => x.id === id);
@@ -1097,15 +1279,17 @@
       document.getElementById('inspectorDrawer').classList.toggle('hidden');
     }
     function fillInspector(a) {
-      const coords = (a.latitude != null && a.longitude != null && (Math.abs(a.latitude) > 0.0001 || Math.abs(a.longitude) > 0.0001))
-        ? `${Number(a.latitude).toFixed(6)}, ${Number(a.longitude).toFixed(6)}`
+      const hasCoords = a.latitude != null && a.longitude != null && (Math.abs(a.latitude) > 0.0001 || Math.abs(a.longitude) > 0.0001);
+      const coords = hasCoords
+        ? `${Number(a.latitude).toFixed(6)}, ${Number(a.longitude).toFixed(6)} (${formatCoordsWeb(Number(a.latitude), Number(a.longitude))})`
         : '-';
+      const locDisplay = a.location || (hasCoords ? lookupCityWeb(Number(a.latitude), Number(a.longitude)) : '') || '-';
       const rows = [
         ['文件名', a.original_filename || '-'],
         ['原图时间', fmtFullDate(a.captured_at)],
         ['格式', [a.format || a.media_type?.toUpperCase(), a.mime_type].filter(Boolean).join(' · ')],
         ['分辨率', (a.width && a.height) ? `${a.width} × ${a.height}` : '-'],
-        ['地点', a.location || '-'],
+        ['地点', locDisplay],
         ['地理坐标', coords],
         ['相册分类', ALBUM_TITLE_MAP[a.album_group] || a.album_group || '相机'],
         ['大小', fmtBytes(a.size_bytes)],
@@ -1141,7 +1325,10 @@
     function setTransferFilter(f) { transferFilter = f; renderTransfers(); }
     function clearCompletedTransfers() {
       for (let i = transferTasks.length - 1; i >= 0; i--) {
-        if (transferTasks[i].status === 'completed') transferTasks.splice(i, 1);
+        if (transferTasks[i].status === 'completed') {
+          if (transferTasks[i].previewUrl) URL.revokeObjectURL(transferTasks[i].previewUrl);
+          transferTasks.splice(i, 1);
+        }
       }
       renderTransfers();
     }
@@ -1154,15 +1341,26 @@
         const pct = t.total > 0 ? Math.min(100, Math.round(t.done * 100 / t.total)) : (t.status === 'completed' ? 100 : 0);
         const cls = t.status === 'completed' ? 'done' : (t.status === 'failed' ? 'fail' : '');
         const label = t.status === 'running' ? `${pct}%` : (t.status === 'paused' ? '已暂停' : (t.status === 'completed' ? '已完成' : '失败'));
+        let thumbHtml = `<div class="tx-thumb">${t.direction === 'upload' ? '⬆' : '⬇'}</div>`;
+        if (t.asset) {
+          thumbHtml = `<div class="tx-thumb">${renderThumbMedia(t.asset, 'thumb_sm')}</div>`;
+        } else if (t.previewUrl) {
+          thumbHtml = `<div class="tx-thumb">${t.isVideo
+            ? `<video muted preload="metadata" playsinline src="${t.previewUrl}#t=0.1"></video>`
+            : `<img src="${t.previewUrl}" alt="" />`}</div>`;
+        }
         return `<div class="transfer-item">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
-            <div>
-              <strong>${t.direction === 'upload' ? '⬆ ' : '⬇ '}${t.name}</strong>
-              <div style="font-size:11px;color:var(--text-faint);margin-top:2px">
-                ${fmtBytes(t.done)} / ${fmtBytes(t.total)}${t.totalChunks > 1 ? ` · 分片 ${t.uploadedChunks.size}/${t.totalChunks}` : ''}
+            <div class="tx-row-main">
+              ${thumbHtml}
+              <div style="min-width:0">
+                <strong style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t.direction === 'upload' ? '⬆ ' : '⬇ '}${t.name}</strong>
+                <div style="font-size:11px;color:var(--text-faint);margin-top:2px">
+                  ${fmtBytes(t.done)} / ${fmtBytes(t.total)}${t.totalChunks > 1 ? ` · 分片 ${t.uploadedChunks.size}/${t.totalChunks}` : ''}
+                </div>
               </div>
             </div>
-            <div style="display:flex;align-items:center;gap:6px">
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
               <span class="badge">${label}</span>
               ${t.status === 'running' ? `<button class="btn" onclick="pauseTransfer('${t.id}')">暂停</button>` : ''}
               ${(t.status === 'paused' || t.status === 'failed') ? `<button class="btn primary" onclick="resumeTransfer('${t.id}')">续传</button>` : ''}
@@ -1177,10 +1375,11 @@
     async function queueWebUploads(files) {
       if (!files || !files.length || !currentUser) return;
       for (const f of files) {
+        const previewUrl = URL.createObjectURL(f);
         const task = {
           id: 'up_' + Date.now() + '_' + Math.random().toString(16).slice(2, 6),
-          direction: 'upload', name: f.name, file: f, done: 0, total: f.size,
-          status: 'queued', paused: false, uploadedChunks: new Set(), totalChunks: 1, error: ''
+          direction: 'upload', name: f.name, file: f, previewUrl, isVideo: (f.type || '').startsWith('video/'),
+          done: 0, total: f.size, status: 'queued', paused: false, uploadedChunks: new Set(), totalChunks: 1, error: ''
         };
         transferTasks.unshift(task); renderTransfers(); runWebUploadTask(task);
       }
@@ -1194,6 +1393,26 @@
         const f = task.file, buf = new Uint8Array(await f.arrayBuffer());
         const meta = await extractBrowserMediaMetadata(f, buf);
         const hash = await sha256Digest(buf);
+        let thumbSmHash = '';
+        if (meta.thumbBytes && meta.thumbBytes.length > 0) {
+          try {
+            const th = await sha256Digest(meta.thumbBytes);
+            const tex = await api('/app/v1/backup/batch-check', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hashes: [th] })
+            });
+            if (!(tex.existing || []).includes(th)) {
+              const tc = await api('/app/v1/backup/chunks/init', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ owner_id: currentUser.id, object_hash: th, content_type: 'image/jpeg', size_bytes: meta.thumbBytes.length, chunk_size: 512 * 1024 })
+              });
+              await api(`/app/v1/backup/chunks/${tc.upload_id}/0`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: meta.thumbBytes
+              });
+              await api(`/app/v1/backup/chunks/${tc.upload_id}/complete`, { method: 'POST' });
+            }
+            thumbSmHash = th;
+          } catch {}
+        }
         const existing = await api('/app/v1/backup/batch-check', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hashes: [hash] })
         });
@@ -1236,7 +1455,7 @@
             owner_id: currentUser.id, device_id: 'myphoto-web',
             media_type: (f.type || '').startsWith('video/') ? 'video' : 'photo',
             mime_type: meta.mimeType, format: meta.format, original_filename: f.name,
-            primary_object_hash: hash, size_bytes: f.size,
+            primary_object_hash: hash, thumb_sm_hash: thumbSmHash || undefined, size_bytes: f.size,
             width: meta.width || undefined, height: meta.height || undefined,
             location: meta.location || undefined, latitude: meta.latitude, longitude: meta.longitude,
             album_group: meta.albumGroup, captured_at: meta.capturedAt,

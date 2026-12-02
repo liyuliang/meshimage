@@ -4,6 +4,24 @@
 
 ---
 
+## 2026-12-02（APK 全屏去遮挡、网页缩略图补全、全选与按日全选、以及 EXIF/MP4/HEIC 地理坐标和地点补全）
+
+### 变更内容
+- **APK 全屏看图去底栏遮挡**：`clients/mobile/lib/screens/gallery_screen.dart` 与 `albums_screen.dart` 打开 `AssetViewerScreen` 与 `LocalPickerScreen` 时改用 `Navigator.of(context, rootNavigator: true).push(...)`，彻底隐藏底部 `CupertinoTabBar` 避免遮挡详情/下载/删除胶囊；`asset_viewer_screen.dart` 底部控制胶囊同步适配 `MediaQuery.of(context).padding.bottom` 安全区。
+- **MyPhoto 网页端列表缩略图与上传缩略图生成**：
+  - `server/internal/gateway/native/media_meta.go` & `router.go`：当资源未单独上传 `thumb_sm_hash`/`thumb_md_hash` 时，服务端对可解码图片按需缩放生成带 EXIF 方向矫正的 JPEG 缩略图并 LRU 缓存；
+  - `clients/mobile/lib/screens/local_picker_screen.dart`、`backup_screen.dart`、`services/transfer_manager.dart` 与 `server/internal/gateway/native/ui/myphoto.html`：移动端与 Web 端上传图片/视频时同步生成并上传 `360px` 缩略图（`thumb_sm_hash`），Web 图库卡片/相册封面/传输中心列表支持 `<video>` 首帧缩略图与传输缩略图展示。
+- **双端「全选」与「点击日期选中当日全部文件」**：
+  - `clients/mobile/lib/screens/gallery_screen.dart`（选择模式）、`local_picker_screen.dart`（本地选图按日期分组）及 `myphoto.html`（选择模式）均新增「全选 / 取消全选」按钮，并将每个日期标题（如 `2026年11月15日`、`2025年9月20日`）设为可点击，一键全选/取消该日期下所有文件。
+- **照片地点与地理坐标空值修复**：
+  - `clients/mobile/lib/services/media_metadata.dart`、`myphoto.html` 与 `server/internal/gateway/native/media_meta.go`、`app/album/service.go`：扩展 JPEG APP1 EXIF（含 SRATIONAL / XMP）、HEIC 内嵌 `Exif\0\0` 及 MP4/MOV `©xyz` ISO-6709 GPS 解析，内置离线常见城市反查与坐标格式化；`POST /app/v1/backup/commit`、`GET /app/v1/albums/sync` 与新增 `GET /app/v1/assets/{id}` 自动对缺失地理位置/分辨率的已有对象回填元数据并在查看详情时即时刷新。
+- **单元测试补充**：`server/internal/gateway/native/router_test.go` 新增 `TestMediaMetadataExtractionAndThumbGeneration`；`clients/mobile/test/api_client_test.dart` 新增城市地理与 MP4 GPS 解析单测。
+
+### 验证结果
+- 已执行 `make test-server`、桌面端与 Web 单测及 `make build`；本地尚未安装 Flutter SDK，`flutter test` 与新版 APK 编译随 `main` 分支 CI 自动验证发布。
+
+---
+
 ## 2026-12-02（对齐 main 修复并修复 Flutter 断点下载空安全编译错误）
 
 ### 变更内容
