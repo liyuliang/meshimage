@@ -907,7 +907,7 @@
         ${selectMode ? `<div class="media-check">${isSel ? '✓' : ''}</div>` : ''}
         ${badge && timelineScale === 'day' ? `<div class="media-pill">${badge}</div>` : ''}
         ${timelineScale === 'day' ? `<button class="media-info-btn" onclick="event.stopPropagation();openInspectorForId(${a.id})">详情</button>` : ''}
-        <img loading="lazy" src="${thumbUrl}" onerror="if(this.src!=='${fallbackUrl}')this.src='${fallbackUrl}'" alt="${a.original_filename || ''}" />
+        <img loading="lazy" src="${thumbUrl}" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='${fallbackUrl}'}else{this.onerror=null;this.style.opacity='0.3'}" alt="${a.original_filename || ''}" />
       </div>`;
     }
 
