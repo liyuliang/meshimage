@@ -93,7 +93,7 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
     }
     final normalized = normalizeServerUrl(_serverUrl);
     if (normalized.isEmpty) {
-      setState(() => _error = IOSTheme.tr('请先点击右上角「设置」配置控制面服务器地址', 'Please tap Settings above to set the server URL'));
+      setState(() => _error = IOSTheme.tr('请先设置服务器地址', 'Set server URL first'));
       return;
     }
     setState(() {
@@ -118,7 +118,7 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
   Future<void> _connectOIDC() async {
     final normalized = normalizeServerUrl(_serverUrl);
     if (normalized.isEmpty) {
-      setState(() => _error = IOSTheme.tr('请先点击右上角「设置」配置控制面服务器地址', 'Please tap Settings above to set the server URL'));
+      setState(() => _error = IOSTheme.tr('请先设置服务器地址', 'Set server URL first'));
       return;
     }
     if (widget.onConnectedOIDC == null) return;
@@ -135,7 +135,7 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
       }
       await widget.onConnectedOIDC!(normalized);
     } catch (e) {
-      setState(() => _error = '${IOSTheme.tr('Logto OIDC 登录失败', 'Logto OIDC login failed')} ($normalized): $e');
+      setState(() => _error = '${IOSTheme.tr('OIDC 失败', 'OIDC failed')} ($normalized): $e');
     } finally {
       if (mounted) setState(() => _checking = false);
     }
@@ -259,7 +259,7 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              IOSTheme.tr('个人云相册 · 基于 MeshImage 存储基座', 'Cloud Album · Powered by MeshImage'),
+                              IOSTheme.tr('个人云相册', 'Cloud Album'),
                               textAlign: TextAlign.center,
                               style: TextStyle(fontSize: 12, color: IOSTheme.textDim, height: 1.4),
                             ),

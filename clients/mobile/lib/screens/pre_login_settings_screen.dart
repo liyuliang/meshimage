@@ -73,8 +73,8 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
       setState(() {
         _serverCtrl.text = normalized;
         _statusText = normalized.isEmpty
-            ? IOSTheme.tr('已清空控制面地址', 'Server URL cleared')
-            : '${IOSTheme.tr('已保存控制面地址', 'Saved server URL')}: $normalized';
+            ? IOSTheme.tr('已清空', 'Cleared')
+            : '${IOSTheme.tr('已保存', 'Saved')}: $normalized';
       });
     }
     return normalized;
@@ -89,7 +89,7 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
     }
     setState(() {
       _checking = true;
-      _statusText = IOSTheme.tr('正在检查更新...', 'Checking for updates...');
+      _statusText = IOSTheme.tr('检查中...', 'Checking...');
     });
     try {
       final svc = HotUpdateService(baseUrl: base);
@@ -101,11 +101,11 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
         return;
       }
       setState(() {
-        _statusText = '${IOSTheme.tr('已是最新版', 'Up to date')}: ${res.currentVersion}';
+        _statusText = '${IOSTheme.tr('已是最新版', 'Latest')}: ${res.currentVersion}';
       });
     } catch (e) {
       if (mounted) {
-        setState(() => _statusText = '${IOSTheme.tr('检查更新失败', 'Update check failed')}: $e');
+        setState(() => _statusText = '${IOSTheme.tr('更新失败', 'Failed')}: $e');
       }
     } finally {
       if (mounted) setState(() => _checking = false);
@@ -117,7 +117,7 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
     setState(() {
       _downloading = true;
       _downloadPct = 0;
-      _statusText = IOSTheme.tr('发现新版本，正在后台静默下载 0%...', 'Downloading update 0%...');
+      _statusText = IOSTheme.tr('下载中 0%...', 'Downloading 0%...');
     });
     try {
       await HotUpdateService.downloadAndInstallApk(
@@ -126,17 +126,17 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
           if (mounted) {
             setState(() {
               _downloadPct = pct;
-              _statusText = IOSTheme.tr('正在后台静默下载 $pct%...', 'Downloading update $pct%...');
+              _statusText = IOSTheme.tr('下载中 $pct%...', 'Downloading $pct%...');
             });
           }
         },
       );
       if (mounted) {
-        setState(() => _statusText = IOSTheme.tr('下载完成，已拉起系统安装器', 'Download complete, installer launched'));
+        setState(() => _statusText = IOSTheme.tr('已打开安装器', 'Installer opened'));
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _statusText = '${IOSTheme.tr('静默更新失败', 'Update failed')}: $e');
+        setState(() => _statusText = '${IOSTheme.tr('更新失败', 'Failed')}: $e');
       }
     } finally {
       if (mounted) setState(() => _downloading = false);
@@ -160,7 +160,7 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
             children: [
               CupertinoListSection.insetGrouped(
                 backgroundColor: IOSTheme.bgBase,
-                header: Text(IOSTheme.tr('外观与语言', 'Appearance'), style: TextStyle(color: IOSTheme.textDim)),
+                header: Text(IOSTheme.tr('外观', 'Appearance'), style: TextStyle(color: IOSTheme.textDim)),
                 children: [
                   CupertinoListTile(
                     backgroundColor: IOSTheme.bgPanel,
@@ -170,7 +170,7 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
                     ),
                     title: Text(IOSTheme.tr('主题', 'Theme'), style: TextStyle(color: IOSTheme.textPrimary)),
                     additionalInfo: Text(
-                      IOSTheme.isDark ? IOSTheme.tr('黑夜', 'Dark') : IOSTheme.tr('白天', 'Light'),
+                      IOSTheme.isDark ? IOSTheme.tr('深色', 'Dark') : IOSTheme.tr('浅色', 'Light'),
                       style: TextStyle(color: IOSTheme.textDim),
                     ),
                     trailing: CupertinoSwitch(
@@ -199,7 +199,7 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(IOSTheme.tr('服务器地址', 'Server URL'), style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
+                      Text(IOSTheme.tr('服务器', 'Server'), style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
                       const SizedBox(height: 8),
                       CupertinoTextField(
                         controller: _serverCtrl,
@@ -237,7 +237,7 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
                   CupertinoListTile(
                     backgroundColor: IOSTheme.bgPanel,
                     leading: const Icon(CupertinoIcons.tray_full, color: IOSTheme.accentBlue),
-                    title: Text(IOSTheme.tr('图片缓存', 'Image Cache'), style: TextStyle(color: IOSTheme.textPrimary)),
+                    title: Text(IOSTheme.tr('本地缓存', 'Cache'), style: TextStyle(color: IOSTheme.textPrimary)),
                     subtitle: Text(_cacheInfo, style: TextStyle(color: IOSTheme.textDim, fontSize: 12)),
                     trailing: CupertinoButton(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -248,7 +248,7 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
                       child: _clearingCache
                           ? const CupertinoActivityIndicator(radius: 8)
                           : Text(
-                              IOSTheme.tr('清除缓存', 'Clear'),
+                              IOSTheme.tr('清理', 'Clear'),
                               style: const TextStyle(color: IOSTheme.dangerRed, fontSize: 12, fontWeight: FontWeight.w600),
                             ),
                     ),
@@ -262,10 +262,10 @@ class _PreLoginSettingsScreenState extends State<PreLoginSettingsScreen> {
                   CupertinoListTile(
                     backgroundColor: IOSTheme.bgPanel,
                     leading: const Icon(CupertinoIcons.arrow_down_circle, color: IOSTheme.accentBlue),
-                    title: Text(IOSTheme.tr('检查更新', 'Check Update'), style: TextStyle(color: IOSTheme.textPrimary)),
+                    title: Text(IOSTheme.tr('版本更新', 'Update'), style: TextStyle(color: IOSTheme.textPrimary)),
                     subtitle: Text(
                       _downloading
-                          ? IOSTheme.tr('正在后台静默下载 $_downloadPct%...', 'Downloading $_downloadPct%...')
+                          ? IOSTheme.tr('下载中 $_downloadPct%...', 'Downloading $_downloadPct%...')
                           : _statusText,
                       style: TextStyle(color: IOSTheme.textDim, fontSize: 12),
                     ),

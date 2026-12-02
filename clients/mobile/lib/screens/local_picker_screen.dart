@@ -232,7 +232,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
     final chosen = _items.where((e) => _selectedIds.contains(e.id)).toList();
     setState(() {
       _uploading = true;
-      _status = '${IOSTheme.tr('正在解析元信息并加入传输队列', 'Queueing')} ${chosen.length}...';
+      _status = '${IOSTheme.tr('加入队列', 'Queueing')} ${chosen.length}...';
     });
     try {
       var queued = 0;
@@ -322,8 +322,8 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
   @override
   Widget build(BuildContext context) {
     final albumTitle = _activeAlbum == null
-        ? IOSTheme.tr('全部图片与视频', 'All Media')
-        : (_activeAlbum!.isAll ? IOSTheme.tr('全部图片与视频', 'All Media') : _activeAlbum!.name);
+        ? IOSTheme.tr('全部', 'All')
+        : (_activeAlbum!.isAll ? IOSTheme.tr('全部', 'All') : _activeAlbum!.name);
 
     return CupertinoPageScaffold(
       backgroundColor: IOSTheme.bgBase,
@@ -372,7 +372,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        IOSTheme.tr('当前仅授权部分照片，点击可授权全部图片与视频', 'Limited photo access granted'),
+                        IOSTheme.tr('仅部分相册权限', 'Limited photo access'),
                         style: TextStyle(fontSize: 12, color: IOSTheme.textDim),
                       ),
                     ),
@@ -384,7 +384,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
                         await PhotoManager.presentLimited();
                         await _loadLocalAssets();
                       },
-                      child: Text(IOSTheme.tr('全部授权', 'Allow All'), style: const TextStyle(fontSize: 12, color: CupertinoColors.white)),
+                      child: Text(IOSTheme.tr('授权全部', 'Allow All'), style: const TextStyle(fontSize: 12, color: CupertinoColors.white)),
                     ),
                   ],
                 ),
@@ -433,7 +433,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
                       ),
                     ),
                     Text(
-                      IOSTheme.tr('已选 ${_selectedIds.length} / ${_items.length} 项 · 点击日期可选当日', '${_selectedIds.length}/${_items.length} selected'),
+                      IOSTheme.tr('${_selectedIds.length}/${_items.length} · 点日期全选', '${_selectedIds.length}/${_items.length} selected'),
                       style: TextStyle(fontSize: 12, color: IOSTheme.textDim),
                     ),
                   ],
@@ -443,7 +443,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
               child: _loading
                   ? const Center(child: CupertinoActivityIndicator())
                   : _items.isEmpty
-                      ? Center(child: Text(IOSTheme.tr('本机暂无图片或视频', 'No media on device'), style: TextStyle(color: IOSTheme.textDim)))
+                      ? Center(child: Text(IOSTheme.tr('暂无媒体', 'No media'), style: TextStyle(color: IOSTheme.textDim)))
                       : CustomScrollView(
                           controller: _scrollCtrl,
                           slivers: [
@@ -589,7 +589,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
                                               : const Icon(CupertinoIcons.arrow_down_circle, color: IOSTheme.accentBlue, size: 18),
                                           const SizedBox(width: 6),
                                           Text(
-                                            IOSTheme.tr('加载全部设备照片', 'Load All'),
+                                            IOSTheme.tr('加载全部', 'Load All'),
                                             style: TextStyle(fontSize: 13, color: IOSTheme.textDim, fontWeight: FontWeight.w600),
                                           ),
                                         ],
@@ -705,6 +705,7 @@ class _LocalAssetPreviewScreenState extends State<_LocalAssetPreviewScreen> {
       child: Stack(
         children: [
           PageView.builder(
+            scrollDirection: Axis.vertical,
             controller: _pageCtrl,
             itemCount: widget.items.length,
             onPageChanged: (idx) => setState(() => _currentIndex = idx),
@@ -712,6 +713,7 @@ class _LocalAssetPreviewScreenState extends State<_LocalAssetPreviewScreen> {
               final e = widget.items[idx];
               return Center(
                 child: InteractiveViewer(
+                  panEnabled: false,
                   minScale: 1.0,
                   maxScale: 5.0,
                   child: FutureBuilder<Uint8List?>(
@@ -750,8 +752,8 @@ class _LocalAssetPreviewScreenState extends State<_LocalAssetPreviewScreen> {
                       const SizedBox(width: 8),
                       Text(
                         isSelected
-                            ? IOSTheme.tr('已勾选（点击取消）', 'Selected (Tap to uncheck)')
-                            : IOSTheme.tr('勾选此照片/视频', 'Select this item'),
+                            ? IOSTheme.tr('已选', 'Selected')
+                            : IOSTheme.tr('选择', 'Select'),
                         style: const TextStyle(color: CupertinoColors.white, fontSize: 13, fontWeight: FontWeight.w600),
                       ),
                     ],

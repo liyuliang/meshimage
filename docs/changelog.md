@@ -4,6 +4,34 @@
 
 ---
 
+## 2026-12-02（原图上下滑动切换、文案精简与视频倍速播放）
+
+- **改动范围**：
+  - `clients/mobile/lib/screens/asset_viewer_screen.dart`
+  - `clients/mobile/lib/screens/gallery_screen.dart`
+  - `clients/mobile/lib/screens/albums_screen.dart`
+  - `clients/mobile/lib/screens/local_picker_screen.dart`
+  - `clients/mobile/lib/screens/backup_screen.dart`
+  - `clients/mobile/lib/screens/transfers_screen.dart`
+  - `clients/mobile/lib/screens/settings_screen.dart`
+  - `clients/mobile/lib/screens/pre_login_settings_screen.dart`
+  - `clients/mobile/lib/screens/server_setup_screen.dart`
+  - `clients/mobile/lib/screens/groups_screen.dart`
+  - `server/internal/gateway/native/ui/myphoto.html`
+- **核心实现说明**：
+  1. **原图/大图查看器上下滑动切换**：
+     - APK `AssetViewerScreen` 接收 `assets` 与 `initialIndex`，改为纵向 `PageView.builder`（`scrollDirection: Axis.vertical`），未放大时上下滑动即可切换上/下一个文件（支持双击缩放与缩放状态平移隔离）；`gallery_screen.dart` 与 `albums_screen.dart` 传入有序资产列表，`local_picker_screen.dart` 的本地预览 `_LocalAssetPreviewScreen` 同步支持纵向滑动切换。
+     - Web MyPhoto `#lightbox` 新增触控/指针纵向拖拽与滚轮手势监听以及 `ArrowUp`/`ArrowDown` 键盘快捷键，支持上下切换上/下一个文件。
+  2. **视频倍速播放**：
+     - APK `AssetViewerScreen` 播放控制条右侧增加倍速切换按钮（`0.5x / 1x / 1.25x / 1.5x / 2x` 循环切换并调用 `setPlaybackSpeed`）。
+     - Web MyPhoto Lightbox 视频播放器顶部新增倍速胶囊栏（`.lb-speed-bar`），支持 `0.5x / 1x / 1.25x / 1.5x / 2x` 一键切换并在切集时保持倍速设定。
+  3. **客户端按钮名称、描述与提示语精简**：
+     - 精简 APK 各页面与 Web MyPhoto 导航标题、空状态说明、操作按钮（如「全部备份」「自选上传」「留最佳」「解冻」「重试」等）及提示文案。
+- **测试与验证结果**：
+  - 执行 `make test-server`、`clients/desktop` `go test -count=1 ./...`、`clients/web` `npm test` 与 `make build` 验证通过。
+
+---
+
 ## 2026-12-02（Web MyPhoto 对齐 APK 全量设计：账号浮层、分层精选集、实况播放、上传预选与传输中心）
 
 - **改动范围**：

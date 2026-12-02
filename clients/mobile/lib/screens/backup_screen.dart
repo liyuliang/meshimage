@@ -28,13 +28,13 @@ class _BackupScreenState extends State<BackupScreen> {
   @override
   void initState() {
     super.initState();
-    _status = IOSTheme.tr('准备就绪 · 支持分片断点续传', 'Ready · Resumable chunked transfer');
+    _status = IOSTheme.tr('就绪', 'Ready');
   }
 
   Future<void> _runIncrementalBackup() async {
     setState(() {
       _running = true;
-      _status = IOSTheme.tr('正在请求相册与位置元信息权限...', 'Requesting permissions...');
+      _status = IOSTheme.tr('请求相册权限...', 'Requesting permissions...');
     });
     try {
       final perm = await PhotoManager.requestPermissionExtend(
@@ -46,7 +46,7 @@ class _BackupScreenState extends State<BackupScreen> {
         ),
       );
       if (!perm.hasAccess) {
-        setState(() => _status = IOSTheme.tr('未获得相册权限，请去系统设置授权', 'Photo permission denied'));
+        setState(() => _status = IOSTheme.tr('需要相册权限', 'Permission needed'));
         return;
       }
 
@@ -58,14 +58,14 @@ class _BackupScreenState extends State<BackupScreen> {
         ),
       );
       if (paths.isEmpty) {
-        setState(() => _status = IOSTheme.tr('本机相册为空', 'No local media found'));
+        setState(() => _status = IOSTheme.tr('暂无照片', 'No media'));
         return;
       }
 
       final allAlbum = paths.first;
       final totalCount = await allAlbum.assetCountAsync;
       if (totalCount == 0) {
-        setState(() => _status = IOSTheme.tr('本机相册为空', 'No local media found'));
+        setState(() => _status = IOSTheme.tr('暂无照片', 'No media'));
         return;
       }
 
@@ -113,15 +113,15 @@ class _BackupScreenState extends State<BackupScreen> {
           );
           queued++;
           if (mounted) {
-            setState(() => _status = '${IOSTheme.tr('已加入传输队列', 'Queued')} $queued / $totalCount');
+            setState(() => _status = '${IOSTheme.tr('已排队', 'Queued')} $queued / $totalCount');
           }
         }
       }
       if (mounted) {
-        setState(() => _status = '${IOSTheme.tr('已提交全部', 'Queued')} $queued ${IOSTheme.tr('项到「传输」队列', 'items to Transfers')}');
+        setState(() => _status = IOSTheme.tr('已排队 $queued 项', 'Queued $queued'));
       }
     } catch (e) {
-      if (mounted) setState(() => _status = '${IOSTheme.tr('备份异常', 'Backup failed')}: $e');
+      if (mounted) setState(() => _status = '${IOSTheme.tr('失败', 'Failed')}: $e');
     } finally {
       if (mounted) setState(() => _running = false);
     }
@@ -157,12 +157,12 @@ class _BackupScreenState extends State<BackupScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              IOSTheme.tr('全量与增量备份', 'Cloud Backup'),
+                              IOSTheme.tr('自动备份', 'Auto Backup'),
                               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              IOSTheme.tr('自动解析原图时间 · 分辨率 · 地点 · 格式', 'Preserves EXIF time, resolution, GPS & format'),
+                              IOSTheme.tr('保留时间、地点与格式', 'Keeps time, GPS & format'),
                               style: TextStyle(fontSize: 12, color: IOSTheme.textDim),
                             ),
                           ],
@@ -182,7 +182,7 @@ class _BackupScreenState extends State<BackupScreen> {
                   ),
                   const SizedBox(height: 16),
                   IOSTheme.primaryGradientButton(
-                    label: IOSTheme.tr('一键增量备份全部媒体', 'Start Auto Backup'),
+                    label: IOSTheme.tr('全部备份', 'Back Up All'),
                     icon: CupertinoIcons.cloud_upload,
                     busy: _running,
                     onPressed: _runIncrementalBackup,
@@ -218,12 +218,12 @@ class _BackupScreenState extends State<BackupScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            IOSTheme.tr('从设备相册选择上传', 'Pick Photos & Videos'),
+                            IOSTheme.tr('自选上传', 'Pick & Upload'),
                             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: IOSTheme.textPrimary),
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            IOSTheme.tr('按拍摄时间倒序显示，支持放大预览后勾选', 'Newest first · Zoom preview before selecting'),
+                            IOSTheme.tr('预览后选择上传', 'Preview & select'),
                             style: TextStyle(fontSize: 12, color: IOSTheme.textFaint),
                           ),
                         ],

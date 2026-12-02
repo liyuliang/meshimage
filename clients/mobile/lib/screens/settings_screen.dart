@@ -277,7 +277,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             SliverToBoxAdapter(
               child: CupertinoListSection.insetGrouped(
                 backgroundColor: IOSTheme.bgBase,
-                header: Text(IOSTheme.tr('外观与语言', 'Appearance'), style: TextStyle(color: IOSTheme.textDim)),
+                header: Text(IOSTheme.tr('外观', 'Appearance'), style: TextStyle(color: IOSTheme.textDim)),
                 children: [
                   CupertinoListTile(
                     backgroundColor: IOSTheme.bgPanel,
@@ -287,7 +287,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     title: Text(IOSTheme.tr('主题', 'Theme'), style: TextStyle(color: IOSTheme.textPrimary)),
                     additionalInfo: Text(
-                      IOSTheme.isDark ? IOSTheme.tr('黑夜', 'Dark') : IOSTheme.tr('白天', 'Light'),
+                      IOSTheme.isDark ? IOSTheme.tr('深色', 'Dark') : IOSTheme.tr('浅色', 'Light'),
                       style: TextStyle(color: IOSTheme.textDim),
                     ),
                     trailing: CupertinoSwitch(
@@ -318,7 +318,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   CupertinoListTile(
                     backgroundColor: IOSTheme.bgPanel,
                     leading: const Icon(CupertinoIcons.cloud, color: IOSTheme.accentBlue),
-                    title: Text(IOSTheme.tr('服务器地址', 'Server URL'), style: TextStyle(color: IOSTheme.textPrimary)),
+                    title: Text(IOSTheme.tr('地址', 'URL'), style: TextStyle(color: IOSTheme.textPrimary)),
                     subtitle: Text(widget.api.baseUrl, style: TextStyle(color: IOSTheme.textDim, fontSize: 12)),
                     trailing: const CupertinoListTileChevron(),
                     onTap: widget.onChangeServer,
@@ -327,7 +327,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     backgroundColor: IOSTheme.bgPanel,
                     leading: const Icon(CupertinoIcons.square_arrow_left, color: IOSTheme.dangerRed),
                     title: Text(
-                      IOSTheme.tr('退出 / 切换', 'Sign Out'),
+                      IOSTheme.tr('退出登录', 'Sign Out'),
                       style: const TextStyle(color: IOSTheme.dangerRed),
                     ),
                     onTap: widget.onChangeServer,
@@ -343,7 +343,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   CupertinoListTile(
                     backgroundColor: IOSTheme.bgPanel,
                     leading: const Icon(CupertinoIcons.tray_full, color: IOSTheme.accentBlue),
-                    title: Text(IOSTheme.tr('图片缓存', 'Image Cache'), style: TextStyle(color: IOSTheme.textPrimary)),
+                    title: Text(IOSTheme.tr('本地缓存', 'Cache'), style: TextStyle(color: IOSTheme.textPrimary)),
                     subtitle: Text(_cacheInfo, style: TextStyle(color: IOSTheme.textDim, fontSize: 12)),
                     trailing: CupertinoButton(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -354,7 +354,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: _clearingCache
                           ? const CupertinoActivityIndicator(radius: 8)
                           : Text(
-                              IOSTheme.tr('清除缓存', 'Clear'),
+                              IOSTheme.tr('清理', 'Clear'),
                               style: const TextStyle(color: IOSTheme.dangerRed, fontSize: 12, fontWeight: FontWeight.w600),
                             ),
                     ),
@@ -370,7 +370,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   CupertinoListTile(
                     backgroundColor: IOSTheme.bgPanel,
                     leading: const Icon(CupertinoIcons.arrow_down_circle, color: IOSTheme.accentBlue),
-                    title: Text(IOSTheme.tr('检查更新', 'Check Update'), style: TextStyle(color: IOSTheme.textPrimary)),
+                    title: Text(IOSTheme.tr('版本更新', 'Update'), style: TextStyle(color: IOSTheme.textPrimary)),
                     subtitle: Text(_updateInfo, style: TextStyle(color: IOSTheme.textDim, fontSize: 12)),
                     trailing: (_checking || _downloadingApk)
                         ? const CupertinoActivityIndicator()

@@ -348,10 +348,22 @@
     .lightbox-body {
       flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px;
       min-width: 0; min-height: 0; position: relative; cursor: pointer;
+      touch-action: none; user-select: none;
     }
     .lightbox-body img, .lightbox-body video {
       max-width: 100%; max-height: 100%; border-radius: 10px; box-shadow: 0 12px 36px rgba(0,0,0,0.6);
     }
+    .lb-speed-bar {
+      position: absolute; top: 16px; right: 16px; z-index: 12;
+      display: flex; align-items: center; gap: 4px; padding: 4px;
+      background: rgba(15,17,23,0.72); backdrop-filter: blur(12px);
+      border: 1px solid rgba(255,255,255,0.18); border-radius: 999px;
+    }
+    .lb-speed-btn {
+      border: none; background: transparent; color: rgba(255,255,255,0.82);
+      padding: 4px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; cursor: pointer;
+    }
+    .lb-speed-btn.active { background: var(--accent); color: #fff; }
     .lb-nav-btn {
       position: absolute; top: 50%; transform: translateY(-50%); z-index: 12;
       width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.2);
@@ -444,10 +456,10 @@
     <div class="unlock-card">
       <div class="unlock-mark">M</div>
       <h1 style="font-size:22px;font-weight:700;margin:0 0 6px">MyPhoto</h1>
-      <p style="font-size:12px;color:var(--text-dim);margin:0 0 20px">智能云相册 · 基于 MeshImage 存储基座</p>
+      <p style="font-size:12px;color:var(--text-dim);margin:0 0 20px">个人云相册</p>
       <div class="unlock-form">
         <button class="btn primary" style="width:100%;justify-content:center;padding:11px" onclick="doLogtoLogin()">OIDC 登录</button>
-        <div style="font-size:11px;color:var(--text-faint);margin:4px 0">或账号密码登录</div>
+        <div style="font-size:11px;color:var(--text-faint);margin:4px 0">账号登录</div>
         <input id="loginUser" type="text" placeholder="用户名" />
         <input id="loginPass" type="password" placeholder="密码" onkeydown="if(event.key==='Enter')doPasswordLogin()" />
         <div id="loginErr" class="unlock-err"></div>
@@ -464,7 +476,7 @@
           <div class="brand-mark">M</div>
           <div>
             <div style="font-size:15px;font-weight:700">MyPhoto</div>
-            <div style="font-size:11px;color:var(--text-faint)">MeshImage Core</div>
+            <div style="font-size:11px;color:var(--text-faint)">MeshImage</div>
           </div>
         </div>
 
@@ -474,31 +486,31 @@
           <span class="side-count" id="sidePhotosCount">0</span>
         </button>
         <button class="side-item" data-nav="albums" onclick="navigate('albums')">
-          <span class="side-item-left">🗂 全部相册</span>
+          <span class="side-item-left">🗂 相册</span>
         </button>
 
-        <div class="side-group-title">智能分类</div>
+        <div class="side-group-title">分类</div>
         <div id="sidebarCategories"></div>
 
-        <div class="side-group-title">协作与云端</div>
+        <div class="side-group-title">更多</div>
         <button class="side-item" data-nav="similar" onclick="navigate('similar')">
-          <span class="side-item-left">✨ 相似整理</span>
+          <span class="side-item-left">✨ 相似</span>
         </button>
         <button class="side-item" data-nav="groups" onclick="navigate('groups')">
-          <span class="side-item-left">👨‍👩‍👧‍👦 共享群组</span>
+          <span class="side-item-left">👨‍👩‍👧‍👦 群组</span>
         </button>
         <button class="side-item" data-nav="transfers" onclick="navigate('transfers')">
-          <span class="side-item-left">⇅ 传输中心</span>
+          <span class="side-item-left">⇅ 传输</span>
           <span class="badge accent hidden" id="sideTxBadge">0</span>
         </button>
         <button class="side-item" data-nav="settings" onclick="navigate('settings')">
-          <span class="side-item-left">⚙ 账号与设置</span>
+          <span class="side-item-left">⚙ 设置</span>
         </button>
       </div>
 
       <div class="side-quota">
         <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px">
-          <span style="font-weight:600">云端空间</span>
+          <span style="font-weight:600">空间</span>
           <span id="sideQuotaPct" style="color:var(--accent);font-weight:700">0%</span>
         </div>
         <div class="progress-track"><div id="sideQuotaFill" class="progress-fill" style="width:0%"></div></div>
@@ -521,9 +533,9 @@
           </div>
           <select id="filterSelect" onchange="setMediaFilter(this.value)">
             <option value="all">全部</option>
-            <option value="photo">仅照片</option>
-            <option value="video">仅视频</option>
-            <option value="no_shot">隐藏截图</option>
+            <option value="photo">照片</option>
+            <option value="video">视频</option>
+            <option value="no_shot">无截图</option>
           </select>
         </div>
 
@@ -535,9 +547,9 @@
           <button id="batchDlBtn" class="btn primary hidden" onclick="downloadSelected()">下载 (<span id="dlCount">0</span>)</button>
           <button id="batchShareBtn" class="btn hidden" onclick="shareSelectedToGroup()">分享 (<span id="shareCount">0</span>)</button>
           <button id="batchDelBtn" class="btn danger hidden" onclick="deleteSelected()">删除 (<span id="selCount">0</span>)</button>
-          <button class="btn ghost" onclick="toggleTheme()" id="themeBtn" title="切换深浅主题">🌙</button>
-          <a id="adminLink" href="#" onclick="window.open(location.protocol+'//'+location.hostname+':8080/','_blank');return false;" class="btn ghost hidden">基座</a>
-          <div id="avatarPillBtn" class="avatar-pill" onclick="toggleAccountPopover(event)" title="个人信息与空间">
+          <button class="btn ghost" onclick="toggleTheme()" id="themeBtn" title="切换主题">🌙</button>
+          <a id="adminLink" href="#" onclick="window.open(location.protocol+'//'+location.hostname+':8080/','_blank');return false;" class="btn ghost hidden">控制台</a>
+          <div id="avatarPillBtn" class="avatar-pill" onclick="toggleAccountPopover(event)" title="账号">
             <div class="avatar-circle" id="topAvatar">U</div>
             <span id="topAvatarDot" class="avatar-dot hidden"></span>
             <span id="topUsername">-</span>
@@ -556,18 +568,18 @@
             </div>
             <div id="popSub" style="font-size:11px;color:var(--text-dim);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">-</div>
           </div>
-          <button class="btn ghost" onclick="loadGallery();toast('已刷新同步状态')" title="刷新">⟳</button>
+          <button class="btn ghost" onclick="loadGallery();toast('已同步')" title="刷新">⟳</button>
         </div>
         <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
           <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:5px">
-            <span style="color:var(--text-dim)">云端空间</span>
+            <span style="color:var(--text-dim)">空间</span>
             <span id="popQuotaText" style="font-weight:600">0 B / 5 GB</span>
           </div>
           <div class="progress-track"><div id="popQuotaFill" class="progress-fill" style="width:0%"></div></div>
         </div>
         <div style="display:flex;gap:8px;margin-top:12px">
-          <button class="btn" style="flex:1;justify-content:center" onclick="closeAccountPopover();navigate('transfers')">传输中心</button>
-          <button class="btn primary" style="flex:1;justify-content:center" onclick="closeAccountPopover();navigate('settings')">账号设置</button>
+          <button class="btn" style="flex:1;justify-content:center" onclick="closeAccountPopover();navigate('transfers')">传输</button>
+          <button class="btn primary" style="flex:1;justify-content:center" onclick="closeAccountPopover();navigate('settings')">设置</button>
         </div>
       </div>
 
@@ -576,26 +588,26 @@
         <section id="viewPhotos">
           <div id="photosTimelineContainer"></div>
           <div id="photosEmpty" class="empty-state hidden">
-            <div style="font-size:16px;font-weight:600;margin-bottom:6px">暂无照片或视频</div>
-            <div style="font-size:12px;color:var(--text-faint)">点击右上角「+ 上传」，上传前将自动提取原图拍摄时间、分辨率、地理坐标与格式</div>
+            <div style="font-size:16px;font-weight:600;margin-bottom:6px">暂无媒体</div>
+            <div style="font-size:12px;color:var(--text-faint)">点击「+ 上传」添加照片或视频</div>
           </div>
         </section>
 
-        <!-- 2. 相册分类视图（iOS 18 分层结构：精选合集 2x2 + 媒体类型与实用分类 + 协作整理） -->
+        <!-- 2. 相册分类视图 -->
         <section id="viewAlbums" class="hidden">
           <div id="albumsOverview">
-            <div class="col-group-title">精选合集</div>
+            <div class="col-group-title">精选</div>
             <div id="albumsFeaturedGrid" class="albums-featured-grid"></div>
-            <div class="col-group-title">媒体类型与实用工具</div>
+            <div class="col-group-title">分类</div>
             <div id="albumsUtilityList" class="col-list"></div>
-            <div class="col-group-title">协作与整理</div>
+            <div class="col-group-title">更多</div>
             <div class="col-list">
               <div class="col-row" onclick="navigate('groups')">
-                <div class="col-row-left"><span class="col-icon-pill">👨‍👩‍👧‍👦</span><span>共享相册群组</span></div>
+                <div class="col-row-left"><span class="col-icon-pill">👨‍👩‍👧‍👦</span><span>共享群组</span></div>
                 <span style="color:var(--text-faint)">→</span>
               </div>
               <div class="col-row" onclick="navigate('similar')">
-                <div class="col-row-left"><span class="col-icon-pill">✨</span><span>相似照片整理（Keep Best）</span></div>
+                <div class="col-row-left"><span class="col-icon-pill">✨</span><span>相似清理</span></div>
                 <span style="color:var(--text-faint)">→</span>
               </div>
             </div>
@@ -612,30 +624,30 @@
         <!-- 3. 相似照片整理视图 -->
         <section id="viewSimilar" class="hidden">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px">
-            <span class="badge">智能相似与连拍冗余聚类</span>
+            <span class="badge">相似组</span>
             <div style="display:flex;gap:8px">
               <button id="simSelectBtn" class="btn" onclick="toggleSimilarSelectMode()">选择</button>
               <button id="simSelectAllBtn" class="btn hidden" onclick="toggleSimilarSelectAll()">全选</button>
-              <button id="simCleanSelBtn" class="btn danger hidden" onclick="cleanSelectedSimilarGroups()">清理所选 (<span id="simSelCount">0</span>)</button>
+              <button id="simCleanSelBtn" class="btn danger hidden" onclick="cleanSelectedSimilarGroups()">清理 (<span id="simSelCount">0</span>)</button>
             </div>
           </div>
           <div id="similarList" style="display:flex;flex-direction:column;gap:14px"></div>
-          <div id="similarEmpty" class="empty-state hidden">太棒了，暂未发现相似或重复照片</div>
+          <div id="similarEmpty" class="empty-state hidden">暂无相似照片</div>
         </section>
 
         <!-- 4. 群组视图 -->
         <section id="viewGroups" class="hidden">
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;max-width:860px">
             <div class="panel-card">
-              <h3 style="margin:0 0 12px">新建共享相册群组</h3>
+              <h3 style="margin:0 0 12px">新建群组</h3>
               <div style="display:flex;gap:8px">
-                <input id="newGroupName" type="text" placeholder="输入群组名称（如：家庭相册）" style="flex:1" />
+                <input id="newGroupName" type="text" placeholder="群组名称" style="flex:1" />
                 <button class="btn primary" onclick="createGroup()">创建</button>
               </div>
               <div id="groupResult" style="margin-top:12px;font-size:13px;color:var(--text-dim)"></div>
             </div>
             <div class="panel-card">
-              <h3 style="margin:0 0 12px">添加群组成员</h3>
+              <h3 style="margin:0 0 12px">添加成员</h3>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <input id="webMemberGid" type="text" placeholder="群组 ID" style="width:88px" />
                 <input id="webMemberUid" type="text" placeholder="用户 ID" style="width:88px" />
@@ -649,25 +661,25 @@
         <!-- 5. 传输中心视图 -->
         <section id="viewTransfers" class="hidden">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
-            <span class="badge">512KB 分片断点续传 · HTTP Range 续传下载</span>
+            <span class="badge">传输队列</span>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button class="btn" onclick="setTransferFilter('all')">全部</button>
               <button class="btn" onclick="setTransferFilter('upload')">上传</button>
               <button class="btn" onclick="setTransferFilter('download')">下载</button>
-              <button id="txRetryFailedBtn" class="btn primary hidden" onclick="retryAllFailedTransfers()">一键重试失败 (<span id="txFailCount">0</span>)</button>
+              <button id="txRetryFailedBtn" class="btn primary hidden" onclick="retryAllFailedTransfers()">重试失败 (<span id="txFailCount">0</span>)</button>
               <button id="txSelectBtn" class="btn" onclick="toggleTxSelectMode()">选择</button>
               <button id="txSelectAllBtn" class="btn hidden" onclick="toggleTxSelectAll()">全选</button>
-              <button id="txBatchPauseBtn" class="btn hidden" onclick="batchPauseTransfers()">批量暂停</button>
-              <button id="txBatchResumeBtn" class="btn primary hidden" onclick="batchResumeTransfers()">批量续传</button>
-              <button id="txBatchRemoveBtn" class="btn danger hidden" onclick="batchRemoveTransfers()">批量移除 (<span id="txSelCount">0</span>)</button>
-              <button class="btn" onclick="clearCompletedTransfers()">清理已完成</button>
+              <button id="txBatchPauseBtn" class="btn hidden" onclick="batchPauseTransfers()">暂停</button>
+              <button id="txBatchResumeBtn" class="btn primary hidden" onclick="batchResumeTransfers()">续传</button>
+              <button id="txBatchRemoveBtn" class="btn danger hidden" onclick="batchRemoveTransfers()">移除 (<span id="txSelCount">0</span>)</button>
+              <button class="btn" onclick="clearCompletedTransfers()">清理</button>
             </div>
           </div>
           <div id="transferList" class="transfer-list"></div>
-          <div id="transferEmpty" class="empty-state" style="margin-top:14px">暂无传输任务</div>
+          <div id="transferEmpty" class="empty-state" style="margin-top:14px">暂无传输</div>
         </section>
 
-        <!-- 6. 设置页（个人资料 + 空间进度 + 架构说明） -->
+        <!-- 6. 设置页 -->
         <section id="viewSettings" class="hidden">
           <div style="display:flex;flex-direction:column;gap:16px;max-width:680px">
             <div class="panel-card">
@@ -681,7 +693,7 @@
                   </div>
                   <div id="profileSub" style="font-size:12px;color:var(--text-dim);margin-top:4px">-</div>
                 </div>
-                <button class="btn danger" onclick="logout()">退出登录</button>
+                <button class="btn danger" onclick="logout()">退出</button>
               </div>
               <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border)">
                 <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:8px">
@@ -696,10 +708,9 @@
               </div>
             </div>
             <div class="panel-card">
-              <div style="font-weight:600;font-size:14px;margin-bottom:6px">分层架构：MeshImage 基座 vs MyPhoto 应用</div>
+              <div style="font-weight:600;font-size:14px;margin-bottom:6px">关于 MyPhoto</div>
               <div style="font-size:12px;color:var(--text-dim);line-height:1.6">
-                · <strong>MeshImage 基座</strong>：纯底层内容寻址对象存储（SHA-256）、节点调度与云存储驱动。<br/>
-                · <strong>MyPhoto 上层应用</strong>：基于 iOS 18 & iCloud 设计语言构建个人云相册，独立管理时间线、8 大分类、EXIF 地理坐标与传输队列。
+                基于 MeshImage 存储基座的个人云相册。
               </div>
             </div>
           </div>
@@ -738,12 +749,12 @@
       </div>
     </div>
     <div class="lightbox-main">
-      <button class="lb-nav-btn prev" onclick="event.stopPropagation();stepLightbox(-1)" title="上一项 (←)">‹</button>
+      <button class="lb-nav-btn prev" onclick="event.stopPropagation();stepLightbox(-1)" title="上一项 (↑ / ←)">‹</button>
       <div id="lbBody" class="lightbox-body" onclick="toggleLightboxChrome(event)"></div>
-      <button class="lb-nav-btn next" onclick="event.stopPropagation();stepLightbox(1)" title="下一项 (→)">›</button>
+      <button class="lb-nav-btn next" onclick="event.stopPropagation();stepLightbox(1)" title="下一项 (↓ / →)">›</button>
       <aside id="inspectorDrawer" class="inspector-drawer hidden" onclick="event.stopPropagation()">
         <div style="display:flex;justify-content:space-between;align-items:center">
-          <strong style="font-size:15px">元信息详情</strong>
+          <strong style="font-size:15px">详情</strong>
           <button class="btn ghost" onclick="toggleInspector()">✕</button>
         </div>
         <table id="metaTable" class="meta-table"></table>
@@ -751,12 +762,12 @@
     </div>
   </div>
 
-  <!-- Pre-Upload Picker Modal (mirrors APK LocalPickerScreen: descending dates + date group select + zoom preview) -->
+  <!-- Pre-Upload Picker Modal -->
   <div id="uploadPickerModal" class="upload-modal">
     <div class="upload-dialog">
       <div class="upload-dialog-head">
         <div>
-          <strong style="font-size:16px">选择待上传图片与视频</strong>
+          <strong style="font-size:16px">选择上传</strong>
           <span id="upPickerSummary" class="badge" style="margin-left:8px">0 项</span>
         </div>
         <div style="display:flex;gap:8px">
@@ -766,8 +777,8 @@
       </div>
       <div id="uploadPickerBody" class="upload-dialog-body"></div>
       <div class="upload-dialog-foot">
-        <span style="font-size:12px;color:var(--text-dim)">点击图片/视频可放大预览并勾选 · 点击日期可选中当日全部</span>
-        <button id="upConfirmBtn" class="btn primary" onclick="confirmUploadPicker()">开始上传 (0)</button>
+        <span style="font-size:12px;color:var(--text-dim)">点击预览 · 点日期全选</span>
+        <button id="upConfirmBtn" class="btn primary" onclick="confirmUploadPicker()">上传 (0)</button>
       </div>
     </div>
   </div>
@@ -778,7 +789,7 @@
     </div>
     <div id="upPrevMedia"></div>
     <div style="margin-top:14px;display:flex;gap:10px">
-      <button id="upPrevToggleBtn" class="btn primary" onclick="toggleCurrentUploadPreview()">勾选此项</button>
+      <button id="upPrevToggleBtn" class="btn primary" onclick="toggleCurrentUploadPreview()">选择</button>
     </div>
   </div>
 
@@ -1112,7 +1123,7 @@
       updateSelectControls();
       document.getElementById('timelineRail').classList.add('hidden');
 
-      const titles = { photos: '图片', albums: '相册分类', similar: '相似照片整理', groups: '共享群组', transfers: '传输中心', settings: '账号与设置' };
+      const titles = { photos: '图片', albums: '相册', similar: '相似', groups: '群组', transfers: '传输', settings: '设置' };
       document.getElementById('viewTitle').textContent = catKey ? (ALBUM_TITLE_MAP[catKey] || catKey) : (titles[view] || 'MyPhoto');
 
       if (view === 'photos') {
@@ -1199,7 +1210,7 @@
       renderAvatarContent(document.getElementById('popAvatar'), u, initial);
       document.getElementById('popName').textContent = u.username || '-';
       document.getElementById('popBadge').textContent = `${u.role === 'admin' ? 'ADMIN' : 'USER'} · ${(u.tier || 'free').toUpperCase()}`;
-      document.getElementById('popSub').textContent = [u.email, u.last_login_region, `${allAssets.length} 项媒体`].filter(Boolean).join(' · ');
+      document.getElementById('popSub').textContent = [u.email, u.last_login_region, `${allAssets.length} 项`].filter(Boolean).join(' · ');
       document.getElementById('popQuotaText').textContent = `${fmtBytes(used)} / ${fmtBytes(quota)} (${pct}%)`;
       document.getElementById('popQuotaFill').style.width = pct + '%';
       document.getElementById('adminLink').classList.toggle('hidden', u.role !== 'admin');
@@ -1269,7 +1280,7 @@
 
     async function shareSelectedToGroup() {
       if (!selectedIds.size || !currentUser) return;
-      const gidStr = prompt('请输入要分享到的共享相册群组 ID：', '1');
+      const gidStr = prompt('输入群组 ID：', '1');
       if (!gidStr) return;
       const gid = Number(gidStr.trim());
       if (!gid) return;
@@ -1408,7 +1419,7 @@
               <span class="section-title">
                 ${selectMode ? `<span class="date-check ${allInSec ? 'checked' : ''}">${allInSec ? '✓' : ''}</span>` : ''}${s.label}
               </span>
-              <span class="section-count">${selectMode ? `${selInSec}/${s.items.length} (点日期全选)` : `${s.items.length} 项`}</span>
+              <span class="section-count">${selectMode ? `${selInSec}/${s.items.length} (全选)` : `${s.items.length} 项`}</span>
             </div>
             <div class="${cls}">${s.items.map(renderCardHtml).join('')}</div>
           `;
@@ -1466,7 +1477,7 @@
       if (selectMode) updateSelectControls();
       if (!items.length) {
         albumSections = [];
-        content.innerHTML = `<div class="empty-state">${ALBUM_TITLE_MAP[key]}相册暂无内容</div>`;
+        content.innerHTML = `<div class="empty-state">暂无内容</div>`;
         return;
       }
       const grpMap = new Map();
@@ -1563,7 +1574,7 @@
               ${similarSelectMode ? `<span class="date-check ${isSel ? 'checked' : ''}">${isSel ? '✓' : ''}</span>` : ''}
               <strong>相似组 #${idx+1}（${(g.assets||[]).length} 张）</strong>
             </div>
-            ${!similarSelectMode ? `<button class="btn danger" onclick="cleanSimilarGroup([${delIds.join(',')}])">清理冗余（仅留最佳）</button>` : ''}
+            ${!similarSelectMode ? `<button class="btn danger" onclick="cleanSimilarGroup([${delIds.join(',')}])">留最佳</button>` : ''}
           </div>
           <div style="display:flex;gap:8px;overflow-x:auto">
             ${(g.assets||[]).map(a => `<div style="position:relative;width:110px;height:110px;flex-shrink:0;border-radius:8px;overflow:hidden;background:var(--bg-elev)">
@@ -1587,7 +1598,7 @@
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actor_id: currentUser.id, asset_ids: ids })
       });
-      toast('已清理冗余相似照片');
+      toast('已清理');
       await loadGallery();
       await loadSimilarGroups();
     }
@@ -1605,6 +1616,8 @@
       openLightbox(a);
     }
 
+    const LB_SPEEDS = [0.5, 1, 1.25, 1.5, 2];
+    let lbPlaybackRate = 1;
     let lightboxLivePlaying = false;
     async function openLightbox(a, showInspector = false) {
       lightboxAsset = a;
@@ -1631,6 +1644,14 @@
         } catch {}
       }
     }
+    function setLightboxSpeed(rate) {
+      lbPlaybackRate = rate;
+      const v = document.getElementById('lbVideoEl');
+      if (v) { v.defaultPlaybackRate = rate; v.playbackRate = rate; }
+      document.querySelectorAll('.lb-speed-btn').forEach(btn => {
+        btn.classList.toggle('active', Number(btn.dataset.rate) === rate);
+      });
+    }
     function renderLightboxBody(a) {
       const tok = encodeURIComponent(authToken);
       const isPendingArchive = a.storage_tier === 'ARCHIVE' && a.restore_status !== 'RESTORED';
@@ -1639,29 +1660,37 @@
       let inner = '';
       if (a.media_type === 'video' && !isPendingArchive) {
         inner = `<video id="lbVideoEl" controls autoplay playsinline src="${origUrl}" onerror="onLightboxVideoErr(this)" onclick="event.stopPropagation()"></video>`;
+        inner += `<div class="lb-speed-bar" onclick="event.stopPropagation()">${LB_SPEEDS.map(r =>
+          `<button class="lb-speed-btn ${lbPlaybackRate === r ? 'active' : ''}" data-rate="${r}" onclick="setLightboxSpeed(${r})">${r}x</button>`
+        ).join('')}</div>`;
       } else if (lightboxLivePlaying && a.paired_video_hash && !isPendingArchive) {
         inner = `<video controls autoplay loop playsinline src="${motionUrl}" onclick="event.stopPropagation()"></video>`;
       } else {
-        inner = `<img src="${origUrl}" alt="${a.original_filename || ''}" />`;
+        inner = `<img draggable="false" src="${origUrl}" alt="${a.original_filename || ''}" />`;
       }
       if (a.paired_video_hash && !isPendingArchive) {
-        inner += `<button class="lb-live-badge" onclick="event.stopPropagation();toggleLiveMotion()">${lightboxLivePlaying ? '● 实况播放中 (点击切回照片)' : '◎ LIVE 实况'}</button>`;
+        inner += `<button class="lb-live-badge" onclick="event.stopPropagation();toggleLiveMotion()">${lightboxLivePlaying ? '● 实况' : '◎ 实况'}</button>`;
       }
       if (isPendingArchive) {
         inner += `<div class="lb-restore-bar" onclick="event.stopPropagation()">
-          <span>原图已冷归档（当前为缩略图预览）</span>
-          <button class="btn primary" onclick="restoreCurrentLightbox()">解冻原图</button>
+          <span>已归档（预览）</span>
+          <button class="btn primary" onclick="restoreCurrentLightbox()">解冻</button>
         </div>`;
       }
       document.getElementById('lbBody').innerHTML = inner;
+      const vid = document.getElementById('lbVideoEl');
+      if (vid) {
+        vid.defaultPlaybackRate = lbPlaybackRate;
+        vid.playbackRate = lbPlaybackRate;
+      }
     }
     function onLightboxVideoErr(videoEl) {
       const box = videoEl.parentElement;
       if (!box) return;
       box.innerHTML = `<div style="text-align:center;color:#99A1B7" onclick="event.stopPropagation()">
         <div style="font-size:40px;margin-bottom:8px">🎬</div>
-        <div style="font-size:13px;margin-bottom:12px">视频播放失败，请检查网络或格式</div>
-        <button class="btn primary" onclick="renderLightboxBody(lightboxAsset)">重试播放</button>
+        <div style="font-size:13px;margin-bottom:12px">播放失败</div>
+        <button class="btn primary" onclick="renderLightboxBody(lightboxAsset)">重试</button>
       </div>`;
     }
     function toggleLiveMotion() {
@@ -1677,13 +1706,14 @@
           body: JSON.stringify({ actor_id: currentUser.id })
         });
         Object.assign(lightboxAsset, updated);
-        toast(`已触发解冻：${updated.restore_status || 'RESTORING'}`);
+        toast(`已解冻：${updated.restore_status || 'RESTORING'}`);
         renderLightboxBody(lightboxAsset);
         fillInspector(lightboxAsset);
-      } catch (e) { toast('解冻失败: ' + e.message); }
+      } catch (e) { toast('失败: ' + e.message); }
     }
     function toggleLightboxChrome(e) {
-      if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'BUTTON')) return;
+      if (lbSuppressClick) { lbSuppressClick = false; return; }
+      if (e && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'BUTTON' || e.target.closest('.lb-speed-bar'))) return;
       document.getElementById('lightbox').classList.toggle('immersive');
     }
     function stepLightbox(delta) {
@@ -1694,11 +1724,43 @@
       const next = pool[(idx + delta + pool.length) % pool.length];
       if (next) openLightbox(next, !document.getElementById('inspectorDrawer').classList.contains('hidden'));
     }
+    let lbTouchStart = null, lbWheelAt = 0, lbSuppressClick = false;
+    (function initLightboxSwipe() {
+      const el = document.getElementById('lbBody');
+      if (!el) return;
+      const isInteractive = t => t && (t.tagName === 'VIDEO' || t.tagName === 'BUTTON' || t.closest('.lb-speed-bar') || t.closest('.lb-restore-bar'));
+      el.addEventListener('pointerdown', e => {
+        if (isInteractive(e.target)) { lbTouchStart = null; return; }
+        lbTouchStart = { x: e.clientX, y: e.clientY };
+      });
+      el.addEventListener('pointerup', e => {
+        if (!lbTouchStart) return;
+        const dx = e.clientX - lbTouchStart.x, dy = e.clientY - lbTouchStart.y;
+        lbTouchStart = null;
+        if (Math.abs(dy) >= 48 && Math.abs(dy) >= Math.abs(dx)) {
+          lbSuppressClick = true;
+          stepLightbox(dy < 0 ? 1 : -1);
+        } else if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy)) {
+          lbSuppressClick = true;
+          stepLightbox(dx < 0 ? 1 : -1);
+        }
+      });
+      el.addEventListener('wheel', e => {
+        if (e.ctrlKey || e.metaKey || isInteractive(e.target)) return;
+        const absY = Math.abs(e.deltaY);
+        if (absY < 20) return;
+        e.preventDefault();
+        const now = Date.now();
+        if (now - lbWheelAt < 260) return;
+        lbWheelAt = now;
+        stepLightbox(e.deltaY > 0 ? 1 : -1);
+      }, { passive: false });
+    })();
     document.addEventListener('keydown', e => {
       if (!document.getElementById('lightbox').classList.contains('open')) return;
       if (e.key === 'Escape') closeLightbox();
-      else if (e.key === 'ArrowLeft') stepLightbox(-1);
-      else if (e.key === 'ArrowRight') stepLightbox(1);
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); stepLightbox(-1); }
+      else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); stepLightbox(1); }
       else if (e.key === 'i' || e.key === 'I') toggleInspector();
     });
     function openInspectorForId(id) {
@@ -1907,8 +1969,8 @@
       document.getElementById('uploadPickerModal').classList.remove('open');
     }
     function renderUploadPicker() {
-      document.getElementById('upPickerSummary').textContent = `已选 ${uploadSelected.size} / ${uploadCandidates.length}`;
-      document.getElementById('upConfirmBtn').textContent = `开始上传 (${uploadSelected.size})`;
+      document.getElementById('upPickerSummary').textContent = `${uploadSelected.size} / ${uploadCandidates.length}`;
+      document.getElementById('upConfirmBtn').textContent = `上传 (${uploadSelected.size})`;
       document.getElementById('upSelectAllBtn').textContent =
         (uploadCandidates.length > 0 && uploadSelected.size === uploadCandidates.length) ? '取消全选' : '全选';
       const groups = new Map();
@@ -1963,7 +2025,7 @@
         ? `<video controls autoplay playsinline src="${c.url}"></video>`
         : `<img src="${c.url}" alt="" />`;
       const sel = uploadSelected.has(idx);
-      document.getElementById('upPrevToggleBtn').textContent = sel ? '✓ 已勾选（点击取消）' : '勾选此项';
+      document.getElementById('upPrevToggleBtn').textContent = sel ? '✓ 已选' : '选择';
       document.getElementById('upPreviewPane').classList.add('open');
     }
     function toggleCurrentUploadPreview() {
@@ -1993,7 +2055,7 @@
         };
         transferTasks.unshift(task); renderTransfers(); runWebUploadTask(task);
       }
-      toast(`已加入 ${files.length} 个文件到传输队列`);
+      toast(`已加入 ${files.length} 项`);
     }
 
     async function runWebUploadTask(task) {
@@ -2097,7 +2159,7 @@
         speedBps: 0, parts: [], status: 'queued', paused: false, uploadedChunks: new Set(), totalChunks: 1, error: ''
       };
       transferTasks.unshift(task); renderTransfers(); runWebDownloadTask(task);
-      toast('已加入断点续传下载队列');
+      toast('已加入下载');
     }
     async function runWebDownloadTask(task) {
       task.paused = false; task.status = 'running'; task.error = ''; task.speedBps = 0; renderTransfers();

@@ -180,7 +180,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text(
-                            IOSTheme.tr('有 $failedCnt 项传输失败', '$failedCnt failed task(s)'),
+                            IOSTheme.tr('$failedCnt 项失败', '$failedCnt failed'),
                             style: const TextStyle(fontSize: 12, color: IOSTheme.dangerRed, fontWeight: FontWeight.w600),
                           ),
                           CupertinoButton(
@@ -190,7 +190,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
                             borderRadius: BorderRadius.circular(14),
                             onPressed: () => TransferManager.instance.retryFailed(widget.api, tabDir),
                             child: Text(
-                              IOSTheme.tr('一键重试失败 ($failedCnt)', 'Retry Failed ($failedCnt)'),
+                              IOSTheme.tr('重试 ($failedCnt)', 'Retry ($failedCnt)'),
                               style: const TextStyle(fontSize: 12, color: CupertinoColors.white, fontWeight: FontWeight.w600),
                             ),
                           ),
@@ -218,12 +218,12 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                 ),
                                 const SizedBox(height: 12),
                                 Text(
-                                  IOSTheme.tr('暂无传输任务', 'No Transfers'),
+                                  IOSTheme.tr('暂无传输', 'No Transfers'),
                                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: IOSTheme.textPrimary),
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  IOSTheme.tr('支持分片上传与 Range 断点续传', 'Chunked resumable uploads & downloads'),
+                                  IOSTheme.tr('上传或下载任务将显示在此', 'Tasks appear here'),
                                   style: TextStyle(fontSize: 12, color: IOSTheme.textFaint),
                                 ),
                               ],

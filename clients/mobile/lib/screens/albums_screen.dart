@@ -185,7 +185,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
                 child: Text(
-                  IOSTheme.tr('精选合集', 'Collections'),
+                  IOSTheme.tr('精选', 'Featured'),
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
                 ),
               ),
@@ -276,7 +276,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
             SliverToBoxAdapter(
               child: CupertinoListSection.insetGrouped(
                 backgroundColor: IOSTheme.bgBase,
-                header: Text(IOSTheme.tr('媒体类型与实用分类', 'Media Types & Utilities'), style: TextStyle(color: IOSTheme.textDim, fontWeight: FontWeight.w600)),
+                header: Text(IOSTheme.tr('分类', 'Types'), style: TextStyle(color: IOSTheme.textDim, fontWeight: FontWeight.w600)),
                 children: [
                   for (final cat in _utilityCategories)
                     CupertinoListTile(
@@ -303,7 +303,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
             SliverToBoxAdapter(
               child: CupertinoListSection.insetGrouped(
                 backgroundColor: IOSTheme.bgBase,
-                header: Text(IOSTheme.tr('协作与整理', 'Shared & Cleanup'), style: TextStyle(color: IOSTheme.textDim, fontWeight: FontWeight.w600)),
+                header: Text(IOSTheme.tr('更多', 'More'), style: TextStyle(color: IOSTheme.textDim, fontWeight: FontWeight.w600)),
                 children: [
                   CupertinoListTile(
                     backgroundColor: IOSTheme.bgPanel,
@@ -316,7 +316,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                       ),
                       child: const Icon(CupertinoIcons.person_2_fill, size: 16, color: IOSTheme.accentBlue),
                     ),
-                    title: Text(IOSTheme.tr('共享相册群组', 'Shared Albums'), style: TextStyle(color: IOSTheme.textPrimary, fontWeight: FontWeight.w500)),
+                    title: Text(IOSTheme.tr('共享群组', 'Shared'), style: TextStyle(color: IOSTheme.textPrimary, fontWeight: FontWeight.w500)),
                     trailing: const CupertinoListTileChevron(),
                     onTap: () {
                       Navigator.of(context).push(
@@ -335,7 +335,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                       ),
                       child: const Icon(CupertinoIcons.sparkles, size: 16, color: IOSTheme.accentPurple),
                     ),
-                    title: Text(IOSTheme.tr('相似照片整理', 'Similar & Duplicates'), style: TextStyle(color: IOSTheme.textPrimary, fontWeight: FontWeight.w500)),
+                    title: Text(IOSTheme.tr('相似清理', 'Duplicates'), style: TextStyle(color: IOSTheme.textPrimary, fontWeight: FontWeight.w500)),
                     trailing: const CupertinoListTileChevron(),
                     onTap: () {
                       Navigator.of(context).push(
@@ -462,7 +462,7 @@ class _SimilarGroupsScreenState extends State<_SimilarGroupsScreen> {
       backgroundColor: IOSTheme.bgBase,
       navigationBar: CupertinoNavigationBar(
         backgroundColor: IOSTheme.barBackground,
-        middle: Text(IOSTheme.tr('相似照片整理', 'Duplicates'), style: TextStyle(color: IOSTheme.textPrimary)),
+        middle: Text(IOSTheme.tr('相似清理', 'Duplicates'), style: TextStyle(color: IOSTheme.textPrimary)),
         trailing: _groups.isEmpty
             ? null
             : CupertinoButton(
@@ -491,7 +491,7 @@ class _SimilarGroupsScreenState extends State<_SimilarGroupsScreen> {
                       : _groups.isEmpty
                           ? Center(
                               child: Text(
-                                IOSTheme.tr('太棒了，暂未发现重复或相似连拍照片', 'No similar items found'),
+                                IOSTheme.tr('暂无相似照片', 'No duplicates'),
                                 style: TextStyle(color: IOSTheme.textDim, fontSize: 14),
                               ),
                             )
@@ -552,7 +552,7 @@ class _SimilarGroupsScreenState extends State<_SimilarGroupsScreen> {
                                                 minSize: 26,
                                                 color: IOSTheme.dangerRed,
                                                 onPressed: () => _cleanGroup(g),
-                                                child: Text(IOSTheme.tr('仅留最佳', 'Keep Best'), style: const TextStyle(fontSize: 12, color: CupertinoColors.white)),
+                                                child: Text(IOSTheme.tr('留最佳', 'Keep Best'), style: const TextStyle(fontSize: 12, color: CupertinoColors.white)),
                                               ),
                                           ],
                                         ),
@@ -777,7 +777,7 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
               Navigator.of(sheetCtx).pop();
               TransferManager.instance.enqueueDownload(api: widget.api, asset: asset);
             },
-            child: Text(IOSTheme.tr('下载原图', 'Download')),
+            child: Text(IOSTheme.tr('下载', 'Download')),
           ),
           CupertinoActionSheetAction(
             onPressed: () {
@@ -809,10 +809,11 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
     final groups = <String, List<MediaAsset>>{};
     for (final a in _items) {
       final key = isLocationCategory
-          ? (a.displayLocation.isNotEmpty ? a.displayLocation : IOSTheme.tr('未标记坐标', 'Unspecified Place'))
+          ? (a.displayLocation.isNotEmpty ? a.displayLocation : IOSTheme.tr('未知地点', 'Unspecified Place'))
           : _dateLabel(a);
       groups.putIfAbsent(key, () => []).add(a);
     }
+    final orderedAll = [for (final g in groups.values) ...g];
     final allSel = _items.isNotEmpty && _items.every((a) => _selectedIds.contains(a.id));
 
     return CupertinoPageScaffold(
@@ -860,7 +861,7 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
                           Icon(widget.category.icon, size: 40, color: widget.category.color),
                           const SizedBox(height: 10),
                           Text(
-                            IOSTheme.tr('${widget.category.title}相册暂无内容', 'No items in ${widget.category.title}'),
+                            IOSTheme.tr('暂无内容', 'Empty'),
                             style: TextStyle(color: IOSTheme.textDim, fontSize: 14),
                           ),
                         ],
@@ -924,7 +925,7 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
                               ),
                             ),
                           ),
-                          _buildGridSliver(entry.value),
+                          _buildGridSliver(entry.value, orderedAll),
                         ],
                         const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
                       ],
@@ -1010,7 +1011,7 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
     );
   }
 
-  Widget _buildGridSliver(List<MediaAsset> items) {
+  Widget _buildGridSliver(List<MediaAsset> items, List<MediaAsset> orderedAll) {
     return SliverGrid(
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 3,
@@ -1034,12 +1035,15 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
                 });
                 return;
               }
+              final initIdx = orderedAll.indexWhere((x) => x.id == asset.id);
               final changed = await Navigator.of(context, rootNavigator: true).push<bool>(
                 CupertinoPageRoute(
                   builder: (_) => AssetViewerScreen(
                     api: widget.api,
                     userId: widget.userId,
                     asset: asset,
+                    assets: orderedAll,
+                    initialIndex: initIdx >= 0 ? initIdx : 0,
                   ),
                 ),
               );

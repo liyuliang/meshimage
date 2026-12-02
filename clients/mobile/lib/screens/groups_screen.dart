@@ -44,7 +44,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    IOSTheme.tr('新建共享相册群组', 'New Shared Album'),
+                    IOSTheme.tr('新建群组', 'New Group'),
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
                   ),
                   const SizedBox(height: 12),
@@ -62,7 +62,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
                   ),
                   const SizedBox(height: 14),
                   IOSTheme.primaryGradientButton(
-                    label: IOSTheme.tr('创建群组', 'Create Group'),
+                    label: IOSTheme.tr('创建', 'Create'),
                     icon: CupertinoIcons.person_add,
                     onPressed: _createGroup,
                   ),

@@ -12,12 +12,16 @@ class AssetViewerScreen extends StatefulWidget {
   final MeshImageApiClient api;
   final int userId;
   final MediaAsset asset;
+  final List<MediaAsset>? assets;
+  final int initialIndex;
 
   const AssetViewerScreen({
     super.key,
     required this.api,
     required this.userId,
     required this.asset,
+    this.assets,
+    this.initialIndex = 0,
   });
 
   @override
@@ -25,7 +29,14 @@ class AssetViewerScreen extends StatefulWidget {
 }
 
 class _AssetViewerScreenState extends State<AssetViewerScreen> {
-  late MediaAsset _asset;
+  static const List<double> _speedSteps = [0.5, 1.0, 1.25, 1.5, 2.0];
+
+  late List<MediaAsset> _items;
+  late int _currentIndex;
+  late PageController _pageCtrl;
+  final TransformationController _zoomCtrl = TransformationController();
+  bool _isZoomed = false;
+
   bool _restoring = false;
   bool _mutated = false;
   bool _chromeVisible = true;
@@ -34,13 +45,25 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
   VideoPlayerController? _videoCtrl;
   bool _videoReady = false;
   String? _videoError;
+  double _playbackSpeed = 1.0;
 
+  MediaAsset get _asset => _items[_currentIndex];
   bool get _isVideo => _asset.mediaType.toLowerCase() == 'video';
 
   @override
   void initState() {
     super.initState();
-    _asset = widget.asset;
+    _items = (widget.assets != null && widget.assets!.isNotEmpty)
+        ? List<MediaAsset>.from(widget.assets!)
+        : <MediaAsset>[widget.asset];
+    var idx = widget.initialIndex.clamp(0, _items.length - 1);
+    if (_items[idx].id != widget.asset.id) {
+      final found = _items.indexWhere((a) => a.id == widget.asset.id);
+      if (found >= 0) idx = found;
+    }
+    _currentIndex = idx;
+    _pageCtrl = PageController(initialPage: _currentIndex);
+    _zoomCtrl.addListener(_onZoomChanged);
     if (_isVideo && !_asset.isArchivePendingRestore) {
       _initVideo();
     }
@@ -48,21 +71,44 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
 
   @override
   void dispose() {
+    _zoomCtrl.removeListener(_onZoomChanged);
+    _zoomCtrl.dispose();
+    _pageCtrl.dispose();
     _videoCtrl?.removeListener(_onVideoTick);
     _videoCtrl?.dispose();
     super.dispose();
+  }
+
+  void _onZoomChanged() {
+    final zoomed = _zoomCtrl.value.getMaxScaleOnAxis() > 1.05;
+    if (zoomed != _isZoomed && mounted) {
+      setState(() => _isZoomed = zoomed);
+    }
+  }
+
+  void _toggleDoubleTapZoom() {
+    if (_isZoomed) {
+      _zoomCtrl.value = Matrix4.identity();
+    } else {
+      _zoomCtrl.value = Matrix4.identity()..scale(2.5);
+    }
   }
 
   void _onVideoTick() {
     if (mounted) setState(() {});
   }
 
-  Future<void> _initVideo() async {
+  Future<void> _disposeVideo() async {
     final prev = _videoCtrl;
     _videoCtrl = null;
     prev?.removeListener(_onVideoTick);
     await prev?.dispose();
-    if (!mounted) return;
+  }
+
+  Future<void> _initVideo() async {
+    final targetId = _asset.id;
+    await _disposeVideo();
+    if (!mounted || _asset.id != targetId) return;
     setState(() {
       _videoReady = false;
       _videoError = null;
@@ -73,22 +119,70 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
         httpHeaders: widget.api.authHeaders(),
       );
       await ctrl.initialize();
-      if (!mounted) {
+      if (!mounted || _asset.id != targetId) {
         await ctrl.dispose();
         return;
       }
       ctrl.addListener(_onVideoTick);
       await ctrl.setLooping(true);
       await ctrl.play();
+      try {
+        await ctrl.setPlaybackSpeed(_playbackSpeed);
+      } catch (_) {}
+      if (!mounted || _asset.id != targetId) {
+        ctrl.removeListener(_onVideoTick);
+        await ctrl.dispose();
+        return;
+      }
       setState(() {
         _videoCtrl = ctrl;
         _videoReady = true;
       });
     } catch (e) {
-      if (mounted) {
+      if (mounted && _asset.id == targetId) {
         setState(() => _videoError = e.toString());
       }
     }
+  }
+
+  Future<void> _cyclePlaybackSpeed() async {
+    final idx = _speedSteps.indexOf(_playbackSpeed);
+    final next = _speedSteps[(idx + 1) % _speedSteps.length];
+    setState(() => _playbackSpeed = next);
+    try {
+      await _videoCtrl?.setPlaybackSpeed(next);
+    } catch (_) {}
+  }
+
+  String _speedLabel(double speed) {
+    return speed == speed.roundToDouble() ? '${speed.toInt()}x' : '${speed}x';
+  }
+
+  Future<void> _onPageChanged(int index) async {
+    if (index < 0 || index >= _items.length || index == _currentIndex) return;
+    _zoomCtrl.value = Matrix4.identity();
+    await _disposeVideo();
+    if (!mounted) return;
+    setState(() {
+      _currentIndex = index;
+      _isZoomed = false;
+      _statusMsg = null;
+      _videoReady = false;
+      _videoError = null;
+    });
+    if (_isVideo && !_asset.isArchivePendingRestore) {
+      _initVideo();
+    }
+  }
+
+  void _flashStatus(String msg) {
+    if (!mounted) return;
+    setState(() => _statusMsg = msg);
+    Future.delayed(const Duration(seconds: 2), () {
+      if (mounted && _statusMsg == msg) {
+        setState(() => _statusMsg = null);
+      }
+    });
   }
 
   String _fmtPos(Duration d) {
@@ -102,14 +196,14 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
     try {
       final updated = await widget.api.requestRestore(assetId: _asset.id, actorId: widget.userId);
       setState(() {
-        _asset = updated;
+        _items[_currentIndex] = updated;
         _mutated = true;
-        _statusMsg = '${IOSTheme.tr('已触发解冻', 'Restore requested')}: ${updated.restoreStatus}';
       });
+      _flashStatus('${IOSTheme.tr('已解冻', 'Restoring')}: ${updated.restoreStatus}');
     } catch (e) {
-      setState(() => _statusMsg = '${IOSTheme.tr('解冻失败', 'Restore failed')}: $e');
+      _flashStatus('${IOSTheme.tr('失败', 'Failed')}: $e');
     } finally {
-      setState(() => _restoring = false);
+      if (mounted) setState(() => _restoring = false);
     }
   }
 
@@ -117,7 +211,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
     final confirmed = await showCupertinoDialog<bool>(
       context: context,
       builder: (dlgCtx) => CupertinoAlertDialog(
-        title: Text(IOSTheme.tr('确认删除', 'Delete')),
+        title: Text(IOSTheme.tr('删除文件', 'Delete')),
         content: Text(_asset.originalFilename),
         actions: [
           CupertinoDialogAction(
@@ -136,10 +230,26 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
     try {
       await widget.api.deleteAssets(actorId: widget.userId, assetIds: [_asset.id]);
       await MediaCacheService.instance.clearCache();
+      await _disposeVideo();
       if (!mounted) return;
-      Navigator.of(context).pop(true);
+      _items.removeAt(_currentIndex);
+      _mutated = true;
+      if (_items.isEmpty) {
+        Navigator.of(context).pop(true);
+        return;
+      }
+      final nextIdx = _currentIndex.clamp(0, _items.length - 1);
+      setState(() {
+        _currentIndex = nextIdx;
+        _videoReady = false;
+        _videoError = null;
+      });
+      _pageCtrl.jumpToPage(nextIdx);
+      if (_isVideo && !_asset.isArchivePendingRestore) {
+        _initVideo();
+      }
     } catch (e) {
-      if (mounted) setState(() => _statusMsg = e.toString());
+      _flashStatus(e.toString());
     }
   }
 
@@ -152,7 +262,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
             if (fresh.hasLocation || fresh.hasCoordinates) {
               _mutated = true;
             }
-            _asset = fresh;
+            _items[_currentIndex] = fresh;
           });
         }
       } catch (_) {}
@@ -172,7 +282,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: Text(
-              IOSTheme.tr('视频播放失败，请检查网络或格式', 'Video playback failed'),
+              IOSTheme.tr('播放失败', 'Playback failed'),
               textAlign: TextAlign.center,
               style: const TextStyle(color: CupertinoColors.systemGrey, fontSize: 13),
             ),
@@ -181,7 +291,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
           CupertinoButton.filled(
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
             onPressed: _initVideo,
-            child: Text(IOSTheme.tr('重试播放', 'Retry')),
+            child: Text(IOSTheme.tr('重试', 'Retry')),
           ),
         ],
       );
@@ -233,10 +343,43 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
     );
   }
 
+  Widget _buildImageSlide(MediaAsset item, int idx) {
+    final variant = item.isArchivePendingRestore ? 'thumb_md' : 'original';
+    final isCurrent = idx == _currentIndex;
+    final img = CachedMediaImage(
+      cacheKey: '${widget.api.baseUrl}_asset_${item.id}_$variant',
+      url: widget.api.mediaUrl(item.id, variant: variant),
+      headers: widget.api.authHeaders(),
+      fit: BoxFit.contain,
+      errorBuilder: (_) => const Icon(
+        CupertinoIcons.photo,
+        color: CupertinoColors.systemGrey,
+        size: 64,
+      ),
+    );
+    final viewer = InteractiveViewer(
+      transformationController: isCurrent ? _zoomCtrl : null,
+      panEnabled: isCurrent && _isZoomed,
+      minScale: 1.0,
+      maxScale: 5.0,
+      child: img,
+    );
+    return GestureDetector(
+      onDoubleTap: isCurrent ? _toggleDoubleTapZoom : null,
+      child: Center(
+        child: isCurrent ? Hero(tag: 'asset-${item.id}', child: viewer) : viewer,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final variant = _asset.isArchivePendingRestore ? 'thumb_md' : 'original';
     final bottomInset = MediaQuery.of(context).padding.bottom;
+    final subtitleParts = <String>[
+      if (_items.length > 1) '${_currentIndex + 1}/${_items.length}',
+      if (_asset.displayTime.millisecondsSinceEpoch > 0) formatAssetTimestamp(_asset.displayTime),
+    ];
+
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -263,9 +406,9 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: CupertinoColors.white, fontSize: 13, fontWeight: FontWeight.w600),
                     ),
-                    if (_asset.displayTime.millisecondsSinceEpoch > 0)
+                    if (subtitleParts.isNotEmpty)
                       Text(
-                        formatAssetTimestamp(_asset.displayTime),
+                        subtitleParts.join(' · '),
                         style: const TextStyle(color: CupertinoColors.systemGrey, fontSize: 11),
                       ),
                   ],
@@ -273,36 +416,25 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
               )
             : null,
         child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
           onTap: () => setState(() => _chromeVisible = !_chromeVisible),
-          onVerticalDragEnd: (details) {
-            if ((details.primaryVelocity ?? 0) < -300) {
-              _openInfoSheet();
-            }
-          },
           child: Stack(
             fit: StackFit.expand,
             children: [
-              Center(
-                child: (_isVideo && !_asset.isArchivePendingRestore)
-                    ? _buildVideoBody()
-                    : Hero(
-                        tag: 'asset-${_asset.id}',
-                        child: InteractiveViewer(
-                          minScale: 1.0,
-                          maxScale: 5.0,
-                          child: CachedMediaImage(
-                            cacheKey: '${widget.api.baseUrl}_asset_${_asset.id}_$variant',
-                            url: widget.api.mediaUrl(_asset.id, variant: variant),
-                            headers: widget.api.authHeaders(),
-                            fit: BoxFit.contain,
-                            errorBuilder: (_) => const Icon(
-                              CupertinoIcons.photo,
-                              color: CupertinoColors.systemGrey,
-                              size: 64,
-                            ),
-                          ),
-                        ),
-                      ),
+              PageView.builder(
+                scrollDirection: Axis.vertical,
+                controller: _pageCtrl,
+                physics: _isZoomed ? const NeverScrollableScrollPhysics() : const BouncingScrollPhysics(),
+                itemCount: _items.length,
+                onPageChanged: _onPageChanged,
+                itemBuilder: (context, idx) {
+                  final item = _items[idx];
+                  final isVid = item.mediaType.toLowerCase() == 'video';
+                  if (idx == _currentIndex && isVid && !item.isArchivePendingRestore) {
+                    return Center(child: _buildVideoBody());
+                  }
+                  return _buildImageSlide(item, idx);
+                },
               ),
               if (_chromeVisible && _asset.isLivePhoto)
                 Positioned(
@@ -330,7 +462,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          IOSTheme.tr('原图已归档', 'Archived (Preview)'),
+                          IOSTheme.tr('已归档', 'Archived'),
                           style: const TextStyle(color: CupertinoColors.white, fontSize: 13),
                         ),
                         const SizedBox(height: 10),
@@ -339,7 +471,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
                           onPressed: _restoring ? null : _triggerRestore,
                           child: _restoring
                               ? const CupertinoActivityIndicator(color: CupertinoColors.white)
-                              : Text(IOSTheme.tr('解冻原图', 'Restore')),
+                              : Text(IOSTheme.tr('解冻', 'Restore')),
                         ),
                       ],
                     ),
@@ -347,8 +479,8 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
                 ),
               if (_chromeVisible && _isVideo && _videoReady && _videoCtrl != null)
                 Positioned(
-                  left: 20,
-                  right: 20,
+                  left: 16,
+                  right: 16,
                   bottom: bottomInset + 84,
                   child: IOSTheme.frostedPill(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -393,6 +525,27 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
                           _fmtPos(_videoCtrl!.value.duration),
                           style: const TextStyle(color: CupertinoColors.systemGrey, fontSize: 11),
                         ),
+                        const SizedBox(width: 8),
+                        GestureDetector(
+                          onTap: _cyclePlaybackSpeed,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: _playbackSpeed == 1.0
+                                  ? CupertinoColors.white.withOpacity(0.14)
+                                  : IOSTheme.accentBlue,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              _speedLabel(_playbackSpeed),
+                              style: const TextStyle(
+                                color: CupertinoColors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -426,9 +579,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
                             minSize: 32,
                             onPressed: () async {
                               await TransferManager.instance.enqueueDownload(api: widget.api, asset: _asset);
-                              if (mounted) {
-                                setState(() => _statusMsg = IOSTheme.tr('已加入传输队列（支持断点续传）', 'Added to Transfers'));
-                              }
+                              _flashStatus(IOSTheme.tr('已加入下载', 'Queued'));
                             },
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
@@ -461,7 +612,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
                 Positioned(
                   left: 20,
                   right: 20,
-                  bottom: bottomInset + 84,
+                  bottom: bottomInset + (_isVideo && _videoReady ? 132 : 84),
                   child: Center(
                     child: IOSTheme.frostedPill(
                       child: Text(_statusMsg!, style: const TextStyle(color: CupertinoColors.systemYellow, fontSize: 12)),

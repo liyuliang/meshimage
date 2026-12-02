@@ -364,8 +364,8 @@ class _GalleryScreenState extends State<GalleryScreen> {
                               Text(
                                 [
                                   if (p?.email.isNotEmpty == true) p!.email,
-                                  '${_assets.length} ${IOSTheme.tr('项云端媒体', 'items')}',
-                                  activeTx > 0 ? IOSTheme.tr('$activeTx 项传输中', '$activeTx syncing') : IOSTheme.tr('云端已同步', 'Synced'),
+                                  '${_assets.length} ${IOSTheme.tr('项', 'items')}',
+                                  activeTx > 0 ? IOSTheme.tr('$activeTx 传输中', '$activeTx active') : IOSTheme.tr('已同步', 'Synced'),
                                 ].join(' · '),
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 12, color: IOSTheme.textDim),
@@ -388,7 +388,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(IOSTheme.tr('云端空间', 'Cloud Storage'), style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
+                          Text(IOSTheme.tr('空间', 'Storage'), style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
                           Text('${_formatBytes(p.usedBytes)} / ${_formatBytes(p.quotaBytes)}', style: TextStyle(fontSize: 12, color: IOSTheme.textPrimary, fontWeight: FontWeight.w600)),
                         ],
                       ),
@@ -424,13 +424,13 @@ class _GalleryScreenState extends State<GalleryScreen> {
     showCupertinoModalPopup(
       context: context,
       builder: (sheetCtx) => CupertinoActionSheet(
-        title: Text(IOSTheme.tr('筛选图库内容', 'Filter Library')),
+        title: Text(IOSTheme.tr('筛选', 'Filter')),
         actions: [
           for (final item in [
-            ('all', IOSTheme.tr('全部照片与视频', 'All Items')),
-            ('photo', IOSTheme.tr('仅看照片', 'Photos Only')),
-            ('video', IOSTheme.tr('仅看视频', 'Videos Only')),
-            ('no_shot', IOSTheme.tr('隐藏屏幕截图', 'Hide Screenshots')),
+            ('all', IOSTheme.tr('全部', 'All')),
+            ('photo', IOSTheme.tr('照片', 'Photos')),
+            ('video', IOSTheme.tr('视频', 'Videos')),
+            ('no_shot', IOSTheme.tr('隐藏截图', 'No Screenshots')),
           ])
             CupertinoActionSheetAction(
               onPressed: () {
@@ -456,8 +456,8 @@ class _GalleryScreenState extends State<GalleryScreen> {
     final confirmed = await showCupertinoDialog<bool>(
       context: context,
       builder: (dlgCtx) => CupertinoAlertDialog(
-        title: Text(IOSTheme.tr('确认删除', 'Delete')),
-        content: Text(IOSTheme.tr('删除所选 ${ids.length} 项文件？', 'Delete ${ids.length} selected item(s)?')),
+        title: Text(IOSTheme.tr('删除', 'Delete')),
+        content: Text(IOSTheme.tr('删除 ${ids.length} 项？', 'Delete ${ids.length} item(s)?')),
         actions: [
           CupertinoDialogAction(
             child: Text(IOSTheme.tr('取消', 'Cancel')),
@@ -497,7 +497,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
               Navigator.of(sheetCtx).pop();
               TransferManager.instance.enqueueDownload(api: widget.api, asset: asset);
             },
-            child: Text(IOSTheme.tr('下载原图', 'Download')),
+            child: Text(IOSTheme.tr('下载', 'Download')),
           ),
           CupertinoActionSheetAction(
             onPressed: () {
@@ -695,17 +695,17 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                         IOSTheme.brandMark(size: 52, radius: 15),
                                         const SizedBox(height: 14),
                                         Text(
-                                          IOSTheme.tr('暂无照片或视频', 'No Photos Yet'),
+                                          IOSTheme.tr('暂无媒体', 'No Media'),
                                           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
                                         ),
                                         const SizedBox(height: 6),
                                         Text(
-                                          IOSTheme.tr('按原图创建时间分区排列 · 点击下方上传', 'Sorted by original capture date'),
+                                          IOSTheme.tr('上传照片或视频后显示', 'Tap below to upload'),
                                           style: TextStyle(fontSize: 12, color: IOSTheme.textDim),
                                         ),
                                         const SizedBox(height: 16),
                                         IOSTheme.primaryGradientButton(
-                                          label: IOSTheme.tr('选择设备照片上传', 'Upload Media'),
+                                          label: IOSTheme.tr('上传', 'Upload'),
                                           icon: CupertinoIcons.plus,
                                           onPressed: () async {
                                             final uploaded = await Navigator.of(context, rootNavigator: true).push<int>(
@@ -873,12 +873,16 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                           });
                                           return;
                                         }
+                                        final filtered = _filteredAssets;
+                                        final initIdx = filtered.indexWhere((x) => x.id == asset.id);
                                         final changed = await Navigator.of(context, rootNavigator: true).push<bool>(
                                           CupertinoPageRoute(
                                             builder: (_) => AssetViewerScreen(
                                               api: widget.api,
                                               userId: widget.userId,
                                               asset: asset,
+                                              assets: filtered,
+                                              initialIndex: initIdx >= 0 ? initIdx : 0,
                                             ),
                                           ),
                                         );
