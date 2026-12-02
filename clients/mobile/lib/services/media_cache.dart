@@ -81,6 +81,15 @@ class MediaCacheService {
     return null;
   }
 
+  Future<void> putCached(String cacheKey, Uint8List bytes) async {
+    if (bytes.isEmpty) return;
+    _putMem(cacheKey, bytes);
+    final dir = await resolveDir();
+    final file = File('${dir.path}${Platform.pathSeparator}${_fileNameForKey(cacheKey)}');
+    await file.writeAsBytes(bytes, flush: true);
+    revision.value++;
+  }
+
   void _putMem(String cacheKey, Uint8List bytes) {
     if (bytes.lengthInBytes > 4 * 1024 * 1024) return;
     if (_memCache.containsKey(cacheKey)) {

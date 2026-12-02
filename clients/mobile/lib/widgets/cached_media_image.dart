@@ -13,6 +13,7 @@ class CachedMediaImage extends StatefulWidget {
   final BoxFit fit;
   final Widget Function(BuildContext context)? errorBuilder;
   final int maxRetries;
+  final Future<Uint8List?> Function()? customLoader;
 
   const CachedMediaImage({
     super.key,
@@ -22,6 +23,7 @@ class CachedMediaImage extends StatefulWidget {
     this.fit = BoxFit.cover,
     this.errorBuilder,
     this.maxRetries = 2,
+    this.customLoader,
   });
 
   @override
@@ -69,11 +71,13 @@ class _CachedMediaImageState extends State<CachedMediaImage> {
       if (evictFirst) {
         await MediaCacheService.instance.evict(widget.cacheKey);
       }
-      final data = await MediaCacheService.instance.getOrFetch(
-        widget.cacheKey,
-        widget.url,
-        headers: widget.headers,
-      );
+      final data = widget.customLoader != null
+          ? await widget.customLoader!()
+          : await MediaCacheService.instance.getOrFetch(
+              widget.cacheKey,
+              widget.url,
+              headers: widget.headers,
+            );
       if (!mounted) return;
       if (data == null || data.isEmpty) {
         _onLoadFailed();

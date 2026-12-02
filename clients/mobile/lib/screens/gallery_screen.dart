@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../services/api_client.dart';
 import '../services/media_cache.dart';
 import '../services/transfer_manager.dart';
+import '../services/video_thumb_service.dart';
 import '../theme/ios_theme.dart';
 import '../widgets/asset_metadata_sheet.dart';
 import '../widgets/cached_media_image.dart';
@@ -780,6 +781,13 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                                   url: widget.api.mediaUrl(cover.id, variant: 'thumb_md'),
                                                   headers: widget.api.authHeaders(),
                                                   fit: BoxFit.cover,
+                                                  customLoader: (cover.mediaType.toLowerCase() == 'video' && cover.thumbSmHash.isEmpty)
+                                                      ? () => VideoThumbnailService.instance.getOrExtract(
+                                                            api: widget.api,
+                                                            userId: widget.userId,
+                                                            asset: cover,
+                                                          )
+                                                      : null,
                                                   errorBuilder: (_) => Container(color: IOSTheme.bgElev),
                                                 ),
                                                 Container(
@@ -934,6 +942,13 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                                 url: widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
                                                 headers: widget.api.authHeaders(),
                                                 fit: BoxFit.cover,
+                                                customLoader: (asset.mediaType.toLowerCase() == 'video' && asset.thumbSmHash.isEmpty)
+                                                    ? () => VideoThumbnailService.instance.getOrExtract(
+                                                          api: widget.api,
+                                                          userId: widget.userId,
+                                                          asset: asset,
+                                                        )
+                                                    : null,
                                                 errorBuilder: (_) => Icon(
                                                   asset.mediaType.toLowerCase() == 'video'
                                                       ? CupertinoIcons.play_circle_fill

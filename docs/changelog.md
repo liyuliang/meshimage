@@ -4,6 +4,33 @@
 
 ---
 
+## 2026-12-03（APK 与 Web 端无封面视频懒抽帧与服务端封面回填）
+
+- **改动范围**：
+  - `server/internal/gateway/native/router.go`
+  - `server/internal/gateway/native/router_test.go`
+  - `clients/mobile/android/app/src/main/kotlin/com/example/meshimage_mobile/MainActivity.kt`
+  - `clients/mobile/lib/services/api_client.dart`
+  - `clients/mobile/lib/services/media_cache.dart`
+  - `clients/mobile/lib/services/video_thumb_service.dart`
+  - `clients/mobile/lib/widgets/cached_media_image.dart`
+  - `clients/mobile/lib/screens/gallery_screen.dart`
+  - `clients/mobile/lib/screens/albums_screen.dart`
+  - `clients/mobile/lib/screens/asset_viewer_screen.dart`
+  - `clients/mobile/test/api_client_test.dart`
+  - `server/internal/gateway/native/ui/myphoto.html`
+- **核心实现说明**：
+  1. **服务端支持封面 Hash 回填**：扩展 `PATCH /app/v1/assets/{id}` 接收 `thumb_sm_hash` 与 `thumb_md_hash`，经所有者鉴权后调用 `BackfillAssetMetadata` 持久化（`TestAssetUpdateCRUD` 验证通过）。
+  2. **Android APK 原生按需抽帧与回传**：
+     - `MainActivity.kt` 新增 `meshimage/video_thumb` `MethodChannel`（`extractThumbnail`），基于 Android `MediaMetadataRetriever` 按需抽取关键帧并压缩为 `360px` JPEG。
+     - 新增 `VideoThumbnailService`（并发限流 `2`、本地缓存写入 `MediaCacheService.putCached`、分片上传封面后通过 `PATCH /app/v1/assets/{id}` 回填）；图库网格、年封面、分类相册、相似清理及大图查看器统一接入，避免再对无封面视频错误下载原视频流解码（冷归档除外）。
+  3. **Web MyPhoto Canvas 懒抽帧回填**：
+     - `renderThumbMedia` 与 Lightbox 播放器在无封面视频触发 `onloadeddata` / `onseeked` 时通过 `backfillWebVideoCover` 限流截取首帧并回填服务端 `thumb_sm_hash`。
+- **测试与验证结果**：
+  - 执行 `make test-server`、`clients/desktop` `go test -count=1 ./...`、`clients/web` `npm test` 与 `make build` 验证通过；Flutter 测试与 APK 打包交由 `main` CI 流水线执行。
+
+---
+
 ## 2026-12-02（多端同账号上传/下载幂等去重改造 + 图片与视频「相似整理」聚合设计文档）
 
 - **改动范围**：

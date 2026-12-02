@@ -1351,12 +1351,62 @@
       toggleSelectMode();
     }
 
+    const webVideoThumbAttempted = new Set();
+    let webThumbInFlight = 0;
+    const webThumbPending = [];
+    async function runWithWebThumbLimit(fn) {
+      if (webThumbInFlight >= 2) {
+        await new Promise(res => webThumbPending.push(res));
+      }
+      webThumbInFlight++;
+      try { return await fn(); }
+      finally {
+        webThumbInFlight--;
+        if (webThumbPending.length) webThumbPending.shift()();
+      }
+    }
+    async function backfillWebVideoCover(videoEl, assetId) {
+      if (!videoEl || !assetId || !currentUser) return;
+      const asset = allAssets.find(x => x.id === assetId);
+      if (!asset || asset.thumb_sm_hash || webVideoThumbAttempted.has(assetId)) return;
+      if (!videoEl.videoWidth || !videoEl.videoHeight) return;
+      webVideoThumbAttempted.add(assetId);
+      await runWithWebThumbLimit(async () => {
+        try {
+          const thumbBytes = await canvasToThumbBytes(videoEl, videoEl.videoWidth, videoEl.videoHeight);
+          if (!thumbBytes || !thumbBytes.length) return;
+          const th = await sha256Digest(thumbBytes);
+          const tex = await api('/app/v1/backup/batch-check', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hashes: [th] })
+          });
+          if (!(tex.existing || []).includes(th)) {
+            const tc = await api('/app/v1/backup/chunks/init', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ owner_id: currentUser.id, object_hash: th, content_type: 'image/jpeg', size_bytes: thumbBytes.length, chunk_size: 512 * 1024 })
+            });
+            await api(`/app/v1/backup/chunks/${tc.upload_id}/0`, {
+              method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: thumbBytes
+            });
+            await api(`/app/v1/backup/chunks/${tc.upload_id}/complete`, { method: 'POST' });
+          }
+          const updated = await api(`/app/v1/assets/${assetId}`, {
+            method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ actor_id: currentUser.id, thumb_sm_hash: th })
+          });
+          Object.assign(asset, updated);
+        } catch {}
+      });
+    }
+
     function renderThumbMedia(a, variant = 'thumb_sm') {
       const tok = encodeURIComponent(authToken);
       const origUrl = `/media/v1/assets/${a.id}/original?token=${tok}`;
       const thumbUrl = `/media/v1/assets/${a.id}/${variant}?token=${tok}`;
       if (a.media_type === 'video' && !a.thumb_sm_hash) {
-        return `<video muted preload="metadata" playsinline src="${origUrl}#t=0.1"></video>`;
+        if (a.storage_tier === 'ARCHIVE' && a.restore_status !== 'RESTORED') {
+          return `<div style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;background:var(--bg-elev);font-size:24px;color:var(--text-dim)">🎬</div>`;
+        }
+        return `<video muted preload="metadata" playsinline src="${origUrl}#t=0.1" onloadeddata="backfillWebVideoCover(this, ${a.id})" onseeked="backfillWebVideoCover(this, ${a.id})"></video>`;
       }
       return `<img loading="lazy" src="${thumbUrl}" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='${origUrl}'}else{this.onerror=null;this.style.opacity='0.35'}" alt="${a.original_filename || ''}" />`;
     }
@@ -1667,7 +1717,8 @@
       const motionUrl = `/media/v1/assets/${a.id}/motion?token=${tok}`;
       let inner = '';
       if (a.media_type === 'video' && !isPendingArchive) {
-        inner = `<video id="lbVideoEl" controls autoplay playsinline src="${origUrl}" onerror="onLightboxVideoErr(this)" onclick="event.stopPropagation()"></video>`;
+        const backfillAttr = !a.thumb_sm_hash ? ` onloadeddata="backfillWebVideoCover(this, ${a.id})"` : '';
+        inner = `<video id="lbVideoEl" controls autoplay playsinline src="${origUrl}"${backfillAttr} onerror="onLightboxVideoErr(this)" onclick="event.stopPropagation()"></video>`;
         inner += `<div class="lb-speed-bar" onclick="event.stopPropagation()">${LB_SPEEDS.map(r =>
           `<button class="lb-speed-btn ${lbPlaybackRate === r ? 'active' : ''}" data-rate="${r}" onclick="setLightboxSpeed(${r})">${r}x</button>`
         ).join('')}</div>`;

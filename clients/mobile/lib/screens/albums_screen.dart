@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import '../services/api_client.dart';
 import '../services/media_cache.dart';
 import '../services/transfer_manager.dart';
+import '../services/video_thumb_service.dart';
 import '../theme/ios_theme.dart';
 import '../widgets/asset_metadata_sheet.dart';
 import '../widgets/cached_media_image.dart';
@@ -222,6 +223,13 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                                   url: widget.api.mediaUrl(cover.id, variant: 'thumb_md'),
                                   headers: widget.api.authHeaders(),
                                   fit: BoxFit.cover,
+                                  customLoader: (cover.mediaType.toLowerCase() == 'video' && cover.thumbSmHash.isEmpty)
+                                      ? () => VideoThumbnailService.instance.getOrExtract(
+                                            api: widget.api,
+                                            userId: widget.userId,
+                                            asset: cover,
+                                          )
+                                      : null,
                                   errorBuilder: (_) => _emptyCover(cat),
                                 )
                               else
@@ -578,6 +586,13 @@ class _SimilarGroupsScreenState extends State<_SimilarGroupsScreen> {
                                                         url: widget.api.mediaUrl(a.id, variant: 'thumb_sm'),
                                                         headers: widget.api.authHeaders(),
                                                         fit: BoxFit.cover,
+                                                        customLoader: (a.mediaType.toLowerCase() == 'video' && a.thumbSmHash.isEmpty)
+                                                            ? () => VideoThumbnailService.instance.getOrExtract(
+                                                                  api: widget.api,
+                                                                  userId: widget.userId,
+                                                                  asset: a,
+                                                                )
+                                                            : null,
                                                       ),
                                                     ),
                                                   ),
@@ -1057,6 +1072,13 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
                   url: widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
                   headers: widget.api.authHeaders(),
                   fit: BoxFit.cover,
+                  customLoader: (asset.mediaType.toLowerCase() == 'video' && asset.thumbSmHash.isEmpty)
+                      ? () => VideoThumbnailService.instance.getOrExtract(
+                            api: widget.api,
+                            userId: widget.userId,
+                            asset: asset,
+                          )
+                      : null,
                   errorBuilder: (_) => Container(
                     color: IOSTheme.bgElev,
                     child: Icon(

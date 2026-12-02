@@ -703,8 +703,8 @@ func TestAssetUpdateCRUD(t *testing.T) {
 	_ = json.NewDecoder(cResp.Body).Decode(&asset)
 	_ = cResp.Body.Close()
 
-	// Owner can rename/update asset via PATCH
-	req, _ := http.NewRequest(http.MethodPatch, fmt.Sprintf("%s/app/v1/assets/%d", srv.URL, asset.ID), bytes.NewBufferString(`{"original_filename":"vacation_cover.jpg","is_screenshot":true}`))
+	// Owner can rename/update asset & backfill thumb_sm_hash via PATCH
+	req, _ := http.NewRequest(http.MethodPatch, fmt.Sprintf("%s/app/v1/assets/%d", srv.URL, asset.ID), bytes.NewBufferString(`{"original_filename":"vacation_cover.jpg","is_screenshot":true,"thumb_sm_hash":"hash-video-cover-sm"}`))
 	req.Header.Set("Authorization", "Bearer "+aliceTok)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil || resp.StatusCode != http.StatusOK {
@@ -713,7 +713,7 @@ func TestAssetUpdateCRUD(t *testing.T) {
 	var updated album.MediaAsset
 	_ = json.NewDecoder(resp.Body).Decode(&updated)
 	_ = resp.Body.Close()
-	if updated.OriginalFilename != "vacation_cover.jpg" || !updated.IsScreenshot {
+	if updated.OriginalFilename != "vacation_cover.jpg" || !updated.IsScreenshot || updated.ThumbSMHash != "hash-video-cover-sm" {
 		t.Fatalf("unexpected updated asset: %+v", updated)
 	}
 

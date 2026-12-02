@@ -11,6 +11,7 @@ import 'package:meshimage_mobile/services/media_cache.dart';
 import 'package:meshimage_mobile/services/media_metadata.dart';
 import 'package:meshimage_mobile/services/oidc_service.dart';
 import 'package:meshimage_mobile/services/transfer_manager.dart';
+import 'package:meshimage_mobile/services/video_thumb_service.dart';
 import 'package:meshimage_mobile/theme/ios_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -564,5 +565,64 @@ void main() {
     expect(await File('${tmpDl.path}/iphone_name.jpg').readAsBytes(), payload);
 
     await tmpDl.delete(recursive: true);
+  });
+
+  test('VideoThumbnailService extracts frame, caches locally and backfills thumb_sm_hash', () async {
+    final tmpCache = await Directory.systemTemp.createTemp('meshimage_vthumb_');
+    final fakeJpeg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]);
+    var extractCalls = 0;
+    String? patchedThumbHash;
+
+    final mock = MockClient((req) async {
+      if (req.url.path == '/app/v1/backup/batch-check') {
+        return http.Response(jsonEncode({'existing': []}), 200);
+      }
+      if (req.url.path == '/app/v1/backup/chunks/init') {
+        return http.Response(jsonEncode({'upload_id': 'up-thumb-1', 'total_chunks': 1, 'uploaded_chunks': []}), 200);
+      }
+      if (req.url.path == '/app/v1/backup/chunks/up-thumb-1/0') {
+        return http.Response('{}', 200);
+      }
+      if (req.url.path == '/app/v1/backup/chunks/up-thumb-1/complete') {
+        return http.Response('{}', 200);
+      }
+      if (req.method == 'PATCH' && req.url.path == '/app/v1/assets/501') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        patchedThumbHash = body['thumb_sm_hash'] as String?;
+        return http.Response(
+          jsonEncode({'id': 501, 'media_type': 'video', 'thumb_sm_hash': patchedThumbHash ?? ''}),
+          200,
+        );
+      }
+      return http.Response('not found', 404);
+    });
+
+    final cache = MediaCacheService(cacheDir: tmpCache, client: mock);
+    final api = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', token: 'tok', client: mock);
+    final svc = VideoThumbnailService.createForTest(
+      cache: cache,
+      extractor: (url, headers) async {
+        extractCalls++;
+        expect(url, contains('/media/v1/assets/501/original'));
+        return fakeJpeg;
+      },
+    );
+
+    final asset = MediaAsset.fromJson({'id': 501, 'original_filename': 'clip.mp4', 'media_type': 'video', 'size_bytes': 4096});
+    final first = await svc.getOrExtract(api: api, userId: 1, asset: asset);
+    expect(first, fakeJpeg);
+    expect(extractCalls, 1);
+
+    // Allow background backfill future to complete
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(patchedThumbHash, isNotNull);
+    expect(patchedThumbHash!.length, 64);
+
+    // Second call must hit local disk/memory cache without invoking extractor again
+    final second = await svc.getOrExtract(api: api, userId: 1, asset: asset);
+    expect(second, fakeJpeg);
+    expect(extractCalls, 1);
+
+    await tmpCache.delete(recursive: true);
   });
 }

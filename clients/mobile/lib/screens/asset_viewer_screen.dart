@@ -4,6 +4,7 @@ import '../services/api_client.dart';
 import '../services/media_cache.dart';
 import '../services/media_metadata.dart';
 import '../services/transfer_manager.dart';
+import '../services/video_thumb_service.dart';
 import '../theme/ios_theme.dart';
 import '../widgets/asset_metadata_sheet.dart';
 import '../widgets/cached_media_image.dart';
@@ -305,6 +306,13 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
             url: widget.api.mediaUrl(_asset.id, variant: 'thumb_md'),
             headers: widget.api.authHeaders(),
             fit: BoxFit.contain,
+            customLoader: (_isVideo && _asset.thumbSmHash.isEmpty)
+                ? () => VideoThumbnailService.instance.getOrExtract(
+                      api: widget.api,
+                      userId: widget.userId,
+                      asset: _asset,
+                    )
+                : null,
             errorBuilder: (_) => const SizedBox.shrink(),
           ),
           const CupertinoActivityIndicator(color: CupertinoColors.white, radius: 14),
@@ -344,15 +352,23 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
   }
 
   Widget _buildImageSlide(MediaAsset item, int idx) {
-    final variant = item.isArchivePendingRestore ? 'thumb_md' : 'original';
+    final isVid = item.mediaType.toLowerCase() == 'video';
+    final variant = (isVid || item.isArchivePendingRestore) ? 'thumb_md' : 'original';
     final isCurrent = idx == _currentIndex;
     final img = CachedMediaImage(
       cacheKey: '${widget.api.baseUrl}_asset_${item.id}_$variant',
       url: widget.api.mediaUrl(item.id, variant: variant),
       headers: widget.api.authHeaders(),
       fit: BoxFit.contain,
-      errorBuilder: (_) => const Icon(
-        CupertinoIcons.photo,
+      customLoader: (isVid && item.thumbSmHash.isEmpty)
+          ? () => VideoThumbnailService.instance.getOrExtract(
+                api: widget.api,
+                userId: widget.userId,
+                asset: item,
+              )
+          : null,
+      errorBuilder: (_) => Icon(
+        isVid ? CupertinoIcons.play_circle : CupertinoIcons.photo,
         color: CupertinoColors.systemGrey,
         size: 64,
       ),

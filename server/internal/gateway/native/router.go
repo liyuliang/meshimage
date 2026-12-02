@@ -778,6 +778,8 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			ActorID          int64  `json:"actor_id"`
 			OriginalFilename string `json:"original_filename"`
 			IsScreenshot     *bool  `json:"is_screenshot"`
+			ThumbSMHash      string `json:"thumb_sm_hash"`
+			ThumbMDHash      string `json:"thumb_md_hash"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -794,6 +796,14 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			}
 			writeJSON(w, status, map[string]string{"error": err.Error()})
 			return
+		}
+		if sm, md := strings.TrimSpace(req.ThumbSMHash), strings.TrimSpace(req.ThumbMDHash); sm != "" || md != "" {
+			if updated, changed := appSvc.BackfillAssetMetadata(aid, album.CommitRequest{
+				ThumbSMHash: sm,
+				ThumbMDHash: md,
+			}); changed && updated != nil {
+				asset = updated
+			}
 		}
 		writeJSON(w, http.StatusOK, asset)
 	}

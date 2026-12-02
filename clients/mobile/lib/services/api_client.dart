@@ -73,6 +73,8 @@ class MediaAsset {
   final bool isScreenshot;
   final String pairedVideoHash;
   final String primaryObjectHash;
+  final String thumbSmHash;
+  final String thumbMdHash;
   final String deviceId;
   final String capturedAt;
   final String uploadedAt;
@@ -100,6 +102,8 @@ class MediaAsset {
     required this.isScreenshot,
     required this.pairedVideoHash,
     this.primaryObjectHash = '',
+    this.thumbSmHash = '',
+    this.thumbMdHash = '',
     this.deviceId = '',
     this.capturedAt = '',
     this.uploadedAt = '',
@@ -167,6 +171,8 @@ class MediaAsset {
       isScreenshot: (json['is_screenshot'] ?? json['IsScreenshot'] ?? false) as bool,
       pairedVideoHash: (json['paired_video_hash'] ?? json['PairedVideoHash'] ?? '') as String,
       primaryObjectHash: (json['primary_object_hash'] ?? json['PrimaryObjectHash'] ?? '') as String,
+      thumbSmHash: (json['thumb_sm_hash'] ?? json['ThumbSMHash'] ?? '') as String,
+      thumbMdHash: (json['thumb_md_hash'] ?? json['ThumbMDHash'] ?? '') as String,
       deviceId: (json['device_id'] ?? json['DeviceId'] ?? '') as String,
       capturedAt: cap,
       uploadedAt: up,
@@ -451,10 +457,14 @@ class MeshImageApiClient {
     required int actorId,
     String? originalFilename,
     bool? isScreenshot,
+    String? thumbSmHash,
+    String? thumbMdHash,
   }) async {
     final body = <String, dynamic>{'actor_id': actorId};
     if (originalFilename != null) body['original_filename'] = originalFilename;
     if (isScreenshot != null) body['is_screenshot'] = isScreenshot;
+    if (thumbSmHash != null && thumbSmHash.isNotEmpty) body['thumb_sm_hash'] = thumbSmHash;
+    if (thumbMdHash != null && thumbMdHash.isNotEmpty) body['thumb_md_hash'] = thumbMdHash;
     final res = await _http.patch(
       Uri.parse('$_cleanBase/app/v1/assets/$assetId'),
       headers: _headers(),

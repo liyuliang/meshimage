@@ -5,6 +5,7 @@ import android.app.Dialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -26,7 +27,9 @@ import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.ByteArrayOutputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -199,8 +202,64 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "meshimage/updater")
         val oChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "meshimage/oidc")
+        val thumbChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "meshimage/video_thumb")
         oidcChannel = oChannel
         val mainHandler = Handler(Looper.getMainLooper())
+
+        thumbChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "extractThumbnail" -> {
+                    val url = call.argument<String>("url") ?: ""
+                    val rawHeaders = call.argument<Map<*, *>>("headers")
+                    val headers = rawHeaders?.entries
+                        ?.mapNotNull { (k, v) -> if (k != null && v != null) k.toString() to v.toString() else null }
+                        ?.toMap() ?: emptyMap()
+                    val maxEdge = (call.argument<Number>("maxEdge")?.toInt() ?: 360).coerceIn(120, 720)
+                    if (url.isEmpty()) {
+                        result.success(null)
+                        return@setMethodCallHandler
+                    }
+                    Thread {
+                        val retriever = MediaMetadataRetriever()
+                        try {
+                            retriever.setDataSource(url, headers)
+                            val bmp = retriever.getFrameAtTime(100_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                ?: retriever.getFrameAtTime(0L)
+                            if (bmp == null) {
+                                mainHandler.post { result.success(null) }
+                                return@Thread
+                            }
+                            val w = bmp.width
+                            val h = bmp.height
+                            val scaled = if (w > maxEdge || h > maxEdge) {
+                                val scale = maxEdge.toFloat() / maxOf(w, h).toFloat()
+                                Bitmap.createScaledBitmap(
+                                    bmp,
+                                    maxOf(1, (w * scale).toInt()),
+                                    maxOf(1, (h * scale).toInt()),
+                                    true
+                                )
+                            } else {
+                                bmp
+                            }
+                            val out = ByteArrayOutputStream()
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                            if (scaled !== bmp) scaled.recycle()
+                            bmp.recycle()
+                            val bytes = out.toByteArray()
+                            mainHandler.post { result.success(bytes) }
+                        } catch (_: Exception) {
+                            mainHandler.post { result.success(null) }
+                        } finally {
+                            try {
+                                retriever.release()
+                            } catch (_: Exception) {}
+                        }
+                    }.start()
+                }
+                else -> result.notImplemented()
+            }
+        }
 
         oChannel.setMethodCallHandler { call, result ->
             when (call.method) {
