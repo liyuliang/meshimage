@@ -454,6 +454,7 @@
           <button class="btn primary" onclick="document.getElementById('uploadInput').click()">+ 上传</button>
           <button id="selectModeBtn" class="btn" onclick="toggleSelectMode()">选择</button>
           <button id="selectAllBtn" class="btn hidden" onclick="toggleSelectAll()">全选</button>
+          <button id="batchDlBtn" class="btn primary hidden" onclick="downloadSelected()">下载 (<span id="dlCount">0</span>)</button>
           <button id="batchDelBtn" class="btn danger hidden" onclick="deleteSelected()">删除 (<span id="selCount">0</span>)</button>
           <button class="btn ghost" onclick="toggleTheme()" id="themeBtn" title="切换深浅主题">🌙</button>
           <a id="adminLink" href="#" onclick="window.open(location.protocol+'//'+location.hostname+':8080/','_blank');return false;" class="btn ghost hidden">基座</a>
@@ -490,6 +491,14 @@
 
         <!-- 3. 相似照片整理视图 -->
         <section id="viewSimilar" class="hidden">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+            <span class="badge">智能相似与连拍冗余聚类</span>
+            <div style="display:flex;gap:8px">
+              <button id="simSelectBtn" class="btn" onclick="toggleSimilarSelectMode()">选择</button>
+              <button id="simSelectAllBtn" class="btn hidden" onclick="toggleSimilarSelectAll()">全选</button>
+              <button id="simCleanSelBtn" class="btn danger hidden" onclick="cleanSelectedSimilarGroups()">清理所选 (<span id="simSelCount">0</span>)</button>
+            </div>
+          </div>
           <div id="similarList" style="display:flex;flex-direction:column;gap:14px"></div>
           <div id="similarEmpty" class="empty-state hidden">太棒了，暂未发现相似或重复照片</div>
         </section>
@@ -510,10 +519,15 @@
         <section id="viewTransfers" class="hidden">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
             <span class="badge">512KB 分片断点续传 · HTTP Range 续传下载</span>
-            <div style="display:flex;gap:8px">
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button class="btn" onclick="setTransferFilter('all')">全部</button>
               <button class="btn" onclick="setTransferFilter('upload')">上传</button>
               <button class="btn" onclick="setTransferFilter('download')">下载</button>
+              <button id="txSelectBtn" class="btn" onclick="toggleTxSelectMode()">选择</button>
+              <button id="txSelectAllBtn" class="btn hidden" onclick="toggleTxSelectAll()">全选</button>
+              <button id="txBatchPauseBtn" class="btn hidden" onclick="batchPauseTransfers()">批量暂停</button>
+              <button id="txBatchResumeBtn" class="btn primary hidden" onclick="batchResumeTransfers()">批量续传</button>
+              <button id="txBatchRemoveBtn" class="btn danger hidden" onclick="batchRemoveTransfers()">批量移除 (<span id="txSelCount">0</span>)</button>
               <button class="btn" onclick="clearCompletedTransfers()">清理已完成</button>
             </div>
           </div>
@@ -628,7 +642,14 @@
     let selectedIds = new Set();
     let lightboxAsset = null;
     let timelineSections = [];
+    let activeAlbumKey = '';
+    let albumSections = [];
+    let similarGroupsCache = [];
+    let similarSelectMode = false;
+    const similarSelected = new Set();
     let transferFilter = 'all';
+    let txSelectMode = false;
+    const txSelectedIds = new Set();
     const transferTasks = [];
 
     function applyTheme(t) {
@@ -913,6 +934,8 @@
 
     function navigate(view, catKey = '') {
       currentView = view;
+      selectMode = false;
+      selectedIds.clear();
       document.querySelectorAll('.side-item').forEach(el => {
         el.classList.toggle('active', catKey ? el.dataset.cat === catKey : el.dataset.nav === view);
       });
@@ -920,6 +943,8 @@
         document.getElementById(id).classList.add('hidden');
       });
       document.getElementById('photosControls').classList.toggle('hidden', view !== 'photos');
+      document.getElementById('selectModeBtn').classList.toggle('hidden', view !== 'photos' && !(view === 'albums' && catKey));
+      updateSelectControls();
       document.getElementById('timelineRail').classList.add('hidden');
 
       const titles = { photos: '图片', albums: '相册分类', similar: '相似照片整理', groups: '共享群组', transfers: '传输中心', settings: '账号与设置' };
@@ -1017,25 +1042,42 @@
       });
     }
 
+    function getVisibleActionAssets() {
+      if (currentView === 'albums' && activeAlbumKey) {
+        return allAssets.filter(a => matchesCategory(a, activeAlbumKey));
+      }
+      return getFilteredAssets();
+    }
+
     function updateSelectControls() {
-      const visible = getFilteredAssets();
+      const visible = getVisibleActionAssets();
       const allSelected = visible.length > 0 && visible.every(a => selectedIds.has(a.id));
       document.getElementById('selectModeBtn').textContent = selectMode ? '完成' : '选择';
       document.getElementById('selectAllBtn').classList.toggle('hidden', !selectMode);
       document.getElementById('selectAllBtn').textContent = allSelected ? '取消全选' : '全选';
+      document.getElementById('batchDlBtn').classList.toggle('hidden', !selectMode);
       document.getElementById('batchDelBtn').classList.toggle('hidden', !selectMode);
+      document.getElementById('dlCount').textContent = String(selectedIds.size);
       document.getElementById('selCount').textContent = String(selectedIds.size);
+    }
+
+    function renderActiveAssetGrid() {
+      if (currentView === 'albums' && activeAlbumKey) {
+        openAlbumDetail(activeAlbumKey);
+      } else {
+        renderPhotosTimeline();
+      }
     }
 
     function toggleSelectMode() {
       selectMode = !selectMode;
       selectedIds.clear();
       updateSelectControls();
-      renderPhotosTimeline();
+      renderActiveAssetGrid();
     }
 
     function toggleSelectAll() {
-      const visible = getFilteredAssets();
+      const visible = getVisibleActionAssets();
       const allSelected = visible.length > 0 && visible.every(a => selectedIds.has(a.id));
       if (allSelected) {
         selectedIds.clear();
@@ -1043,12 +1085,13 @@
         visible.forEach(a => selectedIds.add(a.id));
       }
       updateSelectControls();
-      renderPhotosTimeline();
+      renderActiveAssetGrid();
     }
 
     function toggleSelectSection(secKey) {
       if (!selectMode) return;
-      const sec = timelineSections.find(s => s.key === secKey);
+      const pool = (currentView === 'albums' && activeAlbumKey) ? albumSections : timelineSections;
+      const sec = pool.find(s => s.key === secKey);
       if (!sec || !sec.items.length) return;
       const allInSec = sec.items.every(a => selectedIds.has(a.id));
       if (allInSec) {
@@ -1057,7 +1100,14 @@
         sec.items.forEach(a => selectedIds.add(a.id));
       }
       updateSelectControls();
-      renderPhotosTimeline();
+      renderActiveAssetGrid();
+    }
+
+    function downloadSelected() {
+      if (!selectedIds.size) return;
+      const targets = allAssets.filter(a => selectedIds.has(a.id));
+      for (const a of targets) startResumableDownload(a);
+      toggleSelectMode();
     }
 
     function renderThumbMedia(a, variant = 'thumb_sm') {
@@ -1173,44 +1223,114 @@
     }
 
     function openAlbumDetail(key) {
+      activeAlbumKey = key;
+      document.getElementById('selectModeBtn').classList.remove('hidden');
       document.getElementById('albumsOverview').classList.add('hidden');
       document.getElementById('albumDetail').classList.remove('hidden');
       const items = allAssets.filter(a => matchesCategory(a, key));
       document.getElementById('albumDetailTitle').textContent = `${ALBUM_TITLE_MAP[key] || key} (${items.length})`;
       const content = document.getElementById('albumDetailContent');
-      if (!items.length) { content.innerHTML = `<div class="empty-state">${ALBUM_TITLE_MAP[key]}相册暂无内容</div>`; return; }
-      if (key === 'location') {
-        const byLoc = new Map();
-        for (const a of items) {
-          const lk = a.location || (a.latitude != null && a.longitude != null ? `${a.latitude.toFixed(4)}, ${a.longitude.toFixed(4)}` : '未标记坐标');
-          if (!byLoc.has(lk)) byLoc.set(lk, []);
-          byLoc.get(lk).push(a);
-        }
-        content.innerHTML = Array.from(byLoc.entries()).map(([loc, arr]) => `
-          <div class="sticky-date"><span class="section-title">📍 ${loc}</span><span class="section-count">${arr.length}</span></div>
-          <div class="gallery-grid">${arr.map(renderCardHtml).join('')}</div>
-        `).join('');
-      } else {
-        content.innerHTML = `<div class="gallery-grid">${items.map(renderCardHtml).join('')}</div>`;
+      if (selectMode) updateSelectControls();
+      if (!items.length) {
+        albumSections = [];
+        content.innerHTML = `<div class="empty-state">${ALBUM_TITLE_MAP[key]}相册暂无内容</div>`;
+        return;
       }
+      const grpMap = new Map();
+      for (const a of items) {
+        let gKey = '', gLabel = '';
+        if (key === 'location') {
+          gLabel = a.location || (a.latitude != null && a.longitude != null ? `${a.latitude.toFixed(4)}, ${a.longitude.toFixed(4)}` : '未标记坐标');
+          gKey = 'loc_' + gLabel;
+        } else {
+          const dt = assetDisplayDate(a);
+          if (dt.getTime() > 0) {
+            gKey = `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
+            gLabel = `${dt.getFullYear()}年${dt.getMonth()+1}月${dt.getDate()}日`;
+          } else {
+            gKey = '0000-00-00'; gLabel = '更早';
+          }
+        }
+        if (!grpMap.has(gKey)) grpMap.set(gKey, { key: gKey, label: gLabel, items: [] });
+        grpMap.get(gKey).items.push(a);
+      }
+      albumSections = Array.from(grpMap.values());
+      content.innerHTML = albumSections.map(s => {
+        const allInSec = selectMode && s.items.length > 0 && s.items.every(a => selectedIds.has(a.id));
+        const selInSec = selectMode ? s.items.filter(a => selectedIds.has(a.id)).length : 0;
+        const safeKey = s.key.replace(/'/g, "\\'");
+        return `
+          <div class="sticky-date ${selectMode ? 'selectable' : ''}" ${selectMode ? `onclick="toggleSelectSection('${safeKey}')"` : ''}>
+            <span class="section-title">
+              ${selectMode ? `<span class="date-check ${allInSec ? 'checked' : ''}">${allInSec ? '✓' : ''}</span>` : ''}${key === 'location' ? '📍 ' : ''}${s.label}
+            </span>
+            <span class="section-count">${selectMode ? `${selInSec}/${s.items.length} (点击全选)` : `${s.items.length} 项`}</span>
+          </div>
+          <div class="gallery-grid">${s.items.map(renderCardHtml).join('')}</div>
+        `;
+      }).join('');
     }
     function closeAlbumDetail() {
+      activeAlbumKey = '';
+      albumSections = [];
+      selectMode = false;
+      selectedIds.clear();
+      updateSelectControls();
+      if (currentView === 'albums') document.getElementById('selectModeBtn').classList.add('hidden');
       document.getElementById('albumDetail').classList.add('hidden');
       document.getElementById('albumsOverview').classList.remove('hidden');
     }
 
-    async function loadSimilarGroups() {
-      if (!currentUser) return;
-      const res = await api(`/app/v1/albums/similar-groups?user_id=${currentUser.id}`);
-      const groups = res.groups || [];
+    function updateSimilarSelectUI() {
+      const allSel = similarGroupsCache.length > 0 && similarGroupsCache.every((_, idx) => similarSelected.has(idx));
+      document.getElementById('simSelectBtn').textContent = similarSelectMode ? '完成' : '选择';
+      document.getElementById('simSelectAllBtn').classList.toggle('hidden', !similarSelectMode);
+      document.getElementById('simSelectAllBtn').textContent = allSel ? '取消全选' : '全选';
+      document.getElementById('simCleanSelBtn').classList.toggle('hidden', !similarSelectMode);
+      document.getElementById('simSelCount').textContent = String(similarSelected.size);
+    }
+    function toggleSimilarSelectMode() {
+      similarSelectMode = !similarSelectMode;
+      similarSelected.clear();
+      renderSimilarGroups();
+    }
+    function toggleSimilarSelectAll() {
+      const allSel = similarGroupsCache.length > 0 && similarGroupsCache.every((_, idx) => similarSelected.has(idx));
+      if (allSel) similarSelected.clear();
+      else similarGroupsCache.forEach((_, idx) => similarSelected.add(idx));
+      renderSimilarGroups();
+    }
+    function toggleSimilarItem(idx) {
+      if (!similarSelectMode) return;
+      if (similarSelected.has(idx)) similarSelected.delete(idx);
+      else similarSelected.add(idx);
+      renderSimilarGroups();
+    }
+    async function cleanSelectedSimilarGroups() {
+      const ids = [];
+      similarGroupsCache.forEach((g, idx) => {
+        if (similarSelected.has(idx)) {
+          (g.assets || []).filter(a => a.id !== g.recommended_keep_id).forEach(a => ids.push(a.id));
+        }
+      });
+      if (!ids.length) return;
+      similarSelectMode = false; similarSelected.clear();
+      await cleanSimilarGroup(ids);
+    }
+    function renderSimilarGroups() {
+      updateSimilarSelectUI();
       const wrap = document.getElementById('similarList'), empty = document.getElementById('similarEmpty');
-      empty.classList.toggle('hidden', groups.length > 0);
-      wrap.innerHTML = groups.map((g, idx) => {
+      empty.classList.toggle('hidden', similarGroupsCache.length > 0);
+      wrap.innerHTML = similarGroupsCache.map((g, idx) => {
         const delIds = (g.assets || []).filter(a => a.id !== g.recommended_keep_id).map(a => a.id);
-        return `<div class="panel-card">
+        const isSel = similarSelected.has(idx);
+        return `<div class="panel-card" ${similarSelectMode ? `style="cursor:pointer;${isSel ? 'border-color:var(--accent)' : ''}" onclick="toggleSimilarItem(${idx})"` : ''}>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-            <strong>相似组 #${idx+1}（${(g.assets||[]).length} 张）</strong>
-            <button class="btn danger" onclick="cleanSimilarGroup([${delIds.join(',')}])">清理冗余（仅留最佳）</button>
+            <div style="display:flex;align-items:center;gap:8px">
+              ${similarSelectMode ? `<span class="date-check ${isSel ? 'checked' : ''}">${isSel ? '✓' : ''}</span>` : ''}
+              <strong>相似组 #${idx+1}（${(g.assets||[]).length} 张）</strong>
+            </div>
+            ${!similarSelectMode ? `<button class="btn danger" onclick="cleanSimilarGroup([${delIds.join(',')}])">清理冗余（仅留最佳）</button>` : ''}
           </div>
           <div style="display:flex;gap:8px;overflow-x:auto">
             ${(g.assets||[]).map(a => `<div style="position:relative;width:110px;height:110px;flex-shrink:0;border-radius:8px;overflow:hidden;background:var(--bg-elev)">
@@ -1220,6 +1340,13 @@
           </div>
         </div>`;
       }).join('');
+    }
+    async function loadSimilarGroups() {
+      if (!currentUser) return;
+      const res = await api(`/app/v1/albums/similar-groups?user_id=${currentUser.id}`);
+      similarGroupsCache = res.groups || [];
+      similarSelected.clear();
+      renderSimilarGroups();
     }
     async function cleanSimilarGroup(ids) {
       if (!ids.length) return;
@@ -1239,7 +1366,7 @@
         if (selectedIds.has(id)) selectedIds.delete(id);
         else selectedIds.add(id);
         updateSelectControls();
-        renderPhotosTimeline();
+        renderActiveAssetGrid();
         return;
       }
       openLightbox(a);
@@ -1332,15 +1459,63 @@
       }
       renderTransfers();
     }
+    function updateTxSelectUI(filteredList) {
+      const allSel = filteredList.length > 0 && filteredList.every(t => txSelectedIds.has(t.id));
+      document.getElementById('txSelectBtn').textContent = txSelectMode ? '完成' : '选择';
+      document.getElementById('txSelectAllBtn').classList.toggle('hidden', !txSelectMode);
+      document.getElementById('txSelectAllBtn').textContent = allSel ? '取消全选' : '全选';
+      document.getElementById('txBatchPauseBtn').classList.toggle('hidden', !txSelectMode);
+      document.getElementById('txBatchResumeBtn').classList.toggle('hidden', !txSelectMode);
+      document.getElementById('txBatchRemoveBtn').classList.toggle('hidden', !txSelectMode);
+      document.getElementById('txSelCount').textContent = String(txSelectedIds.size);
+    }
+    function toggleTxSelectMode() {
+      txSelectMode = !txSelectMode;
+      txSelectedIds.clear();
+      renderTransfers();
+    }
+    function toggleTxSelectAll() {
+      const list = transferTasks.filter(t => transferFilter === 'all' || t.direction === transferFilter);
+      const allSel = list.length > 0 && list.every(t => txSelectedIds.has(t.id));
+      if (allSel) txSelectedIds.clear();
+      else list.forEach(t => txSelectedIds.add(t.id));
+      renderTransfers();
+    }
+    function toggleTxItem(id) {
+      if (!txSelectMode) return;
+      if (txSelectedIds.has(id)) txSelectedIds.delete(id);
+      else txSelectedIds.add(id);
+      renderTransfers();
+    }
+    function batchPauseTransfers() {
+      txSelectedIds.forEach(id => pauseTransfer(id));
+    }
+    function batchResumeTransfers() {
+      txSelectedIds.forEach(id => resumeTransfer(id));
+    }
+    function batchRemoveTransfers() {
+      for (let i = transferTasks.length - 1; i >= 0; i--) {
+        if (txSelectedIds.has(transferTasks[i].id)) {
+          transferTasks[i].paused = true;
+          if (transferTasks[i].previewUrl) URL.revokeObjectURL(transferTasks[i].previewUrl);
+          transferTasks.splice(i, 1);
+        }
+      }
+      txSelectedIds.clear();
+      txSelectMode = false;
+      renderTransfers();
+    }
     function renderTransfers() {
       updateTransferBadge();
       const list = transferTasks.filter(t => transferFilter === 'all' || t.direction === transferFilter);
+      updateTxSelectUI(list);
       const wrap = document.getElementById('transferList'), empty = document.getElementById('transferEmpty');
       empty.classList.toggle('hidden', list.length > 0);
       wrap.innerHTML = list.map(t => {
         const pct = t.total > 0 ? Math.min(100, Math.round(t.done * 100 / t.total)) : (t.status === 'completed' ? 100 : 0);
         const cls = t.status === 'completed' ? 'done' : (t.status === 'failed' ? 'fail' : '');
         const label = t.status === 'running' ? `${pct}%` : (t.status === 'paused' ? '已暂停' : (t.status === 'completed' ? '已完成' : '失败'));
+        const isSel = txSelectedIds.has(t.id);
         let thumbHtml = `<div class="tx-thumb">${t.direction === 'upload' ? '⬆' : '⬇'}</div>`;
         if (t.asset) {
           thumbHtml = `<div class="tx-thumb">${renderThumbMedia(t.asset, 'thumb_sm')}</div>`;
@@ -1349,9 +1524,10 @@
             ? `<video muted preload="metadata" playsinline src="${t.previewUrl}#t=0.1"></video>`
             : `<img src="${t.previewUrl}" alt="" />`}</div>`;
         }
-        return `<div class="transfer-item">
+        return `<div class="transfer-item" ${txSelectMode ? `style="cursor:pointer;${isSel ? 'border-color:var(--accent)' : ''}" onclick="toggleTxItem('${t.id}')"` : ''}>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
             <div class="tx-row-main">
+              ${txSelectMode ? `<span class="date-check ${isSel ? 'checked' : ''}">${isSel ? '✓' : ''}</span>` : ''}
               ${thumbHtml}
               <div style="min-width:0">
                 <strong style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t.direction === 'upload' ? '⬆ ' : '⬇ '}${t.name}</strong>
@@ -1360,7 +1536,7 @@
                 </div>
               </div>
             </div>
-            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0" onclick="event.stopPropagation()">
               <span class="badge">${label}</span>
               ${t.status === 'running' ? `<button class="btn" onclick="pauseTransfer('${t.id}')">暂停</button>` : ''}
               ${(t.status === 'paused' || t.status === 'failed') ? `<button class="btn primary" onclick="resumeTransfer('${t.id}')">续传</button>` : ''}

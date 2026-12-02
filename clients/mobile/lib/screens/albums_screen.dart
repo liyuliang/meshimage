@@ -390,6 +390,8 @@ class _SimilarGroupsScreen extends StatefulWidget {
 class _SimilarGroupsScreenState extends State<_SimilarGroupsScreen> {
   List<SimilarGroup> _groups = [];
   bool _loading = true;
+  bool _selectMode = false;
+  final Set<int> _selectedKeepIds = {};
   String? _error;
 
   @override
@@ -405,12 +407,28 @@ class _SimilarGroupsScreenState extends State<_SimilarGroupsScreen> {
     });
     try {
       final g = await widget.api.getSimilarGroups(userId: widget.userId);
-      if (mounted) setState(() => _groups = g);
+      if (mounted) {
+        setState(() {
+          _groups = g;
+          _selectedKeepIds.clear();
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  void _toggleSelectAll() {
+    final allSelected = _groups.isNotEmpty && _groups.every((g) => _selectedKeepIds.contains(g.recommendedKeepId));
+    setState(() {
+      if (allSelected) {
+        _selectedKeepIds.clear();
+      } else {
+        _selectedKeepIds.addAll(_groups.map((g) => g.recommendedKeepId));
+      }
+    });
   }
 
   Future<void> _cleanGroup(SimilarGroup g) async {
@@ -422,98 +440,216 @@ class _SimilarGroupsScreenState extends State<_SimilarGroupsScreen> {
     await widget.onCleaned();
   }
 
+  Future<void> _cleanSelectedGroups() async {
+    final toDelete = <int>[];
+    for (final g in _groups) {
+      if (_selectedKeepIds.contains(g.recommendedKeepId)) {
+        toDelete.addAll(g.assets.where((a) => a.id != g.recommendedKeepId).map((a) => a.id));
+      }
+    }
+    if (toDelete.isEmpty) return;
+    await widget.api.deleteAssets(actorId: widget.userId, assetIds: toDelete);
+    await MediaCacheService.instance.clearCache();
+    if (mounted) setState(() => _selectMode = false);
+    await _load();
+    await widget.onCleaned();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final allSelected = _groups.isNotEmpty && _groups.every((g) => _selectedKeepIds.contains(g.recommendedKeepId));
     return CupertinoPageScaffold(
       backgroundColor: IOSTheme.bgBase,
       navigationBar: CupertinoNavigationBar(
         backgroundColor: IOSTheme.barBackground,
         middle: Text(IOSTheme.tr('相似照片整理', 'Duplicates'), style: TextStyle(color: IOSTheme.textPrimary)),
+        trailing: _groups.isEmpty
+            ? null
+            : CupertinoButton(
+                padding: EdgeInsets.zero,
+                minSize: 28,
+                onPressed: () {
+                  setState(() {
+                    _selectMode = !_selectMode;
+                    _selectedKeepIds.clear();
+                  });
+                },
+                child: Text(
+                  _selectMode ? IOSTheme.tr('完成', 'Done') : IOSTheme.tr('选择', 'Select'),
+                  style: const TextStyle(color: IOSTheme.accentBlue, fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+              ),
       ),
       child: SafeArea(
-        child: _loading
-            ? const Center(child: CupertinoActivityIndicator())
-            : _error != null
-                ? Center(child: Text(_error!, style: const TextStyle(color: IOSTheme.dangerRed)))
-                : _groups.isEmpty
-                    ? Center(
-                        child: Text(
-                          IOSTheme.tr('太棒了，暂未发现重复或相似连拍照片', 'No similar items found'),
-                          style: TextStyle(color: IOSTheme.textDim, fontSize: 14),
-                        ),
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.all(14),
-                        itemCount: _groups.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 12),
-                        itemBuilder: (context, idx) {
-                          final g = _groups[idx];
-                          return IOSTheme.card(
-                            padding: const EdgeInsets.all(12),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      '${IOSTheme.tr('相似组', 'Group')} #${idx + 1} (${g.assets.length})',
-                                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
-                                    ),
-                                    CupertinoButton(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                      minSize: 26,
-                                      color: IOSTheme.dangerRed,
-                                      onPressed: () => _cleanGroup(g),
-                                      child: Text(IOSTheme.tr('仅留最佳', 'Keep Best'), style: const TextStyle(fontSize: 12, color: CupertinoColors.white)),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 10),
-                                SizedBox(
-                                  height: 92,
-                                  child: ListView.separated(
-                                    scrollDirection: Axis.horizontal,
-                                    itemCount: g.assets.length,
-                                    separatorBuilder: (_, __) => const SizedBox(width: 6),
-                                    itemBuilder: (_, i) {
-                                      final a = g.assets[i];
-                                      final best = a.id == g.recommendedKeepId;
-                                      return Stack(
-                                        children: [
-                                          ClipRRect(
-                                            borderRadius: BorderRadius.circular(8),
-                                            child: SizedBox(
-                                              width: 92,
-                                              height: 92,
-                                              child: CachedMediaImage(
-                                                cacheKey: '${widget.api.baseUrl}_asset_${a.id}_thumb_sm',
-                                                url: widget.api.mediaUrl(a.id, variant: 'thumb_sm'),
-                                                headers: widget.api.authHeaders(),
-                                                fit: BoxFit.cover,
-                                              ),
+        child: Column(
+          children: [
+            Expanded(
+              child: _loading
+                  ? const Center(child: CupertinoActivityIndicator())
+                  : _error != null
+                      ? Center(child: Text(_error!, style: const TextStyle(color: IOSTheme.dangerRed)))
+                      : _groups.isEmpty
+                          ? Center(
+                              child: Text(
+                                IOSTheme.tr('太棒了，暂未发现重复或相似连拍照片', 'No similar items found'),
+                                style: TextStyle(color: IOSTheme.textDim, fontSize: 14),
+                              ),
+                            )
+                          : ListView.separated(
+                              padding: const EdgeInsets.all(14),
+                              itemCount: _groups.length,
+                              separatorBuilder: (_, __) => const SizedBox(height: 12),
+                              itemBuilder: (context, idx) {
+                                final g = _groups[idx];
+                                final isSel = _selectedKeepIds.contains(g.recommendedKeepId);
+                                return GestureDetector(
+                                  onTap: _selectMode
+                                      ? () => setState(() {
+                                            if (isSel) {
+                                              _selectedKeepIds.remove(g.recommendedKeepId);
+                                            } else {
+                                              _selectedKeepIds.add(g.recommendedKeepId);
+                                            }
+                                          })
+                                      : null,
+                                  child: IOSTheme.card(
+                                    padding: const EdgeInsets.all(12),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                                      children: [
+                                        Row(
+                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                if (_selectMode)
+                                                  Container(
+                                                    width: 20,
+                                                    height: 20,
+                                                    margin: const EdgeInsets.only(right: 8),
+                                                    decoration: BoxDecoration(
+                                                      shape: BoxShape.circle,
+                                                      color: isSel ? IOSTheme.accentBlue : CupertinoColors.transparent,
+                                                      border: Border.all(
+                                                        color: isSel ? IOSTheme.accentBlue : IOSTheme.borderStrong,
+                                                        width: 1.5,
+                                                      ),
+                                                    ),
+                                                    child: isSel
+                                                        ? const Icon(CupertinoIcons.check_mark, size: 12, color: CupertinoColors.white)
+                                                        : null,
+                                                  ),
+                                                Text(
+                                                  '${IOSTheme.tr('相似组', 'Group')} #${idx + 1} (${g.assets.length})',
+                                                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
+                                                ),
+                                              ],
                                             ),
+                                            if (!_selectMode)
+                                              CupertinoButton(
+                                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                                minSize: 26,
+                                                color: IOSTheme.dangerRed,
+                                                onPressed: () => _cleanGroup(g),
+                                                child: Text(IOSTheme.tr('仅留最佳', 'Keep Best'), style: const TextStyle(fontSize: 12, color: CupertinoColors.white)),
+                                              ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 10),
+                                        SizedBox(
+                                          height: 92,
+                                          child: ListView.separated(
+                                            scrollDirection: Axis.horizontal,
+                                            itemCount: g.assets.length,
+                                            separatorBuilder: (_, __) => const SizedBox(width: 6),
+                                            itemBuilder: (_, i) {
+                                              final a = g.assets[i];
+                                              final best = a.id == g.recommendedKeepId;
+                                              return Stack(
+                                                children: [
+                                                  ClipRRect(
+                                                    borderRadius: BorderRadius.circular(8),
+                                                    child: SizedBox(
+                                                      width: 92,
+                                                      height: 92,
+                                                      child: CachedMediaImage(
+                                                        cacheKey: '${widget.api.baseUrl}_asset_${a.id}_thumb_sm',
+                                                        url: widget.api.mediaUrl(a.id, variant: 'thumb_sm'),
+                                                        headers: widget.api.authHeaders(),
+                                                        fit: BoxFit.cover,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  if (best)
+                                                    Positioned(
+                                                      left: 4,
+                                                      bottom: 4,
+                                                      child: Container(
+                                                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                                        decoration: BoxDecoration(color: IOSTheme.okGreen, borderRadius: BorderRadius.circular(6)),
+                                                        child: Text(IOSTheme.tr('保留', 'Best'), style: const TextStyle(fontSize: 10, color: CupertinoColors.white, fontWeight: FontWeight.w700)),
+                                                      ),
+                                                    ),
+                                                ],
+                                              );
+                                            },
                                           ),
-                                          if (best)
-                                            Positioned(
-                                              left: 4,
-                                              bottom: 4,
-                                              child: Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                                                decoration: BoxDecoration(color: IOSTheme.okGreen, borderRadius: BorderRadius.circular(6)),
-                                                child: Text(IOSTheme.tr('保留', 'Best'), style: const TextStyle(fontSize: 10, color: CupertinoColors.white, fontWeight: FontWeight.w700)),
-                                              ),
-                                            ),
-                                        ],
-                                      );
-                                    },
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                ),
-                              ],
+                                );
+                              },
                             ),
-                          );
-                        },
+            ),
+            if (_selectMode)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: IOSTheme.barBackground,
+                  border: Border(top: BorderSide(color: IOSTheme.border, width: 0.6)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          minSize: 30,
+                          color: IOSTheme.bgElev,
+                          borderRadius: BorderRadius.circular(16),
+                          onPressed: _toggleSelectAll,
+                          child: Text(
+                            allSelected ? IOSTheme.tr('取消全选', 'Deselect All') : IOSTheme.tr('全选', 'Select All'),
+                            style: const TextStyle(color: IOSTheme.accentBlue, fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          IOSTheme.tr('已选 ${_selectedKeepIds.length} 组', '${_selectedKeepIds.length} groups'),
+                          style: TextStyle(color: IOSTheme.textDim, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                    CupertinoButton(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      minSize: 30,
+                      color: IOSTheme.dangerRed,
+                      borderRadius: BorderRadius.circular(16),
+                      onPressed: _selectedKeepIds.isEmpty ? null : _cleanSelectedGroups,
+                      child: Text(
+                        IOSTheme.tr('清理所选 (${_selectedKeepIds.length})', 'Clean Selected'),
+                        style: const TextStyle(color: CupertinoColors.white, fontSize: 12, fontWeight: FontWeight.w600),
                       ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -541,6 +677,8 @@ class _AlbumCategoryDetailScreen extends StatefulWidget {
 class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> {
   late List<MediaAsset> _items;
   bool _loading = false;
+  bool _selectMode = false;
+  final Set<int> _selectedIds = {};
 
   @override
   void initState() {
@@ -566,12 +704,41 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
     }
   }
 
-  Future<void> _deleteOne(MediaAsset asset) async {
+  void _toggleSelectAll() {
+    final allSel = _items.isNotEmpty && _items.every((a) => _selectedIds.contains(a.id));
+    setState(() {
+      if (allSel) {
+        _selectedIds.clear();
+      } else {
+        _selectedIds.addAll(_items.map((a) => a.id));
+      }
+    });
+  }
+
+  void _toggleGroup(List<MediaAsset> group) {
+    final ids = group.map((e) => e.id).toList();
+    final allIn = ids.isNotEmpty && ids.every(_selectedIds.contains);
+    setState(() {
+      if (allIn) {
+        _selectedIds.removeAll(ids);
+      } else {
+        _selectedIds.addAll(ids);
+      }
+    });
+  }
+
+  String _dateLabel(MediaAsset a) {
+    final dt = a.displayTime;
+    if (dt.millisecondsSinceEpoch == 0) return IOSTheme.tr('更早', 'Earlier');
+    return IOSTheme.tr('${dt.year}年${dt.month}月${dt.day}日', '${dt.year}-${dt.month}-${dt.day}');
+  }
+
+  Future<void> _deleteAssets(List<int> ids) async {
+    if (ids.isEmpty) return;
     final confirmed = await showCupertinoDialog<bool>(
       context: context,
       builder: (dlgCtx) => CupertinoAlertDialog(
-        title: Text(IOSTheme.tr('确认删除', 'Delete')),
-        content: Text(asset.originalFilename),
+        title: Text(IOSTheme.tr('确认删除 ${ids.length} 项?', 'Delete ${ids.length} items?')),
         actions: [
           CupertinoDialogAction(
             child: Text(IOSTheme.tr('取消', 'Cancel')),
@@ -586,10 +753,18 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
       ),
     );
     if (confirmed != true) return;
-    await widget.api.deleteAssets(actorId: widget.userId, assetIds: [asset.id]);
+    await widget.api.deleteAssets(actorId: widget.userId, assetIds: ids);
     await MediaCacheService.instance.clearCache();
+    if (mounted) {
+      setState(() {
+        _selectedIds.clear();
+        _selectMode = false;
+      });
+    }
     await _refresh();
   }
+
+  Future<void> _deleteOne(MediaAsset asset) => _deleteAssets([asset.id]);
 
   void _showTileMenu(MediaAsset asset) {
     showCupertinoModalPopup(
@@ -631,13 +806,14 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
   @override
   Widget build(BuildContext context) {
     final isLocationCategory = widget.category.key == 'location';
-    final locationGroups = <String, List<MediaAsset>>{};
-    if (isLocationCategory) {
-      for (final a in _items) {
-        final locKey = a.displayLocation.isNotEmpty ? a.displayLocation : IOSTheme.tr('未标记坐标', 'Unspecified Place');
-        locationGroups.putIfAbsent(locKey, () => []).add(a);
-      }
+    final groups = <String, List<MediaAsset>>{};
+    for (final a in _items) {
+      final key = isLocationCategory
+          ? (a.displayLocation.isNotEmpty ? a.displayLocation : IOSTheme.tr('未标记坐标', 'Unspecified Place'))
+          : _dateLabel(a);
+      groups.putIfAbsent(key, () => []).add(a);
     }
+    final allSel = _items.isNotEmpty && _items.every((a) => _selectedIds.contains(a.id));
 
     return CupertinoPageScaffold(
       backgroundColor: IOSTheme.bgBase,
@@ -645,59 +821,191 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
         backgroundColor: IOSTheme.barBackground,
         border: Border(bottom: BorderSide(color: IOSTheme.border, width: 0.6)),
         middle: Text('${widget.category.title} (${_items.length})', style: TextStyle(color: IOSTheme.textPrimary)),
-        trailing: CupertinoButton(
-          padding: EdgeInsets.zero,
-          minSize: 28,
-          onPressed: _loading ? null : _refresh,
-          child: const Icon(CupertinoIcons.refresh, size: 20),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_items.isNotEmpty)
+              CupertinoButton(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                minSize: 28,
+                onPressed: () {
+                  setState(() {
+                    _selectMode = !_selectMode;
+                    _selectedIds.clear();
+                  });
+                },
+                child: Text(
+                  _selectMode ? IOSTheme.tr('完成', 'Done') : IOSTheme.tr('选择', 'Select'),
+                  style: const TextStyle(fontSize: 14, color: IOSTheme.accentBlue, fontWeight: FontWeight.w600),
+                ),
+              ),
+            CupertinoButton(
+              padding: EdgeInsets.zero,
+              minSize: 28,
+              onPressed: _loading ? null : _refresh,
+              child: const Icon(CupertinoIcons.refresh, size: 20),
+            ),
+          ],
         ),
       ),
       child: SafeArea(
-        child: _items.isEmpty
-            ? Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
+        child: Column(
+          children: [
+            Expanded(
+              child: _items.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(widget.category.icon, size: 40, color: widget.category.color),
+                          const SizedBox(height: 10),
+                          Text(
+                            IOSTheme.tr('${widget.category.title}相册暂无内容', 'No items in ${widget.category.title}'),
+                            style: TextStyle(color: IOSTheme.textDim, fontSize: 14),
+                          ),
+                        ],
+                      ),
+                    )
+                  : CustomScrollView(
+                      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+                      slivers: [
+                        CupertinoSliverRefreshControl(onRefresh: _refresh),
+                        for (final entry in groups.entries) ...[
+                          SliverToBoxAdapter(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: _selectMode ? () => _toggleGroup(entry.value) : null,
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+                                child: Row(
+                                  children: [
+                                    if (_selectMode)
+                                      Builder(builder: (_) {
+                                        final allIn = entry.value.isNotEmpty &&
+                                            entry.value.every((a) => _selectedIds.contains(a.id));
+                                        return Container(
+                                          width: 18,
+                                          height: 18,
+                                          margin: const EdgeInsets.only(right: 8),
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: allIn ? IOSTheme.accentBlue : CupertinoColors.transparent,
+                                            border: Border.all(
+                                              color: allIn ? IOSTheme.accentBlue : IOSTheme.borderStrong,
+                                              width: 1.5,
+                                            ),
+                                          ),
+                                          child: allIn
+                                              ? const Icon(CupertinoIcons.check_mark, size: 11, color: CupertinoColors.white)
+                                              : null,
+                                        );
+                                      }),
+                                    if (isLocationCategory) ...[
+                                      const Icon(CupertinoIcons.location_solid, size: 14, color: IOSTheme.archiveAmber),
+                                      const SizedBox(width: 6),
+                                    ],
+                                    Expanded(
+                                      child: Text(
+                                        entry.key,
+                                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
+                                      ),
+                                    ),
+                                    Text(
+                                      _selectMode
+                                          ? '${entry.value.where((a) => _selectedIds.contains(a.id)).length}/${entry.value.length}'
+                                          : '${entry.value.length}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: _selectMode ? IOSTheme.accentBlue : IOSTheme.textFaint,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          _buildGridSliver(entry.value),
+                        ],
+                        const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
+                      ],
+                    ),
+            ),
+            if (_selectMode)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: IOSTheme.barBackground,
+                  border: Border(top: BorderSide(color: IOSTheme.border, width: 0.6)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Icon(widget.category.icon, size: 40, color: widget.category.color),
-                    const SizedBox(height: 10),
-                    Text(
-                      IOSTheme.tr('${widget.category.title}相册暂无内容', 'No items in ${widget.category.title}'),
-                      style: TextStyle(color: IOSTheme.textDim, fontSize: 14),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          minSize: 30,
+                          color: IOSTheme.bgElev,
+                          borderRadius: BorderRadius.circular(16),
+                          onPressed: _toggleSelectAll,
+                          child: Text(
+                            allSel ? IOSTheme.tr('取消全选', 'Deselect All') : IOSTheme.tr('全选', 'Select All'),
+                            style: const TextStyle(color: IOSTheme.accentBlue, fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          IOSTheme.tr('已选 ${_selectedIds.length}', '${_selectedIds.length}'),
+                          style: TextStyle(color: IOSTheme.textDim, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          minSize: 30,
+                          color: IOSTheme.accentBlue,
+                          borderRadius: BorderRadius.circular(16),
+                          onPressed: _selectedIds.isEmpty
+                              ? null
+                              : () async {
+                                  for (final a in _items.where((x) => _selectedIds.contains(x.id))) {
+                                    await TransferManager.instance.enqueueDownload(api: widget.api, asset: a);
+                                  }
+                                  if (mounted) {
+                                    setState(() {
+                                      _selectMode = false;
+                                      _selectedIds.clear();
+                                    });
+                                  }
+                                },
+                          child: Text(
+                            IOSTheme.tr('下载', 'Download'),
+                            style: const TextStyle(color: CupertinoColors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          minSize: 30,
+                          color: IOSTheme.dangerRed,
+                          borderRadius: BorderRadius.circular(16),
+                          onPressed: _selectedIds.isEmpty ? null : () => _deleteAssets(_selectedIds.toList()),
+                          child: Text(
+                            IOSTheme.tr('删除 (${_selectedIds.length})', 'Delete'),
+                            style: const TextStyle(color: CupertinoColors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-              )
-            : CustomScrollView(
-                physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-                slivers: [
-                  CupertinoSliverRefreshControl(onRefresh: _refresh),
-                  if (isLocationCategory)
-                    for (final entry in locationGroups.entries) ...[
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
-                          child: Row(
-                            children: [
-                              const Icon(CupertinoIcons.location_solid, size: 14, color: IOSTheme.archiveAmber),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  entry.key,
-                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
-                                ),
-                              ),
-                              Text('${entry.value.length}', style: TextStyle(fontSize: 12, color: IOSTheme.textFaint)),
-                            ],
-                          ),
-                        ),
-                      ),
-                      _buildGridSliver(entry.value),
-                    ]
-                  else
-                    _buildGridSliver(_items),
-                  const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
-                ],
               ),
+          ],
+        ),
       ),
     );
   }
@@ -712,9 +1020,20 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
       delegate: SliverChildBuilderDelegate(
         (context, index) {
           final asset = items[index];
+          final selected = _selectedIds.contains(asset.id);
           return GestureDetector(
             onLongPress: () => _showTileMenu(asset),
             onTap: () async {
+              if (_selectMode) {
+                setState(() {
+                  if (selected) {
+                    _selectedIds.remove(asset.id);
+                  } else {
+                    _selectedIds.add(asset.id);
+                  }
+                });
+                return;
+              }
               final changed = await Navigator.of(context, rootNavigator: true).push<bool>(
                 CupertinoPageRoute(
                   builder: (_) => AssetViewerScreen(
@@ -726,20 +1045,42 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
               );
               if (changed == true) _refresh();
             },
-            child: CachedMediaImage(
-              cacheKey: '${widget.api.baseUrl}_asset_${asset.id}_thumb_sm',
-              url: widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
-              headers: widget.api.authHeaders(),
-              fit: BoxFit.cover,
-              errorBuilder: (_) => Container(
-                color: IOSTheme.bgElev,
-                child: Icon(
-                  asset.mediaType.toLowerCase() == 'video'
-                      ? CupertinoIcons.play_circle_fill
-                      : CupertinoIcons.photo,
-                  color: IOSTheme.textFaint,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                CachedMediaImage(
+                  cacheKey: '${widget.api.baseUrl}_asset_${asset.id}_thumb_sm',
+                  url: widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
+                  headers: widget.api.authHeaders(),
+                  fit: BoxFit.cover,
+                  errorBuilder: (_) => Container(
+                    color: IOSTheme.bgElev,
+                    child: Icon(
+                      asset.mediaType.toLowerCase() == 'video'
+                          ? CupertinoIcons.play_circle_fill
+                          : CupertinoIcons.photo,
+                      color: IOSTheme.textFaint,
+                    ),
+                  ),
                 ),
-              ),
+                if (_selectMode)
+                  Positioned(
+                    top: 5,
+                    right: 5,
+                    child: Container(
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: selected ? IOSTheme.accentBlue : CupertinoColors.black.withOpacity(0.45),
+                        border: Border.all(color: CupertinoColors.white, width: 1.4),
+                      ),
+                      child: selected
+                          ? const Icon(CupertinoIcons.check_mark, size: 13, color: CupertinoColors.white)
+                          : null,
+                    ),
+                  ),
+              ],
             ),
           );
         },

@@ -1015,7 +1015,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
             // Multi-select batch action bar
             if (_selectMode)
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
                   color: IOSTheme.barBackground,
                   border: Border(top: BorderSide(color: IOSTheme.border, width: 0.6)),
@@ -1037,25 +1037,55 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                     _filteredAssets.every((a) => _selectedIds.contains(a.id)))
                                 ? IOSTheme.tr('取消全选', 'Deselect All')
                                 : IOSTheme.tr('全选', 'Select All'),
-                            style: const TextStyle(color: IOSTheme.accentBlue, fontSize: 13, fontWeight: FontWeight.w600),
+                            style: const TextStyle(color: IOSTheme.accentBlue, fontSize: 12, fontWeight: FontWeight.w600),
                           ),
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 8),
                         Text(
-                          IOSTheme.tr('已选 ${_selectedIds.length} 项', '${_selectedIds.length} selected'),
-                          style: TextStyle(color: IOSTheme.textDim, fontSize: 13),
+                          IOSTheme.tr('已选 ${_selectedIds.length}', '${_selectedIds.length}'),
+                          style: TextStyle(color: IOSTheme.textDim, fontSize: 12),
                         ),
                       ],
                     ),
-                    CupertinoButton(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                      color: IOSTheme.dangerRed,
-                      borderRadius: BorderRadius.circular(18),
-                      onPressed: _selectedIds.isEmpty ? null : () => _deleteAssets(_selectedIds.toList()),
-                      child: Text(
-                        IOSTheme.tr('删除 (${_selectedIds.length})', 'Delete'),
-                        style: const TextStyle(color: CupertinoColors.white, fontSize: 13, fontWeight: FontWeight.w600),
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          minSize: 30,
+                          color: IOSTheme.accentBlue,
+                          borderRadius: BorderRadius.circular(16),
+                          onPressed: _selectedIds.isEmpty
+                              ? null
+                              : () async {
+                                  final targets = _filteredAssets.where((a) => _selectedIds.contains(a.id)).toList();
+                                  for (final a in targets) {
+                                    await TransferManager.instance.enqueueDownload(api: widget.api, asset: a);
+                                  }
+                                  if (!mounted) return;
+                                  setState(() {
+                                    _selectMode = false;
+                                    _selectedIds.clear();
+                                  });
+                                },
+                          child: Text(
+                            IOSTheme.tr('下载', 'Download'),
+                            style: const TextStyle(color: CupertinoColors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          minSize: 30,
+                          color: IOSTheme.dangerRed,
+                          borderRadius: BorderRadius.circular(16),
+                          onPressed: _selectedIds.isEmpty ? null : () => _deleteAssets(_selectedIds.toList()),
+                          child: Text(
+                            IOSTheme.tr('删除 (${_selectedIds.length})', 'Delete'),
+                            style: const TextStyle(color: CupertinoColors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

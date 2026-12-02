@@ -4,6 +4,23 @@
 
 ---
 
+## 2026-12-02（全写操作视图统一补齐批量多选与全选控制）
+
+### 变更内容
+- **MyPhoto APK 全写操作批量化**：
+  - `clients/mobile/lib/screens/gallery_screen.dart`：多选底部操作栏新增「批量下载」（与「全选 / 取消全选」「删除」并列）。
+  - `clients/mobile/lib/screens/albums_screen.dart`：为 `_AlbumCategoryDetailScreen`（8 大智能分类详情页）新增「选择 / 完成」「全选 / 取消全选」、点击日期或地点分组头一键选中整组、以及底部「下载 / 删除」批处理栏；为 `_SimilarGroupsScreen`（相似照片整理）新增「选择 / 全选 / 清理所选」批量操作。
+  - `clients/mobile/lib/screens/transfers_screen.dart`：为「传输中心」新增「选择 / 完成」「全选 / 取消全选」及批量「暂停 / 续传 / 移除」操作栏。
+- **MyPhoto Web 全写操作批量化**：
+  - `server/internal/gateway/native/ui/myphoto.html`：顶栏选择模式支持「图片」与「相册详情页」联动（含「全选 / 取消全选」「下载 (N)」「删除 (N)」），相册详情页按地点或日期支持点击分组头一键全选；「相似照片整理」新增「选择 / 全选 / 清理所选」；「传输中心」新增「选择 / 全选 / 批量暂停 / 批量续传 / 批量移除」。
+- **MeshImage 管理控制台 Web 全写操作批量化**：
+  - `clients/web/index.html` & `clients/web/src/main.js`：为「节点管理」补齐复选框、「全选节点」与「批量迁移下线」；为「云存储文件管理」补齐表头/行复选框、「全选」与「批量删除」；为「相册画廊」补齐卡片勾选框、「全选」与 `#batchDeleteBtn` 批量删除联动。
+
+### 验证结果
+- 已通过 `make test-server`、`clients/desktop` `go test`、`clients/web` `npm test` 与 `make build`。
+
+---
+
 ## 2026-12-02（APK 全屏去遮挡、网页缩略图补全、全选与按日全选、以及 EXIF/MP4/HEIC 地理坐标和地点补全）
 
 ### 变更内容

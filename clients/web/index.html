@@ -99,6 +99,8 @@
           <h1 class="page-title">存储节点拓扑与运维</h1>
           <div class="form-row" style="margin:0">
             <button id="refreshNodesBtn" class="btn primary">刷新节点</button>
+            <button id="selectAllNodesBtn" class="btn">全选节点</button>
+            <button id="batchDecommNodesBtn" class="btn danger">批量迁移下线 (<span id="nodeSelCount">0</span>)</button>
             <button id="reconcileBtn" class="btn accent">副本自愈 / 裁剪</button>
             <input id="inviteUsesInput" type="number" value="3" min="1" style="width:64px" />
             <button id="createInviteBtn" class="btn">生成邀请链接</button>
@@ -176,12 +178,14 @@
               <div class="form-row">
                 <input id="filePrefixInput" type="text" placeholder="按前缀 Prefix 过滤..." />
                 <button id="listFilesBtn" class="btn primary">查询文件</button>
+                <button id="selectAllCloudFilesBtn" class="btn">全选</button>
+                <button id="batchDeleteCloudFilesBtn" class="btn danger">批量删除 (<span id="cloudFileSelCount">0</span>)</button>
                 <input id="cloudUploadInput" type="file" />
                 <button id="cloudUploadBtn" class="btn accent">上传文件 (&le;10MB)</button>
               </div>
               <div id="cloudFilesStatus" class="status-line"></div>
               <table class="data-table">
-                <thead><tr><th>文件名 (Key)</th><th>大小</th><th>存储类型</th><th>最后修改</th><th>操作</th></tr></thead>
+                <thead><tr><th style="width:36px"><input type="checkbox" id="cloudFilesSelectAllChk" title="全选" /></th><th>文件名 (Key)</th><th>大小</th><th>存储类型</th><th>最后修改</th><th>操作</th></tr></thead>
                 <tbody id="cloudFilesBody"></tbody>
               </table>
             </div>
@@ -288,7 +292,8 @@
             <label><input type="checkbox" id="excludeScreenshots" /> 过滤截图</label>
             <input type="file" id="uploadFileInput" multiple accept="image/*,video/*" />
             <button id="uploadBtn" class="btn accent">秒传上传</button>
-            <button id="batchDeleteBtn" class="btn danger">批量删除</button>
+            <button id="selectAllGalleryBtn" class="btn">全选</button>
+            <button id="batchDeleteBtn" class="btn danger">批量删除 (<span id="gallerySelCount">0</span>)</button>
           </div>
         </div>
         <div id="galleryStatus" class="status-line"></div>

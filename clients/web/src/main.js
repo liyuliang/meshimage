@@ -24,6 +24,11 @@ let activeProvider = 'ALIYUN_OSS';
 let activeStorageId = null;
 let allStorages = [];
 const selectedAssets = new Set();
+const selectedNodes = new Set();
+const selectedCloudFiles = new Set();
+let lastNodeIds = [];
+let lastCloudKeys = [];
+let lastGalleryIds = [];
 
 function syncBaseUrl() {
   client.baseUrl = baseUrlInput.value.replace(/\/$/, '');
@@ -232,12 +237,22 @@ async function loadOverview() {
 document.getElementById('refreshOverviewBtn').addEventListener('click', loadOverview);
 
 // 2. Nodes
+function updateNodeSelectUI() {
+  const allSel = lastNodeIds.length > 0 && lastNodeIds.every((id) => selectedNodes.has(id));
+  const btn = document.getElementById('selectAllNodesBtn');
+  if (btn) btn.textContent = allSel ? '取消全选' : '全选节点';
+  const cnt = document.getElementById('nodeSelCount');
+  if (cnt) cnt.textContent = String(selectedNodes.size);
+}
 async function loadNodes() {
   syncBaseUrl();
   const grid = document.getElementById('nodesGrid');
   const evalBox = document.getElementById('evalBox');
   const res = await client.listNodes();
   const nodes = res.nodes || [];
+  lastNodeIds = nodes.map((n) => n.id ?? n.ID);
+  selectedNodes.clear();
+  updateNodeSelectUI();
   grid.innerHTML = '';
   for (const n of nodes) {
     const id = n.id ?? n.ID;
@@ -251,7 +266,10 @@ async function loadNodes() {
     card.className = 'node-card';
     card.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center">
-        <strong>${id}</strong>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+          <input type="checkbox" class="node-chk" data-id="${id}" />
+          <strong>${id}</strong>
+        </label>
         <span class="badge ${state === 'ACTIVE' ? 'ok' : 'danger'}">${state}</span>
       </div>
       <div class="status-line">${role} | ${region}</div>
@@ -264,6 +282,13 @@ async function loadNodes() {
     `;
     grid.appendChild(card);
   }
+  grid.querySelectorAll('.node-chk').forEach((chk) => {
+    chk.addEventListener('change', () => {
+      if (chk.checked) selectedNodes.add(chk.dataset.id);
+      else selectedNodes.delete(chk.dataset.id);
+      updateNodeSelectUI();
+    });
+  });
   grid.querySelectorAll('.eval-btn').forEach((b) => {
     b.addEventListener('click', async () => {
       const out = await client.evaluateDecommission(b.dataset.id);
@@ -278,6 +303,20 @@ async function loadNodes() {
     });
   });
 }
+document.getElementById('selectAllNodesBtn')?.addEventListener('click', () => {
+  const allSel = lastNodeIds.length > 0 && lastNodeIds.every((id) => selectedNodes.has(id));
+  if (allSel) selectedNodes.clear();
+  else lastNodeIds.forEach((id) => selectedNodes.add(id));
+  document.querySelectorAll('.node-chk').forEach((c) => { c.checked = selectedNodes.has(c.dataset.id); });
+  updateNodeSelectUI();
+});
+document.getElementById('batchDecommNodesBtn')?.addEventListener('click', async () => {
+  if (!selectedNodes.size) return;
+  for (const nid of selectedNodes) {
+    await client.startDecommission(nid);
+  }
+  await loadNodes();
+});
 document.getElementById('refreshNodesBtn').addEventListener('click', loadNodes);
 document.getElementById('reconcileBtn').addEventListener('click', async () => {
   const out = await client.reconcileCluster(2);
@@ -403,6 +442,15 @@ document.getElementById('deleteCloudBtn').addEventListener('click', async () => 
   await loadCloudProviderView();
 });
 
+function updateCloudFilesSelectUI() {
+  const allSel = lastCloudKeys.length > 0 && lastCloudKeys.every((k) => selectedCloudFiles.has(k));
+  const chk = document.getElementById('cloudFilesSelectAllChk');
+  if (chk) chk.checked = allSel;
+  const btn = document.getElementById('selectAllCloudFilesBtn');
+  if (btn) btn.textContent = allSel ? '取消全选' : '全选';
+  const cnt = document.getElementById('cloudFileSelCount');
+  if (cnt) cnt.textContent = String(selectedCloudFiles.size);
+}
 async function loadCloudFiles() {
   if (!activeStorageId) return;
   const prefix = document.getElementById('filePrefixInput').value.trim();
@@ -411,11 +459,15 @@ async function loadCloudFiles() {
   try {
     const res = await client.listExternalObjects(activeStorageId, prefix);
     const list = res.objects || [];
+    lastCloudKeys = list.map((o) => o.key);
+    selectedCloudFiles.clear();
+    updateCloudFilesSelectUI();
     statusEl.textContent = `共 ${list.length} 个文件`;
     tbody.innerHTML = list.length === 0
-      ? '<tr><td colspan="5">当前前缀下暂无文件</td></tr>'
+      ? '<tr><td colspan="6">当前前缀下暂无文件</td></tr>'
       : list.map((o) => `
         <tr>
+          <td><input type="checkbox" class="cloud-file-chk" data-key="${o.key}" /></td>
           <td><code>${o.key}</code></td>
           <td>${formatBytes(o.size_bytes)}</td>
           <td>${o.storage_class || 'STANDARD'}</td>
@@ -426,6 +478,13 @@ async function loadCloudFiles() {
           </td>
         </tr>
       `).join('');
+    tbody.querySelectorAll('.cloud-file-chk').forEach((c) => {
+      c.addEventListener('change', () => {
+        if (c.checked) selectedCloudFiles.add(c.dataset.key);
+        else selectedCloudFiles.delete(c.dataset.key);
+        updateCloudFilesSelectUI();
+      });
+    });
     tbody.querySelectorAll('.del-file-btn').forEach((b) => {
       b.addEventListener('click', async () => {
         await client.deleteExternalObject(activeStorageId, b.dataset.key);
@@ -436,6 +495,22 @@ async function loadCloudFiles() {
     statusEl.textContent = `列表查询失败: ${err.message}`;
   }
 }
+function toggleAllCloudFiles(forceState) {
+  const allSel = typeof forceState === 'boolean' ? !forceState : (lastCloudKeys.length > 0 && lastCloudKeys.every((k) => selectedCloudFiles.has(k)));
+  if (allSel) selectedCloudFiles.clear();
+  else lastCloudKeys.forEach((k) => selectedCloudFiles.add(k));
+  document.querySelectorAll('.cloud-file-chk').forEach((c) => { c.checked = selectedCloudFiles.has(c.dataset.key); });
+  updateCloudFilesSelectUI();
+}
+document.getElementById('cloudFilesSelectAllChk')?.addEventListener('change', (e) => toggleAllCloudFiles(e.target.checked));
+document.getElementById('selectAllCloudFilesBtn')?.addEventListener('click', () => toggleAllCloudFiles());
+document.getElementById('batchDeleteCloudFilesBtn')?.addEventListener('click', async () => {
+  if (!activeStorageId || !selectedCloudFiles.size) return;
+  for (const k of selectedCloudFiles) {
+    await client.deleteExternalObject(activeStorageId, k);
+  }
+  await loadCloudFiles();
+});
 
 document.getElementById('listFilesBtn').addEventListener('click', loadCloudFiles);
 document.getElementById('cloudUploadBtn').addEventListener('click', async () => {
@@ -502,6 +577,13 @@ async function sha256Hex(buffer) {
   const digest = await crypto.subtle.digest('SHA-256', buffer);
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
+function updateGallerySelectUI() {
+  const allSel = lastGalleryIds.length > 0 && lastGalleryIds.every((id) => selectedAssets.has(id));
+  const btn = document.getElementById('selectAllGalleryBtn');
+  if (btn) btn.textContent = allSel ? '取消全选' : '全选';
+  const cnt = document.getElementById('gallerySelCount');
+  if (cnt) cnt.textContent = String(selectedAssets.size);
+}
 async function syncGallery() {
   const res = await client.syncAlbums({
     userId: Number(userIdInput.value || 1),
@@ -511,13 +593,41 @@ async function syncGallery() {
   document.getElementById('galleryStatus').textContent = `共 ${list.length} 个资产`;
   const grid = document.getElementById('galleryGrid');
   selectedAssets.clear();
+  lastGalleryIds = list.map((a) => Number(a.id ?? a.ID));
+  updateGallerySelectUI();
   grid.innerHTML = list.map((a) => {
     const id = a.id ?? a.ID;
     const name = a.original_filename ?? a.OriginalFilename;
     const tier = a.storage_tier ?? a.StorageTier ?? 'STANDARD';
-    return `<div class="asset-card"><img class="asset-thumb" src="${client.mediaUrl(id, 'thumb_sm')}" /><div class="asset-body"><div><strong>${name}</strong></div><div><span class="badge">${tier}</span></div></div></div>`;
+    return `<div class="asset-card" data-id="${id}">
+      <div style="position:relative">
+        <img class="asset-thumb" src="${client.mediaUrl(id, 'thumb_sm')}" />
+        <input type="checkbox" class="gallery-chk" data-id="${id}" style="position:absolute;top:8px;right:8px;width:18px;height:18px;cursor:pointer" />
+      </div>
+      <div class="asset-body"><div><strong>${name}</strong></div><div><span class="badge">${tier}</span></div></div>
+    </div>`;
   }).join('');
+  grid.querySelectorAll('.gallery-chk').forEach((chk) => {
+    chk.addEventListener('change', () => {
+      const aid = Number(chk.dataset.id);
+      if (chk.checked) selectedAssets.add(aid);
+      else selectedAssets.delete(aid);
+      updateGallerySelectUI();
+    });
+  });
 }
+document.getElementById('selectAllGalleryBtn')?.addEventListener('click', () => {
+  const allSel = lastGalleryIds.length > 0 && lastGalleryIds.every((id) => selectedAssets.has(id));
+  if (allSel) selectedAssets.clear();
+  else lastGalleryIds.forEach((id) => selectedAssets.add(id));
+  document.querySelectorAll('.gallery-chk').forEach((chk) => { chk.checked = selectedAssets.has(Number(chk.dataset.id)); });
+  updateGallerySelectUI();
+});
+document.getElementById('batchDeleteBtn')?.addEventListener('click', async () => {
+  if (!selectedAssets.size) return;
+  await client.batchDelete(Number(userIdInput.value || 1), Array.from(selectedAssets));
+  await syncGallery();
+});
 document.getElementById('syncAlbumBtn').addEventListener('click', syncGallery);
 document.getElementById('similarBtn').addEventListener('click', async () => {
   const res = await client.findSimilarGroups(Number(userIdInput.value || 1));

@@ -31,11 +31,37 @@ class TransfersScreen extends StatefulWidget {
 
 class _TransfersScreenState extends State<TransfersScreen> {
   String _tab = 'all'; // all | upload | download
+  bool _selectMode = false;
+  final Set<String> _selectedIds = {};
 
   @override
   void initState() {
     super.initState();
     TransferManager.instance.ensureInitialized(widget.api);
+  }
+
+  void _toggleSelectAll(List<TransferTask> filtered) {
+    final allSel = filtered.isNotEmpty && filtered.every((t) => _selectedIds.contains(t.id));
+    setState(() {
+      if (allSel) {
+        _selectedIds.clear();
+      } else {
+        _selectedIds.addAll(filtered.map((t) => t.id));
+      }
+    });
+  }
+
+  Future<void> _batchRemove() async {
+    final ids = _selectedIds.toList();
+    for (final id in ids) {
+      await TransferManager.instance.removeTask(id);
+    }
+    if (mounted) {
+      setState(() {
+        _selectedIds.clear();
+        _selectMode = false;
+      });
+    }
   }
 
   @override
@@ -80,14 +106,33 @@ class _TransfersScreenState extends State<TransfersScreen> {
                   ),
               ],
             ),
-            trailing: completedCnt > 0
-                ? CupertinoButton(
-                    padding: EdgeInsets.zero,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (filtered.isNotEmpty)
+                  CupertinoButton(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    minSize: 28,
+                    onPressed: () {
+                      setState(() {
+                        _selectMode = !_selectMode;
+                        _selectedIds.clear();
+                      });
+                    },
+                    child: Text(
+                      _selectMode ? IOSTheme.tr('完成', 'Done') : IOSTheme.tr('选择', 'Select'),
+                      style: const TextStyle(color: IOSTheme.accentBlue, fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                if (completedCnt > 0)
+                  CupertinoButton(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
                     minSize: 28,
                     onPressed: TransferManager.instance.clearCompleted,
                     child: Text(IOSTheme.tr('清理', 'Clear'), style: const TextStyle(fontSize: 13)),
-                  )
-                : null,
+                  ),
+              ],
+            ),
           ),
           child: SafeArea(
             child: Column(
@@ -156,6 +201,78 @@ class _TransfersScreenState extends State<TransfersScreen> {
                           itemBuilder: (context, idx) => _buildTaskCard(filtered[idx]),
                         ),
                 ),
+                if (_selectMode)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: IOSTheme.barBackground,
+                      border: Border(top: BorderSide(color: IOSTheme.border, width: 0.6)),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          minSize: 30,
+                          color: IOSTheme.bgElev,
+                          borderRadius: BorderRadius.circular(14),
+                          onPressed: () => _toggleSelectAll(filtered),
+                          child: Text(
+                            (filtered.isNotEmpty && filtered.every((t) => _selectedIds.contains(t.id)))
+                                ? IOSTheme.tr('取消全选', 'Deselect All')
+                                : IOSTheme.tr('全选', 'Select All'),
+                            style: const TextStyle(color: IOSTheme.accentBlue, fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            CupertinoButton(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              minSize: 30,
+                              color: IOSTheme.bgElev,
+                              borderRadius: BorderRadius.circular(14),
+                              onPressed: _selectedIds.isEmpty
+                                  ? null
+                                  : () {
+                                      for (final id in _selectedIds) {
+                                        TransferManager.instance.pauseTask(id);
+                                      }
+                                    },
+                              child: Text(IOSTheme.tr('暂停', 'Pause'), style: const TextStyle(color: IOSTheme.archiveAmber, fontSize: 12)),
+                            ),
+                            const SizedBox(width: 6),
+                            CupertinoButton(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              minSize: 30,
+                              color: IOSTheme.accentBlue,
+                              borderRadius: BorderRadius.circular(14),
+                              onPressed: _selectedIds.isEmpty
+                                  ? null
+                                  : () {
+                                      for (final id in _selectedIds) {
+                                        TransferManager.instance.resumeTask(id, widget.api);
+                                      }
+                                    },
+                              child: Text(IOSTheme.tr('续传', 'Resume'), style: const TextStyle(color: CupertinoColors.white, fontSize: 12)),
+                            ),
+                            const SizedBox(width: 6),
+                            CupertinoButton(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              minSize: 30,
+                              color: IOSTheme.dangerRed,
+                              borderRadius: BorderRadius.circular(14),
+                              onPressed: _selectedIds.isEmpty ? null : _batchRemove,
+                              child: Text(
+                                IOSTheme.tr('移除(${_selectedIds.length})', 'Remove'),
+                                style: const TextStyle(color: CupertinoColors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
               ],
             ),
           ),
@@ -194,18 +311,49 @@ class _TransfersScreenState extends State<TransfersScreen> {
         break;
     }
 
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: IOSTheme.bgPanel,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: IOSTheme.border, width: 0.9),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
+    final isSelected = _selectedIds.contains(t.id);
+    return GestureDetector(
+      onTap: _selectMode
+          ? () => setState(() {
+                if (isSelected) {
+                  _selectedIds.remove(t.id);
+                } else {
+                  _selectedIds.add(t.id);
+                }
+              })
+          : null,
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: IOSTheme.bgPanel,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: (_selectMode && isSelected) ? IOSTheme.accentBlue : IOSTheme.border,
+            width: (_selectMode && isSelected) ? 1.5 : 0.9,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                if (_selectMode)
+                  Container(
+                    width: 20,
+                    height: 20,
+                    margin: const EdgeInsets.only(right: 10),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: isSelected ? IOSTheme.accentBlue : CupertinoColors.transparent,
+                      border: Border.all(
+                        color: isSelected ? IOSTheme.accentBlue : IOSTheme.borderStrong,
+                        width: 1.5,
+                      ),
+                    ),
+                    child: isSelected
+                        ? const Icon(CupertinoIcons.check_mark, size: 12, color: CupertinoColors.white)
+                        : null,
+                  ),
               Container(
                 width: 34,
                 height: 34,
@@ -309,7 +457,8 @@ class _TransfersScreenState extends State<TransfersScreen> {
               ),
             ],
           ),
-        ],
+          ],
+        ),
       ),
     );
   }
