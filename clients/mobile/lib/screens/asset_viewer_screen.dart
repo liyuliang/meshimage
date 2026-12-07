@@ -47,6 +47,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
   bool _videoReady = false;
   String? _videoError;
   double _playbackSpeed = 1.0;
+  bool _livePlaying = false;
 
   MediaAsset get _asset => _items[_currentIndex];
   bool get _isVideo => _asset.mediaType.toLowerCase() == 'video';
@@ -106,7 +107,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
     await prev?.dispose();
   }
 
-  Future<void> _initVideo() async {
+  Future<void> _initVideo({String variant = 'original', bool applySpeed = true}) async {
     final targetId = _asset.id;
     await _disposeVideo();
     if (!mounted || _asset.id != targetId) return;
@@ -116,21 +117,23 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
     });
     try {
       final ctrl = VideoPlayerController.networkUrl(
-        Uri.parse(widget.api.mediaUrl(_asset.id, variant: 'original')),
+        Uri.parse(widget.api.mediaUrl(_asset.id, variant: variant)),
         httpHeaders: widget.api.authHeaders(),
       );
       await ctrl.initialize();
-      if (!mounted || _asset.id != targetId) {
+      if (!mounted || _asset.id != targetId || (variant == 'motion' && !_livePlaying)) {
         await ctrl.dispose();
         return;
       }
       ctrl.addListener(_onVideoTick);
       await ctrl.setLooping(true);
       await ctrl.play();
-      try {
-        await ctrl.setPlaybackSpeed(_playbackSpeed);
-      } catch (_) {}
-      if (!mounted || _asset.id != targetId) {
+      if (applySpeed) {
+        try {
+          await ctrl.setPlaybackSpeed(_playbackSpeed);
+        } catch (_) {}
+      }
+      if (!mounted || _asset.id != targetId || (variant == 'motion' && !_livePlaying)) {
         ctrl.removeListener(_onVideoTick);
         await ctrl.dispose();
         return;
@@ -141,9 +144,34 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
       });
     } catch (e) {
       if (mounted && _asset.id == targetId) {
-        setState(() => _videoError = e.toString());
+        if (variant == 'motion') {
+          setState(() {
+            _livePlaying = false;
+            _videoReady = false;
+          });
+          _flashStatus(IOSTheme.tr('实况加载失败', 'Live video failed'));
+        } else {
+          setState(() => _videoError = e.toString());
+        }
       }
     }
+  }
+
+  Future<void> _setLivePlaying(bool active) async {
+    if (!_asset.isLivePhoto || _asset.isArchivePendingRestore) return;
+    if (!active) {
+      if (!_livePlaying && _videoCtrl == null) return;
+      setState(() {
+        _livePlaying = false;
+        _videoReady = false;
+        _videoError = null;
+      });
+      await _disposeVideo();
+      return;
+    }
+    if (_livePlaying) return;
+    setState(() => _livePlaying = true);
+    await _initVideo(variant: 'motion', applySpeed: false);
   }
 
   Future<void> _cyclePlaybackSpeed() async {
@@ -167,6 +195,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
     setState(() {
       _currentIndex = index;
       _isZoomed = false;
+      _livePlaying = false;
       _statusMsg = null;
       _videoReady = false;
       _videoError = null;
@@ -242,6 +271,7 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
       final nextIdx = _currentIndex.clamp(0, _items.length - 1);
       setState(() {
         _currentIndex = nextIdx;
+        _livePlaying = false;
         _videoReady = false;
         _videoError = null;
       });
@@ -375,17 +405,33 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
         size: 64,
       ),
     );
-    final viewer = InteractiveViewer(
-      transformationController: isCurrent ? _zoomCtrl : null,
-      panEnabled: isCurrent && _isZoomed,
-      minScale: 1.0,
-      maxScale: 5.0,
-      child: img,
-    );
+    final showMotion = isCurrent && _livePlaying && item.isLivePhoto && _videoReady && _videoCtrl != null;
+    final Widget mediaWidget;
+    if (showMotion) {
+      final ratio = _videoCtrl!.value.aspectRatio > 0 ? _videoCtrl!.value.aspectRatio : 1.0;
+      mediaWidget = AspectRatio(
+        aspectRatio: ratio,
+        child: VideoPlayer(_videoCtrl!),
+      );
+    } else {
+      mediaWidget = InteractiveViewer(
+        transformationController: isCurrent ? _zoomCtrl : null,
+        panEnabled: isCurrent && _isZoomed,
+        minScale: 1.0,
+        maxScale: 5.0,
+        child: img,
+      );
+    }
     return GestureDetector(
-      onDoubleTap: isCurrent ? _toggleDoubleTapZoom : null,
+      onDoubleTap: isCurrent && !showMotion ? _toggleDoubleTapZoom : null,
+      onLongPressStart: (isCurrent && item.isLivePhoto && !item.isArchivePendingRestore)
+          ? (_) => _setLivePlaying(true)
+          : null,
+      onLongPressEnd: (isCurrent && item.isLivePhoto && !item.isArchivePendingRestore)
+          ? (_) => _setLivePlaying(false)
+          : null,
       child: Center(
-        child: isCurrent ? Hero(tag: 'asset-${item.id}', child: viewer) : viewer,
+        child: isCurrent ? Hero(tag: 'asset-${item.id}', child: mediaWidget) : mediaWidget,
       ),
     );
   }
@@ -458,14 +504,33 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
                 Positioned(
                   top: 108,
                   left: 16,
-                  child: IOSTheme.frostedPill(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(CupertinoIcons.circle_grid_hex, color: CupertinoColors.white, size: 14),
-                        const SizedBox(width: 6),
-                        Text(IOSTheme.tr('实况', 'LIVE'), style: const TextStyle(color: CupertinoColors.white, fontSize: 12)),
-                      ],
+                  child: GestureDetector(
+                    onTap: _asset.isArchivePendingRestore ? null : () => _setLivePlaying(!_livePlaying),
+                    child: IOSTheme.frostedPill(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_livePlaying && !_videoReady)
+                            const CupertinoActivityIndicator(color: CupertinoColors.white, radius: 6)
+                          else
+                            Icon(
+                              CupertinoIcons.circle_grid_hex,
+                              color: _livePlaying ? IOSTheme.accentBlue : CupertinoColors.white,
+                              size: 14,
+                            ),
+                          const SizedBox(width: 6),
+                          Text(
+                            _livePlaying
+                                ? IOSTheme.tr('实况中', 'LIVE ●')
+                                : IOSTheme.tr('实况', 'LIVE'),
+                            style: TextStyle(
+                              color: _livePlaying ? IOSTheme.accentBlue : CupertinoColors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),

@@ -4,6 +4,37 @@
 
 ---
 
+## 2026-12-07（移动端/Web 端实况图播放、格式展示优化与服务端回填晋升）
+
+- **改动范围**：
+  - `clients/mobile/lib/screens/asset_viewer_screen.dart`
+  - `clients/mobile/lib/screens/gallery_screen.dart`
+  - `clients/mobile/lib/screens/albums_screen.dart`
+  - `clients/mobile/lib/widgets/asset_metadata_sheet.dart`
+  - `server/internal/app/album/service.go`
+  - `server/internal/app/album/service_test.go`
+  - `server/internal/gateway/native/ui/myphoto.html`
+- **问题定位**：
+  - 实况图（如 Android Motion Photo）主图在物理存储上本身是内嵌 MP4 的 JPEG 容器（`mime_type: image/jpeg`、`format: JPEG`），上传后服务端已正确写入 `media_type: live_photo` 与 `paired_video_hash`；但移动端 `AssetViewerScreen` 仅在 `mediaType == 'video'` 时初始化播放器，`live_photo` 始终只渲染静态原图与无交互的 `实况` 标签，未调用 `/media/v1/assets/{id}/motion`。
+  - 移动端和 Web 端详情面板仅拼接 `format` 与 `mime_type`（显示为 `JPEG · image/jpeg`），未标注实况伴生视频；Web 端上传也未提取 Motion Photo 嵌入 MP4；服务端 `backfillAssetMetadata()` 补齐 `paired_video_hash` 时未将 `media_type` 从 `photo` 同步晋升为 `live_photo`。
+- **核心实现说明**：
+  1. **移动端实况图播放与角标**：
+     - `AssetViewerScreen` 复用 `_initVideo(variant: 'motion')` / `_disposeVideo()` 增加 `_livePlaying` 控制，支持**点击左上角 `实况 / LIVE` 徽章**切换循环播放或**长按画面**播放实况视频，切页或删除时自动清理播放器。
+     - `GalleryScreen`（日视图）与 `AlbumsScreen` 网格卡片为 `asset.isLivePhoto` 增加实况徽章。
+  2. **格式元信息清晰标注**：
+     - `asset_metadata_sheet.dart` 与 `myphoto.html` 的 `fillInspector()` 在实况图场景下将格式展示为 `实况照片 (JPEG + MP4) · image/jpeg`。
+  3. **Web 端实况图上传与网格角标**：
+     - `myphoto.html` 新增 `extractMotionVideoWeb()`（支持 XMP `MicroVideoOffset`/`MotionPhoto`/`Item:Length`、ISO BMFF `ftyp` 扫描及 `EOI` 反向扫描）和复用上传辅助函数 `uploadAuxBlobWeb()`，并在网格卡片显示 `◎ 实况` 角标。
+  4. **服务端幂等回填晋升**（`service.go` / `service_test.go`）：
+     - `backfillAssetMetadata()` 在补全 `paired_video_hash` 时同步将原 `photo` 晋升为 `live_photo`，并在 `CommitAsset` 的 `UPDATE media_assets` SQL 中落盘 `media_type`；新增单元测试覆盖。
+- **测试与验证**：
+  - `make test-server` — 全部通过
+  - `make test-web` — 全部通过（2/2）
+  - `myphoto.html` 内嵌脚本通过 `node` `Function` 语法校验
+  - 移动端 `flutter test` 因本机未安装 Flutter SDK 跳过，待推送后由 GitHub Actions CI 编译测试
+
+---
+
 ## 2026-12-07（修复实况图/Motion Photo 上传被误识别为普通 JPEG）
 
 - **改动范围**：

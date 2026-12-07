@@ -922,6 +922,7 @@
         mimeType: file.type || 'application/octet-stream',
         albumGroup: (file.type || '').startsWith('video/') ? 'video' : 'camera',
         thumbBytes: null,
+        motionVideoBytes: null,
       };
       const lower = (file.name || '').toLowerCase();
       if (lower.includes('screenshot')) meta.albumGroup = 'screenshot';
@@ -966,6 +967,9 @@
         if (parsed.lat != null && parsed.lng != null) {
           meta.latitude = parsed.lat; meta.longitude = parsed.lng;
           meta.location = lookupCityWeb(parsed.lat, parsed.lng);
+        }
+        if (u8.length > 1024) {
+          meta.motionVideoBytes = extractMotionVideoWeb(u8);
         }
       } else if (u8.length > 16) {
         const bmff = parseBmffMetaQuick(u8);
@@ -1051,6 +1055,61 @@
       return out;
     }
 
+    function extractMotionVideoWeb(u8) {
+      if (!u8 || u8.length < 1024 || u8[0] !== 0xFF || u8[1] !== 0xD8) return null;
+      const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+      let pos = 2;
+      while (pos + 2 <= u8.length) {
+        while (pos < u8.length && u8[pos] !== 0xFF) pos++;
+        while (pos < u8.length && u8[pos] === 0xFF) pos++;
+        if (pos >= u8.length) break;
+        const marker = u8[pos++];
+        if (marker === 0xDA || marker === 0xD9) break;
+        if (marker === 0x00 || marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+        if (pos + 2 > u8.length) break;
+        const len = dv.getUint16(pos, false);
+        if (len < 2 || pos + len > u8.length) break;
+        if (marker === 0xE1 && len > 16) {
+          const hdr = new TextDecoder('ascii', { fatal: false }).decode(u8.slice(pos + 2, Math.min(pos + len, pos + 42)));
+          if (hdr.includes('ns.adobe.com/xap/1.0/') || hdr.includes('xpacket')) {
+            const xmp = new TextDecoder('utf-8', { fatal: false }).decode(u8.slice(pos + 2, pos + len));
+            const mOff = xmp.match(/(?:GCamera:)?MicroVideoOffset[=>"\s]+(\d+)/);
+            if (mOff) {
+              const offEnd = Number(mOff[1]);
+              if (offEnd > 0 && offEnd < u8.length) return u8.slice(u8.length - offEnd);
+            }
+            if (/(?:GCamera:)?(?:MotionPhoto|MicroVideo)[=>"\s]+1/.test(xmp)) {
+              const iLen = xmp.match(/(?:Item:Length|MicroVideoOffset)[=>"\s]+(\d+)/);
+              if (iLen) {
+                const val = Number(iLen[1]);
+                if (val > 0 && val < u8.length) return u8.slice(u8.length - val);
+              }
+            }
+          }
+        }
+        pos += len;
+      }
+      for (let i = 1024; i + 12 <= u8.length; i++) {
+        if (u8[i+4] === 0x66 && u8[i+5] === 0x74 && u8[i+6] === 0x79 && u8[i+7] === 0x70) {
+          const boxSz = ((u8[i] << 24) | (u8[i+1] << 16) | (u8[i+2] << 8) | u8[i+3]) >>> 0;
+          if (boxSz >= 12 && i + boxSz <= u8.length &&
+              u8[i+8] >= 0x20 && u8[i+8] <= 0x7E && u8[i+9] >= 0x20 && u8[i+9] <= 0x7E &&
+              u8[i+10] >= 0x20 && u8[i+10] <= 0x7E && u8[i+11] >= 0x20 && u8[i+11] <= 0x7E) {
+            return u8.slice(i);
+          }
+        }
+      }
+      const half = Math.max(Math.floor(u8.length / 2), 1024);
+      const bmffTags = new Set(['ftyp', 'mdat', 'moov', 'free', 'wide']);
+      for (let i = u8.length - 2; i >= half; i--) {
+        if (u8[i] === 0xFF && u8[i+1] === 0xD9 && i + 10 <= u8.length) {
+          const tag = String.fromCharCode(u8[i+6], u8[i+7], u8[i+8], u8[i+9]);
+          if (bmffTags.has(tag)) return u8.slice(i + 2);
+        }
+      }
+      return null;
+    }
+
     function parseBmffMetaQuick(u8) {
       const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
       const out = {};
@@ -1076,6 +1135,61 @@
         }
       }
       return out;
+    }
+
+    function extractMotionVideoWeb(u8) {
+      if (!u8 || u8.length < 1024 || u8[0] !== 0xFF || u8[1] !== 0xD8) return null;
+      const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+      let pos = 2;
+      while (pos + 2 <= u8.length) {
+        while (pos < u8.length && u8[pos] !== 0xFF) pos++;
+        while (pos < u8.length && u8[pos] === 0xFF) pos++;
+        if (pos >= u8.length) break;
+        const marker = u8[pos++];
+        if (marker === 0xDA || marker === 0xD9) break;
+        if (marker === 0x00 || marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+        if (pos + 2 > u8.length) break;
+        const len = dv.getUint16(pos, false);
+        if (len < 2 || pos + len > u8.length) break;
+        if (marker === 0xE1 && len > 16) {
+          const hdr = new TextDecoder('ascii', { fatal: false }).decode(u8.slice(pos + 2, Math.min(pos + len, pos + 42)));
+          if (hdr.includes('ns.adobe.com/xap/1.0/') || hdr.includes('xpacket')) {
+            const xmp = new TextDecoder('utf-8', { fatal: false }).decode(u8.slice(pos + 2, pos + len));
+            const mOff = xmp.match(/(?:GCamera:)?MicroVideoOffset[=>"\s]+(\d+)/);
+            if (mOff) {
+              const offEnd = Number(mOff[1]);
+              if (offEnd > 0 && offEnd < u8.length) return u8.slice(u8.length - offEnd);
+            }
+            if (/(?:GCamera:)?(?:MotionPhoto|MicroVideo)[=>"\s]+1/.test(xmp)) {
+              const iLen = xmp.match(/(?:Item:Length|MicroVideoOffset)[=>"\s]+(\d+)/);
+              if (iLen) {
+                const val = Number(iLen[1]);
+                if (val > 0 && val < u8.length) return u8.slice(u8.length - val);
+              }
+            }
+          }
+        }
+        pos += len;
+      }
+      for (let i = 1024; i + 12 <= u8.length; i++) {
+        if (u8[i+4] === 0x66 && u8[i+5] === 0x74 && u8[i+6] === 0x79 && u8[i+7] === 0x70) {
+          const boxSz = ((u8[i] << 24) | (u8[i+1] << 16) | (u8[i+2] << 8) | u8[i+3]) >>> 0;
+          if (boxSz >= 12 && i + boxSz <= u8.length &&
+              u8[i+8] >= 0x20 && u8[i+8] <= 0x7E && u8[i+9] >= 0x20 && u8[i+9] <= 0x7E &&
+              u8[i+10] >= 0x20 && u8[i+10] <= 0x7E && u8[i+11] >= 0x20 && u8[i+11] <= 0x7E) {
+            return u8.slice(i);
+          }
+        }
+      }
+      const half = Math.max(Math.floor(u8.length / 2), 1024);
+      const bmffTags = new Set(['ftyp', 'mdat', 'moov', 'free', 'wide']);
+      for (let i = u8.length - 2; i >= half; i--) {
+        if (u8[i] === 0xFF && u8[i+1] === 0xD9 && i + 10 <= u8.length) {
+          const tag = String.fromCharCode(u8[i+6], u8[i+7], u8[i+8], u8[i+9]);
+          if (bmffTags.has(tag)) return u8.slice(i + 2);
+        }
+      }
+      return null;
     }
 
     async function doLogtoLogin() {
@@ -1413,7 +1527,7 @@
 
     function renderCardHtml(a) {
       const isSel = selectedIds.has(a.id);
-      const badge = a.media_type === 'video' ? '▶ VIDEO' : '';
+      const badge = a.media_type === 'video' ? '▶ VIDEO' : (a.paired_video_hash ? '◎ 实况' : '');
       return `<div class="media-card ${isSel ? 'selected' : ''}" onclick="onCardClick(${a.id})">
         ${selectMode ? `<div class="media-check">${isSel ? '✓' : ''}</div>` : ''}
         ${badge && timelineScale === 'day' ? `<div class="media-pill">${badge}</div>` : ''}
@@ -1835,10 +1949,13 @@
         ? `${Number(a.latitude).toFixed(6)}, ${Number(a.longitude).toFixed(6)} (${formatCoordsWeb(Number(a.latitude), Number(a.longitude))})`
         : '-';
       const locDisplay = a.location || (hasCoords ? lookupCityWeb(Number(a.latitude), Number(a.longitude)) : '') || '-';
+      const isLive = Boolean(a.paired_video_hash || a.media_type === 'live_photo');
+      const primaryFmt = a.format || a.media_type?.toUpperCase() || '';
+      const fmtLabel = isLive ? `实况照片 (${primaryFmt || 'JPEG'} + MP4)` : primaryFmt;
       const rows = [
         ['文件名', a.original_filename || '-'],
         ['原图时间', fmtFullDate(a.captured_at)],
-        ['格式', [a.format || a.media_type?.toUpperCase(), a.mime_type].filter(Boolean).join(' · ')],
+        ['格式', [fmtLabel, a.mime_type].filter(Boolean).join(' · ')],
         ['分辨率', (a.width && a.height) ? `${a.width} × ${a.height}` : '-'],
         ['地点', locDisplay],
         ['地理坐标', coords],
@@ -2151,6 +2268,30 @@
       else if (queued > 0) toast(`已加入 ${queued} 项`);
     }
 
+    async function uploadAuxBlobWeb(bytes, contentType) {
+      if (!bytes || !bytes.length) return '';
+      const h = await sha256Digest(bytes);
+      const ex = await api('/app/v1/backup/batch-check', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hashes: [h] })
+      });
+      if (!(ex.existing || []).includes(h)) {
+        const chunkSz = 512 * 1024;
+        const tc = await api('/app/v1/backup/chunks/init', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ owner_id: currentUser.id, object_hash: h, content_type: contentType, size_bytes: bytes.length, chunk_size: chunkSz })
+        });
+        const total = tc.total_chunks || 1;
+        for (let i = 0; i < total; i++) {
+          const start = i * chunkSz, end = Math.min(bytes.length, start + chunkSz);
+          await api(`/app/v1/backup/chunks/${tc.upload_id}/${i}`, {
+            method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: bytes.slice(start, end)
+          });
+        }
+        await api(`/app/v1/backup/chunks/${tc.upload_id}/complete`, { method: 'POST' });
+      }
+      return h;
+    }
+
     async function runWebUploadTask(task) {
       task.paused = false; task.status = 'running'; task.error = ''; task.speedBps = 0; renderTransfers();
       const sw = Date.now();
@@ -2166,23 +2307,11 @@
         const hash = await sha256Digest(buf);
         let thumbSmHash = '';
         if (meta.thumbBytes && meta.thumbBytes.length > 0) {
-          try {
-            const th = await sha256Digest(meta.thumbBytes);
-            const tex = await api('/app/v1/backup/batch-check', {
-              method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hashes: [th] })
-            });
-            if (!(tex.existing || []).includes(th)) {
-              const tc = await api('/app/v1/backup/chunks/init', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ owner_id: currentUser.id, object_hash: th, content_type: 'image/jpeg', size_bytes: meta.thumbBytes.length, chunk_size: 512 * 1024 })
-              });
-              await api(`/app/v1/backup/chunks/${tc.upload_id}/0`, {
-                method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: meta.thumbBytes
-              });
-              await api(`/app/v1/backup/chunks/${tc.upload_id}/complete`, { method: 'POST' });
-            }
-            thumbSmHash = th;
-          } catch {}
+          try { thumbSmHash = await uploadAuxBlobWeb(meta.thumbBytes, 'image/jpeg'); } catch {}
+        }
+        let pairedVideoHash = '';
+        if (meta.motionVideoBytes && meta.motionVideoBytes.length > 0) {
+          try { pairedVideoHash = await uploadAuxBlobWeb(meta.motionVideoBytes, 'video/mp4'); } catch {}
         }
         const existing = await api('/app/v1/backup/batch-check', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hashes: [hash] })
@@ -2227,9 +2356,9 @@
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             owner_id: currentUser.id, device_id: 'myphoto-web',
-            media_type: (f.type || '').startsWith('video/') ? 'video' : 'photo',
+            media_type: (f.type || '').startsWith('video/') ? 'video' : (pairedVideoHash ? 'live_photo' : 'photo'),
             mime_type: meta.mimeType, format: meta.format, original_filename: f.name,
-            primary_object_hash: hash, thumb_sm_hash: thumbSmHash || undefined, size_bytes: f.size,
+            primary_object_hash: hash, paired_video_hash: pairedVideoHash || undefined, thumb_sm_hash: thumbSmHash || undefined, size_bytes: f.size,
             width: meta.width || undefined, height: meta.height || undefined,
             location: meta.location || undefined, latitude: meta.latitude, longitude: meta.longitude,
             album_group: meta.albumGroup, captured_at: meta.capturedAt,

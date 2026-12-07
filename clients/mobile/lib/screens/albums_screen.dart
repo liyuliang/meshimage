@@ -1097,6 +1097,24 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
                     ),
                   ),
                 ),
+                if (asset.mediaType.toLowerCase() == 'video')
+                  Positioned(
+                    left: 4,
+                    bottom: 4,
+                    child: IOSTheme.frostedPill(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      child: const Icon(CupertinoIcons.play_fill, color: CupertinoColors.white, size: 10),
+                    ),
+                  )
+                else if (asset.isLivePhoto)
+                  Positioned(
+                    left: 4,
+                    bottom: 4,
+                    child: IOSTheme.frostedPill(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      child: const Icon(CupertinoIcons.circle_grid_hex, color: CupertinoColors.white, size: 10),
+                    ),
+                  ),
                 if (_selectMode)
                   Positioned(
                     top: 5,

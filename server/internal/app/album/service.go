@@ -566,13 +566,13 @@ func (s *Service) CommitAsset(req CommitRequest) (*MediaAsset, error) {
 			if updated && s.db != nil {
 				_, _ = s.db.Exec(`
 					UPDATE media_assets SET
-						paired_video_hash = $1, paired_video_path = $2,
-						thumb_sm_hash = $3, thumb_md_hash = $4,
-						width = $5, height = $6, duration_ms = $7, phash = $8,
-						location = $9, latitude = $10, longitude = $11,
-						exif_json = $12, captured_at = $13
-					WHERE id = $14`,
-					existing.PairedVideoHash, existing.PairedVideoPath,
+						media_type = $1, paired_video_hash = $2, paired_video_path = $3,
+						thumb_sm_hash = $4, thumb_md_hash = $5,
+						width = $6, height = $7, duration_ms = $8, phash = $9,
+						location = $10, latitude = $11, longitude = $12,
+						exif_json = $13, captured_at = $14
+					WHERE id = $15`,
+					string(existing.MediaType), existing.PairedVideoHash, existing.PairedVideoPath,
 					existing.ThumbSMHash, existing.ThumbMDHash,
 					existing.Width, existing.Height, existing.DurationMs, int64(existing.PHash),
 					existing.Location, existing.Latitude, existing.Longitude,
@@ -703,6 +703,9 @@ func backfillAssetMetadata(existing *MediaAsset, req CommitRequest) bool {
 	if strings.TrimSpace(existing.PairedVideoHash) == "" && reqPaired != "" {
 		existing.PairedVideoHash = reqPaired
 		existing.PairedVideoPath = fmt.Sprintf("/media/v1/assets/%d/motion", existing.ID)
+		if existing.MediaType == "" || existing.MediaType == MediaPhoto {
+			existing.MediaType = MediaLivePhoto
+		}
 		updated = true
 	}
 	if existing.Width == 0 && req.Width > 0 {

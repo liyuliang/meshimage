@@ -225,6 +225,23 @@ func TestAlbumService_CommitIdempotentAcrossDevicesAndDeletedRecommit(t *testing
 		t.Fatalf("expected separate asset for different owner, got %+v err=%v", bobAsset, err)
 	}
 
+	// Re-committing an existing photo with paired_video_hash promotes it to live_photo
+	promoted, err := svc.CommitAsset(CommitRequest{
+		OwnerID:           bob.ID,
+		DeviceID:          "android-2",
+		MediaType:         MediaLivePhoto,
+		OriginalFilename:  "IMG_2026.JPG",
+		PrimaryObjectHash: "sha-same-photo",
+		PairedVideoHash:   "sha-same-motion-mp4",
+		SizeBytes:         600,
+	})
+	if err != nil || promoted.ID != bobAsset.ID {
+		t.Fatalf("expected existing bob asset on backfill, got %+v err=%v", promoted, err)
+	}
+	if promoted.MediaType != MediaLivePhoto || promoted.PairedVideoHash != "sha-same-motion-mp4" || promoted.PairedVideoPath == "" {
+		t.Fatalf("expected live_photo backfill promotion, got type=%s paired=%q path=%q", promoted.MediaType, promoted.PairedVideoHash, promoted.PairedVideoPath)
+	}
+
 	// After deleting alice's asset, re-uploading recreates a fresh active asset
 	svc.BatchDelete(alice.ID, []int64{first.ID}, time.Now().UTC())
 	recreated, err := svc.CommitAsset(CommitRequest{

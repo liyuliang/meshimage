@@ -75,8 +75,10 @@ Future<void> showAssetMetadataSheet(BuildContext context, MediaAsset asset) {
     } catch (_) {}
   }
 
+  final isLive = asset.isLivePhoto || asset.mediaType.toLowerCase() == 'live_photo';
+  final primaryFmt = asset.format.isNotEmpty ? asset.format : asset.mediaType.toUpperCase();
   final formatText = [
-    if (asset.format.isNotEmpty) asset.format else asset.mediaType.toUpperCase(),
+    if (isLive) IOSTheme.tr('实况照片 ($primaryFmt + MP4)', 'Live Photo ($primaryFmt + MP4)') else primaryFmt,
     if (asset.mimeType.isNotEmpty) asset.mimeType,
   ].join(' · ');
 
