@@ -749,4 +749,26 @@ void main() {
       }
     }
   });
+
+  test('MediaAsset.fromJson trims space-padded CHAR(64) hashes', () {
+    final blank64 = ' ' * 64;
+    final asset = MediaAsset.fromJson({
+      'id': 3,
+      'original_filename': 'TITANS_20261201_172931.jpg',
+      'media_type': 'photo',
+      'storage_tier': 'STANDARD',
+      'restore_status': 'NONE',
+      'size_bytes': 431960,
+      'is_screenshot': false,
+      'primary_object_hash': '  526139ca82a9  ',
+      'paired_video_hash': blank64,
+      'thumb_sm_hash': blank64,
+      'thumb_md_hash': blank64,
+    });
+    expect(asset.primaryObjectHash, '526139ca82a9');
+    expect(asset.pairedVideoHash, '');
+    expect(asset.thumbSmHash, '');
+    expect(asset.thumbMdHash, '');
+    expect(asset.isLivePhoto, false);
+  });
 }

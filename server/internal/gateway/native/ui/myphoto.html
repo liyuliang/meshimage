@@ -1337,12 +1337,20 @@
       await loadGallery();
     }
 
+    function normalizeAssetHashes(a) {
+      if (!a) return a;
+      for (const k of ['primary_object_hash', 'paired_video_hash', 'thumb_sm_hash', 'thumb_md_hash']) {
+        if (typeof a[k] === 'string') a[k] = a[k].trim();
+      }
+      return a;
+    }
+
     async function loadGallery() {
       if (!currentUser) return;
       const me = await api('/app/v1/auth/me');
       updateProfileUI(me);
       const res = await api(`/app/v1/albums/sync?user_id=${me.id}&cursor=0`);
-      allAssets = (res.assets || []).slice().sort((a, b) => {
+      allAssets = (res.assets || []).map(normalizeAssetHashes).sort((a, b) => {
         const cmp = assetDisplayDate(b).getTime() - assetDisplayDate(a).getTime();
         return cmp !== 0 ? cmp : (b.id || 0) - (a.id || 0);
       });
@@ -1807,7 +1815,7 @@
         try {
           const fresh = await api(`/app/v1/assets/${a.id}`);
           if (fresh && fresh.id === a.id && lightboxAsset && lightboxAsset.id === a.id) {
-            Object.assign(a, fresh);
+            Object.assign(a, normalizeAssetHashes(fresh));
             lightboxAsset = a;
             const fdt = assetDisplayDate(a);
             document.getElementById('lbSub').textContent = `${fmtFullDate(fdt.toISOString())}${a.width ? ` · ${a.width}×${a.height}` : ''}${a.location ? ` · ${a.location}` : ''}`;

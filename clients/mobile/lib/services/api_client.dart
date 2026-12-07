@@ -169,10 +169,10 @@ class MediaAsset {
       exifJson: exifStr,
       albumGroup: (json['album_group'] ?? json['AlbumGroup'] ?? 'camera') as String,
       isScreenshot: (json['is_screenshot'] ?? json['IsScreenshot'] ?? false) as bool,
-      pairedVideoHash: (json['paired_video_hash'] ?? json['PairedVideoHash'] ?? '') as String,
-      primaryObjectHash: (json['primary_object_hash'] ?? json['PrimaryObjectHash'] ?? '') as String,
-      thumbSmHash: (json['thumb_sm_hash'] ?? json['ThumbSMHash'] ?? '') as String,
-      thumbMdHash: (json['thumb_md_hash'] ?? json['ThumbMDHash'] ?? '') as String,
+      pairedVideoHash: ((json['paired_video_hash'] ?? json['PairedVideoHash'] ?? '') as String).trim(),
+      primaryObjectHash: ((json['primary_object_hash'] ?? json['PrimaryObjectHash'] ?? '') as String).trim(),
+      thumbSmHash: ((json['thumb_sm_hash'] ?? json['ThumbSMHash'] ?? '') as String).trim(),
+      thumbMdHash: ((json['thumb_md_hash'] ?? json['ThumbMDHash'] ?? '') as String).trim(),
       deviceId: (json['device_id'] ?? json['DeviceId'] ?? '') as String,
       capturedAt: cap,
       uploadedAt: up,
@@ -227,7 +227,7 @@ class MediaAsset {
   }
 
   bool get isArchivePendingRestore => storageTier == 'ARCHIVE' && restoreStatus != 'RESTORED';
-  bool get isLivePhoto => pairedVideoHash.isNotEmpty;
+  bool get isLivePhoto => pairedVideoHash.trim().isNotEmpty;
 
   String thumbCacheKey(String baseUrl, {String variant = 'thumb_sm'}) {
     final hash = variant == 'thumb_md'

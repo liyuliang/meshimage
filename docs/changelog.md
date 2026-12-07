@@ -4,6 +4,22 @@
 
 ---
 
+## 2026-12-07（移动端/Web 端空格填充哈希 `.trim()` 兜底与控制面镜像同步）
+
+- **改动范围**：
+  - `clients/mobile/lib/services/api_client.dart`
+  - `clients/mobile/test/api_client_test.dart`
+  - `server/internal/gateway/native/ui/myphoto.html`
+- **根因与修复**：
+  - 当数据库 `CHAR(64)` 空哈希（64 个 `0x20` 空格）经旧版服务下发时，客户端直接判断 `pairedVideoHash.isNotEmpty`（或 JS 真值判断）会把普通静态图误判为实况图（例如 `2026-12-01` 上传的 `TITANS_20261201_172931.jpg`）。
+  - 在 `MediaAsset.fromJson()` 与 `isLivePhoto` 中对 `pairedVideoHash`、`primaryObjectHash`、`thumbSmHash`、`thumbMdHash` 统一执行 `.trim()`，并在 `api_client_test.dart` 新增 64 空格填充哈希测试用例。
+  - 在 `myphoto.html` 新增 `normalizeAssetHashes()`，在 `loadGallery()` 与 `openLightbox()` 合并资产数据时统一清洗哈希首尾空白。
+- **测试与验证**：
+  - `make test-server` / `make test-web` 全量通过，`myphoto.html` 脚本语法校验通过。
+  - 重新构建 `localhost:32000/meshimage-control-plane:latest` 并滚动重启 k8s `meshimage-control-plane`，触发 `006_trim_char_hashes_and_size.sql` 迁移。
+
+---
+
 ## 2026-12-07（移动端/Web 端实况图播放、格式展示优化与服务端回填晋升）
 
 - **改动范围**：
