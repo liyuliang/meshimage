@@ -64,7 +64,7 @@ class VideoThumbnailService {
     required int userId,
     required MediaAsset asset,
   }) async {
-    final cacheKey = '${api.baseUrl}_asset_${asset.id}_thumb_sm';
+    final cacheKey = asset.thumbCacheKey(api.baseUrl, variant: 'thumb_sm');
     final local = await _cacheSvc.getCachedOnly(cacheKey);
     if (local != null && local.isNotEmpty) {
       return local;
@@ -147,6 +147,8 @@ class VideoThumbnailService {
         await api.completeChunkUpload(uploadId: upId);
       }
       await api.updateAsset(assetId: assetId, actorId: userId, thumbSmHash: tHash);
+      final tag = tHash.length > 12 ? tHash.substring(0, 12) : tHash;
+      await _cacheSvc.putCached('${api.baseUrl}_asset_${assetId}_thumb_sm_$tag', jpegBytes);
     } catch (_) {
       _backfilledIds.remove(assetId);
     }

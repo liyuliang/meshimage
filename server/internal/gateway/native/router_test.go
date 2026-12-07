@@ -1223,4 +1223,63 @@ func TestThumbnailFallbackWhenHashesWhitespacePaddedOrMissing(t *testing.T) {
 		t.Fatalf("expected 200 thumb_sm fallback for missing thumb blob, got err=%v resp=%v", err, tResp2)
 	}
 	_ = tResp2.Body.Close()
+
+	// Case 3: Video with thumb_sm_hash but empty thumb_md_hash falls back to thumb_sm on thumb_md request (not raw MP4)
+	smThumb := []byte{0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4}
+	smRec, err := mig.PutObject(context.Background(), bytes.NewReader(smThumb), "image/jpeg", "cn", 1)
+	if err != nil {
+		t.Fatalf("PutObject smThumb failed: %v", err)
+	}
+	vidRaw := []byte("fake-mp4-video-payload")
+	vidRec, err := mig.PutObject(context.Background(), bytes.NewReader(vidRaw), "video/mp4", "cn", 1)
+	if err != nil {
+		t.Fatalf("PutObject video failed: %v", err)
+	}
+	vidWithSM, err := appSvc.CommitAsset(album.CommitRequest{
+		OwnerID:           alice.ID,
+		MediaType:         album.MediaVideo,
+		MimeType:          "video/mp4",
+		OriginalFilename:  "clip_with_sm.mp4",
+		PrimaryObjectHash: vidRec.Hash,
+		ThumbSMHash:       smRec.Hash,
+		SizeBytes:         int64(len(vidRaw)),
+	})
+	if err != nil {
+		t.Fatalf("commit video with sm failed: %v", err)
+	}
+	vMdResp, err := http.Get(fmt.Sprintf("%s/media/v1/assets/%d/thumb_md?token=%s", srv.URL, vidWithSM.ID, lOut.Token))
+	if err != nil || vMdResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 thumb_md->thumb_sm fallback for video, got err=%v resp=%v", err, vMdResp)
+	}
+	vMdBytes, _ := io.ReadAll(vMdResp.Body)
+	_ = vMdResp.Body.Close()
+	if !bytes.Equal(vMdBytes, smThumb) {
+		t.Fatalf("expected thumb_sm bytes %x, got %x", smThumb, vMdBytes)
+	}
+
+	// Case 4: Video with NO thumbnails returns 404 on thumb_sm/thumb_md instead of streaming raw MP4
+	vidRaw2 := []byte("fake-mp4-video-payload-no-thumb")
+	vidRec2, err := mig.PutObject(context.Background(), bytes.NewReader(vidRaw2), "video/mp4", "cn", 1)
+	if err != nil {
+		t.Fatalf("PutObject video2 failed: %v", err)
+	}
+	vidNoThumb, err := appSvc.CommitAsset(album.CommitRequest{
+		OwnerID:           alice.ID,
+		MediaType:         album.MediaVideo,
+		MimeType:          "video/mp4",
+		OriginalFilename:  "clip_no_thumb.mp4",
+		PrimaryObjectHash: vidRec2.Hash,
+		SizeBytes:         int64(len(vidRaw2)),
+	})
+	if err != nil {
+		t.Fatalf("commit video no thumb failed: %v", err)
+	}
+	vSmResp, err := http.Get(fmt.Sprintf("%s/media/v1/assets/%d/thumb_sm?token=%s", srv.URL, vidNoThumb.ID, lOut.Token))
+	if err != nil {
+		t.Fatalf("thumb_sm video request failed: %v", err)
+	}
+	_ = vSmResp.Body.Close()
+	if vSmResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for video without thumbnail, got %d", vSmResp.StatusCode)
+	}
 }

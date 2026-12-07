@@ -228,6 +228,17 @@ class MediaAsset {
 
   bool get isArchivePendingRestore => storageTier == 'ARCHIVE' && restoreStatus != 'RESTORED';
   bool get isLivePhoto => pairedVideoHash.isNotEmpty;
+
+  String thumbCacheKey(String baseUrl, {String variant = 'thumb_sm'}) {
+    final hash = variant == 'thumb_md'
+        ? (thumbMdHash.isNotEmpty ? thumbMdHash : thumbSmHash)
+        : thumbSmHash;
+    if (hash.isNotEmpty) {
+      final tag = hash.length > 12 ? hash.substring(0, 12) : hash;
+      return '${baseUrl}_asset_${id}_${variant}_$tag';
+    }
+    return '${baseUrl}_asset_${id}_$variant';
+  }
 }
 
 class MeshImageApiClient {

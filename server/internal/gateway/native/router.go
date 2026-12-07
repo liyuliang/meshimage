@@ -660,6 +660,28 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 				return
 			}
 		}
+		registerThumbExternal := func(nodeKey, sizeKey, hashVal string) error {
+			nid, _ := raw[nodeKey].(string)
+			nid = strings.TrimSpace(nid)
+			hashVal = strings.TrimSpace(hashVal)
+			if nid == "" || hashVal == "" {
+				return nil
+			}
+			var sz int64
+			if rawSz, ok := raw[sizeKey].(float64); ok && rawSz > 0 {
+				sz = int64(rawSz)
+			}
+			_, regErr := svc.RegisterExternalObject(r.Context(), hashVal, sz, "image/jpeg", nid)
+			return regErr
+		}
+		if regErr := registerThumbExternal("thumb_sm_storage_node_id", "thumb_sm_size_bytes", req.ThumbSMHash); regErr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": regErr.Error()})
+			return
+		}
+		if regErr := registerThumbExternal("thumb_md_storage_node_id", "thumb_md_size_bytes", req.ThumbMDHash); regErr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": regErr.Error()})
+			return
+		}
 		enrichCommitRequestFromStorage(r.Context(), svc, &req)
 		asset, err := appSvc.CommitAsset(req)
 		if err != nil {
@@ -1116,6 +1138,17 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		// 未上传有效缩略图对象（或缩略图对象在存储节点中缺失）时，针对图片按需实时生成低分辨率缩略图
 		if (variant == "thumb_sm" || variant == "thumb_md") && !hasThumbBlob {
 			if serveGeneratedThumbnail(w, r, svc, asset, variant) {
+				return
+			}
+			// 若请求 thumb_md 但未能生成（如视频、HEIC 或 >24MB 原图），优先降级使用已存在的 thumb_sm，避免回退为整张原图/原视频
+			if variant == "thumb_md" && thumbSMHash != "" {
+				if _, ok := svc.GetObjectMeta(thumbSMHash); ok {
+					targetHash = thumbSMHash
+					hasThumbBlob = true
+				}
+			}
+			if !hasThumbBlob && strings.EqualFold(string(asset.MediaType), "video") {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "video thumbnail not available"})
 				return
 			}
 		}

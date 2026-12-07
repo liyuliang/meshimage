@@ -44,6 +44,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
   List<MediaAsset> _assets = [];
   UserProfile? _profile;
   bool _loading = false;
+  int _refreshRevision = 0;
   String? _error;
   bool _selectMode = false;
   final Set<int> _selectedIds = {};
@@ -276,6 +277,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
       if (!mounted) return;
       setState(() {
         _assets = assets;
+        _refreshRevision++;
         if (me != null) _profile = me;
       });
     } catch (e) {
@@ -777,11 +779,12 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                               fit: StackFit.expand,
                                               children: [
                                                 CachedMediaImage(
-                                                  cacheKey: '${widget.api.baseUrl}_asset_${cover.id}_thumb_md',
+                                                  cacheKey: cover.thumbCacheKey(widget.api.baseUrl, variant: 'thumb_md'),
                                                   url: widget.api.mediaUrl(cover.id, variant: 'thumb_md'),
                                                   headers: widget.api.authHeaders(),
                                                   fit: BoxFit.cover,
-                                                  customLoader: (cover.mediaType.toLowerCase() == 'video' && cover.thumbSmHash.isEmpty)
+                                                  refreshRevision: _refreshRevision,
+                                                  customLoader: (cover.mediaType.toLowerCase() == 'video' && cover.thumbSmHash.isEmpty && cover.thumbMdHash.isEmpty)
                                                       ? () => VideoThumbnailService.instance.getOrExtract(
                                                             api: widget.api,
                                                             userId: widget.userId,
@@ -938,10 +941,11 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                             child: Hero(
                                               tag: 'asset-${asset.id}',
                                               child: CachedMediaImage(
-                                                cacheKey: '${widget.api.baseUrl}_asset_${asset.id}_thumb_sm',
+                                                cacheKey: asset.thumbCacheKey(widget.api.baseUrl, variant: 'thumb_sm'),
                                                 url: widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
                                                 headers: widget.api.authHeaders(),
                                                 fit: BoxFit.cover,
+                                                refreshRevision: _refreshRevision,
                                                 customLoader: (asset.mediaType.toLowerCase() == 'video' && asset.thumbSmHash.isEmpty)
                                                     ? () => VideoThumbnailService.instance.getOrExtract(
                                                           api: widget.api,

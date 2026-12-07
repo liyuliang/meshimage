@@ -3,6 +3,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../services/api_client.dart';
+import '../services/local_thumb_helper.dart';
 import '../services/media_metadata.dart';
 import '../services/transfer_manager.dart';
 import '../theme/ios_theme.dart';
@@ -260,10 +261,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
         _cloudHashes.add(hash);
         queued++;
         final meta = await resolveAssetMetadata(item, bytes);
-        Uint8List? thumbBytes;
-        try {
-          thumbBytes = await item.thumbnailDataWithSize(const ThumbnailSize.square(360), quality: 80);
-        } catch (_) {}
+        final thumbs = await extractLocalThumbnails(item);
         final fname = item.title ?? (item.type == AssetType.video ? 'video_${item.id}.mp4' : 'photo_${item.id}.jpg');
         if (mounted) {
           setState(() => _status = '${IOSTheme.tr('已加入队列', 'Queued')} $queued / ${chosen.length}');
@@ -290,7 +288,8 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
           exif: meta.exif,
           albumGroup: meta.albumGroup,
           localPath: origFile?.path ?? '',
-          thumbBytes: thumbBytes,
+          thumbBytes: thumbs.thumbSm,
+          thumbMdBytes: thumbs.thumbMd,
         );
       }
       if (mounted) {

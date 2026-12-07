@@ -104,6 +104,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
 
   List<MediaAsset> _assets = [];
   bool _loading = false;
+  int _refreshRevision = 0;
   String? _error;
 
   @override
@@ -124,7 +125,10 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
         final cmp = b.displayTime.compareTo(a.displayTime);
         return cmp != 0 ? cmp : b.id.compareTo(a.id);
       });
-      setState(() => _assets = list);
+      setState(() {
+        _assets = list;
+        _refreshRevision++;
+      });
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
@@ -219,11 +223,12 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                             children: [
                               if (cover != null)
                                 CachedMediaImage(
-                                  cacheKey: '${widget.api.baseUrl}_asset_${cover.id}_thumb_md',
+                                  cacheKey: cover.thumbCacheKey(widget.api.baseUrl, variant: 'thumb_md'),
                                   url: widget.api.mediaUrl(cover.id, variant: 'thumb_md'),
                                   headers: widget.api.authHeaders(),
                                   fit: BoxFit.cover,
-                                  customLoader: (cover.mediaType.toLowerCase() == 'video' && cover.thumbSmHash.isEmpty)
+                                  refreshRevision: _refreshRevision,
+                                  customLoader: (cover.mediaType.toLowerCase() == 'video' && cover.thumbSmHash.isEmpty && cover.thumbMdHash.isEmpty)
                                       ? () => VideoThumbnailService.instance.getOrExtract(
                                             api: widget.api,
                                             userId: widget.userId,
@@ -582,7 +587,7 @@ class _SimilarGroupsScreenState extends State<_SimilarGroupsScreen> {
                                                       width: 92,
                                                       height: 92,
                                                       child: CachedMediaImage(
-                                                        cacheKey: '${widget.api.baseUrl}_asset_${a.id}_thumb_sm',
+                                                        cacheKey: a.thumbCacheKey(widget.api.baseUrl, variant: 'thumb_sm'),
                                                         url: widget.api.mediaUrl(a.id, variant: 'thumb_sm'),
                                                         headers: widget.api.authHeaders(),
                                                         fit: BoxFit.cover,
@@ -692,6 +697,7 @@ class _AlbumCategoryDetailScreen extends StatefulWidget {
 class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> {
   late List<MediaAsset> _items;
   bool _loading = false;
+  int _refreshRevision = 0;
   bool _selectMode = false;
   final Set<int> _selectedIds = {};
 
@@ -712,6 +718,7 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
       if (!mounted) return;
       setState(() {
         _items = all.where((a) => a.matchesAlbumCategory(widget.category.key)).toList();
+        _refreshRevision++;
       });
       await widget.onMutated();
     } finally {
@@ -1068,10 +1075,11 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
               fit: StackFit.expand,
               children: [
                 CachedMediaImage(
-                  cacheKey: '${widget.api.baseUrl}_asset_${asset.id}_thumb_sm',
+                  cacheKey: asset.thumbCacheKey(widget.api.baseUrl, variant: 'thumb_sm'),
                   url: widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
                   headers: widget.api.authHeaders(),
                   fit: BoxFit.cover,
+                  refreshRevision: _refreshRevision,
                   customLoader: (asset.mediaType.toLowerCase() == 'video' && asset.thumbSmHash.isEmpty)
                       ? () => VideoThumbnailService.instance.getOrExtract(
                             api: widget.api,

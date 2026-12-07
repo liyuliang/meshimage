@@ -302,11 +302,11 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
         alignment: Alignment.center,
         children: [
           CachedMediaImage(
-            cacheKey: '${widget.api.baseUrl}_asset_${_asset.id}_thumb_md',
+            cacheKey: _asset.thumbCacheKey(widget.api.baseUrl, variant: 'thumb_md'),
             url: widget.api.mediaUrl(_asset.id, variant: 'thumb_md'),
             headers: widget.api.authHeaders(),
             fit: BoxFit.contain,
-            customLoader: (_isVideo && _asset.thumbSmHash.isEmpty)
+            customLoader: (_isVideo && _asset.thumbSmHash.isEmpty && _asset.thumbMdHash.isEmpty)
                 ? () => VideoThumbnailService.instance.getOrExtract(
                       api: widget.api,
                       userId: widget.userId,
@@ -356,11 +356,13 @@ class _AssetViewerScreenState extends State<AssetViewerScreen> {
     final variant = (isVid || item.isArchivePendingRestore) ? 'thumb_md' : 'original';
     final isCurrent = idx == _currentIndex;
     final img = CachedMediaImage(
-      cacheKey: '${widget.api.baseUrl}_asset_${item.id}_$variant',
+      cacheKey: variant == 'thumb_md'
+          ? item.thumbCacheKey(widget.api.baseUrl, variant: 'thumb_md')
+          : '${widget.api.baseUrl}_asset_${item.id}_$variant',
       url: widget.api.mediaUrl(item.id, variant: variant),
       headers: widget.api.authHeaders(),
       fit: BoxFit.contain,
-      customLoader: (isVid && item.thumbSmHash.isEmpty)
+      customLoader: (isVid && item.thumbSmHash.isEmpty && item.thumbMdHash.isEmpty)
           ? () => VideoThumbnailService.instance.getOrExtract(
                 api: widget.api,
                 userId: widget.userId,

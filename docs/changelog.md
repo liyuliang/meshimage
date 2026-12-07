@@ -4,6 +4,41 @@
 
 ---
 
+## 2026-12-07（APK 客户端双档缩略图上传持久化与展示缓存可靠性修复）
+
+- **改动范围**：
+  - `clients/mobile/lib/services/local_thumb_helper.dart`（新增）
+  - `clients/mobile/lib/services/transfer_manager.dart`
+  - `clients/mobile/lib/screens/backup_screen.dart`
+  - `clients/mobile/lib/screens/local_picker_screen.dart`
+  - `clients/mobile/lib/services/api_client.dart`
+  - `clients/mobile/lib/services/media_cache.dart`
+  - `clients/mobile/lib/services/video_thumb_service.dart`
+  - `clients/mobile/lib/widgets/cached_media_image.dart`
+  - `clients/mobile/lib/screens/gallery_screen.dart`
+  - `clients/mobile/lib/screens/albums_screen.dart`
+  - `clients/mobile/lib/screens/asset_viewer_screen.dart`
+  - `clients/mobile/test/api_client_test.dart`
+  - `server/internal/gateway/native/router.go`
+  - `server/internal/gateway/native/router_test.go`
+- **根因定位与核心实现说明**：
+  1. **客户端双档缩略图提取与持久化上传**：
+     - 新增 `local_thumb_helper.dart`（`extractLocalThumbnails`），在 `BackupScreen` 与 `LocalPickerScreen` 入队上传前统一提取 `thumb_sm`（360px）和 `thumb_md`（960px）两档缩略图。
+     - `TransferTask` 新增 `localThumbSmPath` / `localThumbMdPath` 持久化字段，将待上传缩略图写入临时目录并在完成后自动清理，同时增加上传并发限制（最多 3 路）与本地可读文件释放内存机制，避免暂停/重启丢缩略图与批量备份内存暴涨。
+     - `_uploadThumbnailBlob` 增加自动重试（最多 2 次），并与 `uploadInit` 直传模式对齐（支持直传 OSS/S3 后在 `commit` 携带 `thumb_sm_storage_node_id` / `thumb_md_storage_node_id` 注册外部对象，失败则自动回退分片中转上传）。
+  2. **服务端 `thumb_md` 降级与视频流误回退防护（`server/internal/gateway/native/router.go`）**：
+     - `POST /app/v1/backup/commit` 支持注册直传上传的 `thumb_sm` / `thumb_md` 外部对象元数据。
+     - `GET /media/v1/assets/{id}/{variant}` 在请求 `thumb_md` 但缺失对应对象且实时生成失败（如视频、HEIC 或 >24MB 原图）时，优先降级返回已有的 `thumb_sm`；若为视频且无任何缩略图对象，返回 `404` JSON 而非把整段 MP4 原视频当作缩略图下发。
+  3. **移动端缩略图缓存隔离、并发限流与刷新恢复**：
+     - `MediaAsset.thumbCacheKey` 将 `thumb_sm_hash` / `thumb_md_hash` 纳入缓存键版本，云端补全封面后自动失效旧缓存。
+     - `MediaCacheService.getOrFetch` 增加最多 6 路并发限流与同 Key 请求去重，并校验缩略图响应 `Content-Type`（拒绝 `video/*` 等非图片）与魔数/体积上限（`<= 12MB`），自动清理已毒化的无效磁盘缓存。
+     - `CachedMediaImage` 新增 `refreshRevision` 修复重试耗尽后下拉刷新卡死在 `_failed` 态的缺陷，并在 `Image.memory` 解码失败时自动驱逐损坏缓存；图库、相册与查看器同步接入。
+- **测试与验证结果**：
+  - `cd server && go test -count=1 ./...`：全量服务端单元测试通过（`router_test.go` 新增视频 `thumb_md -> thumb_sm` 降级与无封面视频 `404` 回归用例）。
+  - `cd clients/mobile && flutter analyze --no-pub && flutter test`：静态分析无错误，19 项单元测试全部通过（含 `MediaAsset.thumbCacheKey`、`MediaCacheService` 防毒化自愈、`TransferManager` 重启续传双档缩略图 3 项新增测试）。
+
+---
+
 ## 2026-12-03（修复 PostgreSQL `CHAR(64)` 空格填充导致的缩略图 404 与回退兜底）
 
 - **改动范围**：

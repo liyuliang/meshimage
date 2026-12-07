@@ -13,6 +13,7 @@ class CachedMediaImage extends StatefulWidget {
   final BoxFit fit;
   final Widget Function(BuildContext context)? errorBuilder;
   final int maxRetries;
+  final int refreshRevision;
   final Future<Uint8List?> Function()? customLoader;
 
   const CachedMediaImage({
@@ -23,6 +24,7 @@ class CachedMediaImage extends StatefulWidget {
     this.fit = BoxFit.cover,
     this.errorBuilder,
     this.maxRetries = 2,
+    this.refreshRevision = 0,
     this.customLoader,
   });
 
@@ -57,9 +59,12 @@ class _CachedMediaImageState extends State<CachedMediaImage> {
       _failed = false;
       _retryCount = 0;
       _load();
-    } else if (_failed && _retryCount == 0) {
-      // Widget was rebuilt (e.g. pull-to-refresh) while in failed state:
-      // reset and retry once to recover from transient errors.
+    } else if (_failed &&
+        (oldWidget.refreshRevision != widget.refreshRevision ||
+            (oldWidget.customLoader == null) != (widget.customLoader == null))) {
+      // Parent triggered refresh (e.g. pull-to-refresh) or loader changed while in failed state:
+      // reset retries and recover from transient errors.
+      _retryTimer?.cancel();
       _failed = false;
       _retryCount = 0;
       _load(evictFirst: true);
@@ -149,6 +154,7 @@ class _CachedMediaImageState extends State<CachedMediaImage> {
       fit: widget.fit,
       gaplessPlayback: true,
       errorBuilder: (_, __, ___) {
+        unawaited(MediaCacheService.instance.evict(widget.cacheKey));
         if (widget.errorBuilder != null) return widget.errorBuilder!(context);
         return Container(
           color: IOSTheme.bgElev,
