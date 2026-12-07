@@ -1,18 +1,18 @@
-# Personal cost / deployment notes (excluded from remote repo)
+
+bin/
+config.yaml
 cost.me.md
 docs/cost.me.md
-
-# Local mock node data directories
-mock/*/data/
-server/data/
+.DS_Store
 .env
 *.env.local
-config.yaml
+.idea/
+# Local mock node data directories
 *.local.yaml
-bin/
-
+mock/*/data/
+nul
 # OS / Editor
-.DS_Store
+# Personal cost / deployment notes (excluded from remote repo)
+server/data/
 Thumbs.db
 .vscode/
-.idea/

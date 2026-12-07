@@ -26,6 +26,12 @@
      - `_attachThumbnailsAndCommit()` 在提交前将 motion video 作为独立 storage object 分片上传（含 batchCheck 去重），并将其 sha256 写入 `commitPayload['paired_video_hash']`。
   3. **上传入口联动**（`backup_screen.dart` / `local_picker_screen.dart`）：
      - 在 `resolveAssetMetadata()` 之后检查 `meta.isLivePhoto`，如为 true 则调用 `extractMotionVideoBytes()` 提取视频字节并传入 `enqueueUpload(motionVideoBytes: ...)`。
+- **增强补丁（同日）**：
+  - 增加 XMP 元数据检测：解析 `GCamera:MicroVideoOffset`（Google Pixel）、`MotionPhoto=1` / `MicroVideo=1`（Samsung 等）标记
+  - 增加反向 EOI 扫描：从文件末尾向前查找 JPEG EOI（`0xFF 0xD9`）后紧跟的 ISOBMFF 数据（`mdat`/`moov`/`free`）
+  - 优化：复用初次 `_parseJpegMetadata()` 结果避免三重解析 JPEG 头
+  - `_ParsedJpeg` 新增 `isMotionPhoto` / `motionVideoOffset` 字段
+  - 检测阈值从 4096 降低到 1024 字节
 - **测试与验证**：
   - `make test-server` — 全量通过（含 router_test.go 新增用例）
   - `make test-desktop` — 全量通过
