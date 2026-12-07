@@ -771,4 +771,63 @@ void main() {
     expect(asset.thumbMdHash, '');
     expect(asset.isLivePhoto, false);
   });
+
+  test('TransferManager download saves image and video to system gallery', () async {
+    SharedPreferences.setMockInitialValues({});
+    final tmpDl = await Directory.systemTemp.createTemp('meshimage_dl_gallery_');
+    final savedCalls = <({String path, bool isVideo, String title})>[];
+    final imgBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]);
+    final vidBytes = Uint8List.fromList([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]);
+
+    final mock = MockClient((req) async {
+      if (req.url.path == '/media/v1/assets/501/original') {
+        return http.Response.bytes(imgBytes, 200);
+      }
+      if (req.url.path == '/media/v1/assets/502/original') {
+        return http.Response.bytes(vidBytes, 200);
+      }
+      return http.Response('not found', 404);
+    });
+
+    final api = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', token: 'tok', client: mock);
+    final mgr = TransferManager.createForTest(
+      downloadDir: tmpDl,
+      saveToGallery: (filePath, {required bool isVideo, required String title}) async {
+        savedCalls.add((path: filePath, isVideo: isVideo, title: title));
+        return true;
+      },
+    );
+
+    final imgAsset = MediaAsset.fromJson({
+      'id': 501,
+      'original_filename': 'pic_501.jpg',
+      'media_type': 'photo',
+      'mime_type': 'image/jpeg',
+      'size_bytes': imgBytes.length,
+    });
+    final vidAsset = MediaAsset.fromJson({
+      'id': 502,
+      'original_filename': 'clip_502.mp4',
+      'media_type': 'video',
+      'mime_type': 'video/mp4',
+      'size_bytes': vidBytes.length,
+    });
+
+    final t1 = await mgr.enqueueDownload(api: api, asset: imgAsset, autoStart: false);
+    await mgr.resumeTask(t1.id, api);
+    final t2 = await mgr.enqueueDownload(api: api, asset: vidAsset, autoStart: false);
+    await mgr.resumeTask(t2.id, api);
+
+    expect(t1.status, TransferStatus.completed);
+    expect(t1.error, isEmpty);
+    expect(t2.status, TransferStatus.completed);
+    expect(t2.error, isEmpty);
+    expect(savedCalls.length, 2);
+    expect(savedCalls[0].isVideo, false);
+    expect(savedCalls[0].title, 'pic_501.jpg');
+    expect(savedCalls[1].isVideo, true);
+    expect(savedCalls[1].title, 'clip_502.mp4');
+
+    await tmpDl.delete(recursive: true);
+  });
 }

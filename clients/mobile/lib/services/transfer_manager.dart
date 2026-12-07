@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api_client.dart';
 import 'media_cache.dart';
@@ -139,14 +140,17 @@ class TransferTask {
   }
 }
 
+typedef SaveToGalleryFn = Future<bool> Function(String filePath, {required bool isVideo, required String title});
+
 /// Persistent resumable upload & download manager backed by HTTP Range & server chunks.
 class TransferManager extends ChangeNotifier {
   TransferManager._();
   static final TransferManager instance = TransferManager._();
 
-  static TransferManager createForTest({Directory? downloadDir}) {
+  static TransferManager createForTest({Directory? downloadDir, SaveToGalleryFn? saveToGallery}) {
     final mgr = TransferManager._();
     mgr._overrideDownloadDir = downloadDir;
+    mgr._saveToGalleryOverride = saveToGallery;
     return mgr;
   }
 
@@ -159,6 +163,7 @@ class TransferManager extends ChangeNotifier {
   final Map<String, String> _downloadedHashes = {};
   bool _initialized = false;
   Directory? _overrideDownloadDir;
+  SaveToGalleryFn? _saveToGalleryOverride;
   MeshImageApiClient? _boundApi;
   final Map<String, bool> _pauseFlags = {};
   int _uploadRunning = 0;
@@ -523,6 +528,10 @@ class TransferManager extends ChangeNotifier {
         localPath: targetPath,
         status: TransferStatus.completed,
       );
+      final saved = await _saveDownloadedToGallery(reusedTask, targetPath);
+      if (!saved) {
+        reusedTask.error = '已下载，但保存到系统相册失败（请检查相册权限）';
+      }
       _tasks.insert(0, reusedTask);
       notifyListeners();
       await _persist();
@@ -913,6 +922,69 @@ class TransferManager extends ChangeNotifier {
     }
   }
 
+  bool _isVideoTransfer(TransferTask task) {
+    final mime = task.mimeType.toLowerCase();
+    if (mime.startsWith('video/')) return true;
+    final lower = task.filename.toLowerCase();
+    return lower.endsWith('.mp4') ||
+        lower.endsWith('.mov') ||
+        lower.endsWith('.m4v') ||
+        lower.endsWith('.avi') ||
+        lower.endsWith('.mkv') ||
+        lower.endsWith('.webm') ||
+        lower.endsWith('.3gp');
+  }
+
+  Future<bool> _saveDownloadedToGallery(TransferTask task, String filePath) async {
+    final isVideo = _isVideoTransfer(task);
+    if (_saveToGalleryOverride != null) {
+      return _saveToGalleryOverride!(filePath, isVideo: isVideo, title: task.filename);
+    }
+    if (_overrideDownloadDir != null) return true;
+    if (!Platform.isAndroid && !Platform.isIOS) return true;
+    try {
+      final perm = await PhotoManager.requestPermissionExtend(
+        requestOption: const PermissionRequestOption(
+          androidPermission: AndroidPermission(
+            type: RequestType.common,
+            mediaLocation: true,
+          ),
+        ),
+      );
+      if (!perm.hasAccess) return false;
+      final AssetEntity? saved = isVideo
+          ? await PhotoManager.editor.saveVideo(
+              File(filePath),
+              title: task.filename,
+              relativePath: 'Movies/MyPhoto',
+            )
+          : await PhotoManager.editor.saveImageWithPath(
+              filePath,
+              title: task.filename,
+              relativePath: 'Pictures/MyPhoto',
+            );
+      return saved != null;
+    } catch (e) {
+      debugPrint('Save to gallery failed: $e');
+      return false;
+    }
+  }
+
+  Future<void> _finalizeDownload(TransferTask task, String targetPath) async {
+    if (task.objectHash.isNotEmpty) {
+      _downloadedHashes[task.objectHash] = targetPath;
+    }
+    final saved = await _saveDownloadedToGallery(task, targetPath);
+    final actualLen = task.totalBytes > 0 ? task.totalBytes : await File(targetPath).length();
+    task.transferredBytes = actualLen;
+    task.status = TransferStatus.completed;
+    task.error = saved ? '' : '已下载，但保存到系统相册失败（请检查相册权限）';
+    task.speedBytesPerSec = 0;
+    task.updatedAt = DateTime.now();
+    notifyListeners();
+    await _persist();
+  }
+
   Future<void> _runDownloadTask(MeshImageApiClient api, TransferTask task) async {
     _boundApi = api;
     _pauseFlags[task.id] = false;
@@ -926,6 +998,11 @@ class TransferManager extends ChangeNotifier {
       final dlDir = await _resolveDownloadDir();
       final targetPath = task.localPath.isNotEmpty ? task.localPath : '${dlDir.path}/${task.filename}';
       task.localPath = targetPath;
+      final targetFile = File(targetPath);
+      if (await targetFile.exists() && task.totalBytes > 0 && await targetFile.length() >= task.totalBytes) {
+        await _finalizeDownload(task, targetPath);
+        return;
+      }
       final partFile = File('$targetPath.part');
       var offset = 0;
       if (await partFile.exists()) {
@@ -933,11 +1010,7 @@ class TransferManager extends ChangeNotifier {
       }
       if (task.totalBytes > 0 && offset >= task.totalBytes) {
         await partFile.rename(targetPath);
-        task.transferredBytes = task.totalBytes;
-        task.status = TransferStatus.completed;
-        task.speedBytesPerSec = 0;
-        notifyListeners();
-        await _persist();
+        await _finalizeDownload(task, targetPath);
         return;
       }
 
@@ -991,14 +1064,7 @@ class TransferManager extends ChangeNotifier {
       raf = null;
 
       await partFile.rename(targetPath);
-      if (task.objectHash.isNotEmpty) {
-        _downloadedHashes[task.objectHash] = targetPath;
-      }
-      task.status = TransferStatus.completed;
-      task.speedBytesPerSec = 0;
-      task.updatedAt = DateTime.now();
-      notifyListeners();
-      await _persist();
+      await _finalizeDownload(task, targetPath);
     } catch (e) {
       try {
         await raf?.close();

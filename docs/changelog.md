@@ -4,6 +4,23 @@
 
 ---
 
+## 2026-12-07（APK 下载完成后自动保存至手机系统相册）
+
+- **改动范围**：
+  - `clients/mobile/lib/services/transfer_manager.dart`
+  - `clients/mobile/android/app/src/main/AndroidManifest.xml`
+  - `clients/mobile/test/api_client_test.dart`
+- **根因定位**：
+  - `_runDownloadTask()` 仅将文件下载重命名为本地缓存路径（Android 10+ 分区存储下 `/storage/emulated/0/Download/MyPhoto` 不可直接创建，会静默回退到 `Directory.systemTemp/myphoto_downloads` 应用私有缓存），且未调用系统 `MediaStore` / 相册保存接口，导致系统相册无法扫描到已下载照片/视频。
+- **核心实现说明**：
+  - 在 `TransferManager` 新增 `_saveDownloadedToGallery()` 与 `_finalizeDownload()`：下载完成（含断点续传完成、命中本地去重复用）后，通过 `PhotoManager.requestPermissionExtend()` 校验权限并分别调用 `PhotoManager.editor.saveImageWithPath(..., relativePath: 'Pictures/MyPhoto')` 与 `PhotoManager.editor.saveVideo(..., relativePath: 'Movies/MyPhoto')` 写入系统相册；保存失败时在任务中保留明确权限提示。
+  - 在 `AndroidManifest.xml` 补充 `WRITE_EXTERNAL_STORAGE`（`maxSdkVersion="29"`）兼容 Android 9 及以下设备。
+  - 在 `api_client_test.dart` 新增下载完成后保存图片/视频到系统相册的单元测试（通过 `createForTest(saveToGallery: ...)` hook 验证）。
+- **测试与验证**：
+  - 本机未安装 Flutter SDK，`flutter test` 待推送触发 GitHub Actions CI 后由 CI 执行验证。
+
+---
+
 ## 2026-12-07（移动端/Web 端空格填充哈希 `.trim()` 兜底与控制面镜像同步）
 
 - **改动范围**：
