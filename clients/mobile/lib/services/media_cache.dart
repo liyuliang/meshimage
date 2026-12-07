@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
@@ -28,7 +29,12 @@ class MediaCacheService {
   final LinkedHashMap<String, Uint8List> _memCache = LinkedHashMap<String, Uint8List>();
   static const int _maxMemItems = 80;
   static const int _maxMemBytes = 32 * 1024 * 1024;
+  static const int _maxThumbBytes = 12 * 1024 * 1024;
+  static const int maxConcurrentFetches = 6;
   int _currentMemBytes = 0;
+  int _runningFetches = 0;
+  final Queue<Completer<void>> _fetchWaitQueue = Queue<Completer<void>>();
+  final Map<String, Future<Uint8List?>> _inFlightFetches = {};
 
   MediaCacheService({Directory? cacheDir, http.Client? client})
       : _overrideDir = cacheDir,
@@ -104,6 +110,50 @@ class MediaCacheService {
     }
   }
 
+  static bool _isThumbKey(String cacheKey) => cacheKey.contains('_thumb_');
+
+  static bool isDecodableImageBytes(Uint8List bytes) {
+    if (bytes.length < 4) return false;
+    // JPEG: FF D8 FF
+    if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) return true;
+    // PNG: 89 50 4E 47
+    if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47) return true;
+    // GIF: 47 49 46 38
+    if (bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38) return true;
+    // BMP: 42 4D
+    if (bytes[0] == 0x42 && bytes[1] == 0x4D) return true;
+    // WebP: RIFF....WEBP
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return true;
+    }
+    return false;
+  }
+
+  Future<T> _withConcurrencyLimit<T>(Future<T> Function() fn) async {
+    if (_runningFetches >= maxConcurrentFetches) {
+      final gate = Completer<void>();
+      _fetchWaitQueue.addLast(gate);
+      await gate.future;
+    }
+    _runningFetches++;
+    try {
+      return await fn();
+    } finally {
+      _runningFetches--;
+      if (_fetchWaitQueue.isNotEmpty) {
+        _fetchWaitQueue.removeFirst().complete();
+      }
+    }
+  }
+
   Future<Uint8List?> getOrFetch(
     String cacheKey,
     String url, {
@@ -114,43 +164,74 @@ class MediaCacheService {
       return mem;
     }
 
+    final isThumb = _isThumbKey(cacheKey);
     final dir = await resolveDir();
     final file = File('${dir.path}${Platform.pathSeparator}${_fileNameForKey(cacheKey)}');
     if (file.existsSync()) {
       try {
         final diskBytes = await file.readAsBytes();
         if (diskBytes.isNotEmpty) {
-          _putMem(cacheKey, diskBytes);
-          return diskBytes;
+          if (!isThumb || (diskBytes.length <= _maxThumbBytes && isDecodableImageBytes(diskBytes))) {
+            _putMem(cacheKey, diskBytes);
+            return diskBytes;
+          }
+          // Self-heal poisoned thumbnail cache entries (e.g. cached video/HEIC bytes)
+          await file.delete();
         }
       } catch (_) {}
     }
 
-    final res = await _http
-        .get(Uri.parse(url), headers: headers)
-        .timeout(const Duration(seconds: 20));
-    if (res.statusCode < 200 || res.statusCode >= 300 || res.bodyBytes.isEmpty) {
-      throw Exception('HTTP ${res.statusCode}');
-    }
+    final existing = _inFlightFetches[cacheKey];
+    if (existing != null) return existing;
 
-    final contentType = (res.headers['content-type'] ?? '').toLowerCase();
-    if (contentType.contains('application/json') || contentType.contains('text/html')) {
-      throw Exception('Unexpected content-type: $contentType');
-    }
+    final fetchFuture = _withConcurrencyLimit<Uint8List?>(() async {
+      final res = await _http
+          .get(Uri.parse(url), headers: headers)
+          .timeout(const Duration(seconds: 20));
+      if (res.statusCode < 200 || res.statusCode >= 300 || res.bodyBytes.isEmpty) {
+        throw Exception('HTTP ${res.statusCode}');
+      }
 
-    final bytes = res.bodyBytes;
-    try {
-      final tmp = File('${file.path}.tmp');
-      await tmp.writeAsBytes(bytes, flush: true);
-      await tmp.rename(file.path);
-    } catch (_) {
+      final contentType = (res.headers['content-type'] ?? '').toLowerCase();
+      if (contentType.contains('application/json') ||
+          contentType.contains('text/') ||
+          contentType.contains('application/xml') ||
+          (isThumb && (contentType.startsWith('video/') || contentType.startsWith('audio/')))) {
+        throw Exception('Unexpected content-type: $contentType');
+      }
+
+      final bytes = res.bodyBytes;
+      if (isThumb) {
+        if (bytes.length > _maxThumbBytes) {
+          throw Exception('Thumbnail payload too large: ${bytes.length}');
+        }
+        if (!isDecodableImageBytes(bytes)) {
+          throw Exception('Unsupported thumbnail image format');
+        }
+      }
+
       try {
-        await file.writeAsBytes(bytes, flush: true);
-      } catch (_) {}
+        final tmp = File('${file.path}.tmp');
+        await tmp.writeAsBytes(bytes, flush: true);
+        await tmp.rename(file.path);
+      } catch (_) {
+        try {
+          await file.writeAsBytes(bytes, flush: true);
+        } catch (_) {}
+      }
+      _putMem(cacheKey, bytes);
+      revision.value++;
+      return bytes;
+    });
+
+    _inFlightFetches[cacheKey] = fetchFuture;
+    try {
+      return await fetchFuture;
+    } finally {
+      if (identical(_inFlightFetches[cacheKey], fetchFuture)) {
+        _inFlightFetches.remove(cacheKey);
+      }
     }
-    _putMem(cacheKey, bytes);
-    revision.value++;
-    return bytes;
   }
 
   /// Remove a specific cache entry (memory + disk) so the next getOrFetch re-downloads it.

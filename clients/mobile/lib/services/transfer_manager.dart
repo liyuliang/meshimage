@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -29,6 +30,8 @@ class TransferTask {
   String objectHash;
   String mimeType;
   String localPath;
+  String localThumbSmPath;
+  String localThumbMdPath;
   TransferStatus status;
   double speedBytesPerSec;
   String error;
@@ -37,7 +40,8 @@ class TransferTask {
 
   // Ephemeral in-memory bytes for active upload session (with localPath fallback).
   Uint8List? _memoryBytes;
-  Uint8List? _memoryThumbBytes;
+  Uint8List? _memoryThumbSmBytes;
+  Uint8List? _memoryThumbMdBytes;
 
   TransferTask({
     required this.id,
@@ -54,6 +58,8 @@ class TransferTask {
     this.objectHash = '',
     this.mimeType = 'application/octet-stream',
     this.localPath = '',
+    this.localThumbSmPath = '',
+    this.localThumbMdPath = '',
     this.status = TransferStatus.queued,
     this.speedBytesPerSec = 0,
     this.error = '',
@@ -61,11 +67,13 @@ class TransferTask {
     Map<String, dynamic>? commitMetadata,
     Uint8List? memoryBytes,
     Uint8List? memoryThumbBytes,
+    Uint8List? memoryThumbMdBytes,
   })  : uploadedChunks = uploadedChunks ?? <int>{},
         updatedAt = updatedAt ?? DateTime.now(),
         commitMetadata = commitMetadata ?? <String, dynamic>{},
         _memoryBytes = memoryBytes,
-        _memoryThumbBytes = memoryThumbBytes;
+        _memoryThumbSmBytes = memoryThumbBytes,
+        _memoryThumbMdBytes = memoryThumbMdBytes;
 
   double get progress =>
       totalBytes <= 0 ? (status == TransferStatus.completed ? 1.0 : 0.0) : (transferredBytes / totalBytes).clamp(0.0, 1.0);
@@ -85,6 +93,8 @@ class TransferTask {
         'object_hash': objectHash,
         'mime_type': mimeType,
         'local_path': localPath,
+        'local_thumb_sm_path': localThumbSmPath,
+        'local_thumb_md_path': localThumbMdPath,
         'status': status.name,
         'error': error,
         'updated_at': updatedAt.toIso8601String(),
@@ -116,6 +126,8 @@ class TransferTask {
       objectHash: (json['object_hash'] ?? '').toString(),
       mimeType: (json['mime_type'] ?? 'application/octet-stream').toString(),
       localPath: (json['local_path'] ?? '').toString(),
+      localThumbSmPath: (json['local_thumb_sm_path'] ?? '').toString(),
+      localThumbMdPath: (json['local_thumb_md_path'] ?? '').toString(),
       status: st,
       error: (json['error'] ?? '').toString(),
       updatedAt: DateTime.tryParse((json['updated_at'] ?? '').toString()) ?? DateTime.now(),
@@ -138,6 +150,7 @@ class TransferManager extends ChangeNotifier {
   static const _prefsKey = 'myphoto_transfer_tasks_v1';
   static const _dlHashPrefsKey = 'myphoto_dl_hashes_v1';
   static const int defaultChunkSize = 512 * 1024; // 512 KB
+  static const int maxConcurrentUploads = 3;
 
   final List<TransferTask> _tasks = [];
   final Map<String, String> _downloadedHashes = {};
@@ -145,6 +158,8 @@ class TransferManager extends ChangeNotifier {
   Directory? _overrideDownloadDir;
   MeshImageApiClient? _boundApi;
   final Map<String, bool> _pauseFlags = {};
+  int _uploadRunning = 0;
+  final Queue<Completer<void>> _uploadWaitQueue = Queue<Completer<void>>();
   VoidCallback? onAnyUploadCompleted;
 
   List<TransferTask> get tasks => List.unmodifiable(_tasks);
@@ -303,6 +318,9 @@ class TransferManager extends ChangeNotifier {
     String albumGroup = '',
     String localPath = '',
     Uint8List? thumbBytes,
+    Uint8List? thumbMdBytes,
+    String localThumbSmPath = '',
+    String localThumbMdPath = '',
     int chunkSize = defaultChunkSize,
     bool autoStart = true,
   }) async {
@@ -362,8 +380,29 @@ class TransferManager extends ChangeNotifier {
 
     final effChunkSize = chunkSize > 0 ? chunkSize : defaultChunkSize;
     final totalChunks = bytes.isEmpty ? 1 : ((bytes.length + effChunkSize - 1) ~/ effChunkSize);
+    final taskId = 'up_${DateTime.now().microsecondsSinceEpoch}_${hash.substring(0, 8)}';
+
+    var effThumbSmPath = localThumbSmPath;
+    if (effThumbSmPath.isEmpty && thumbBytes != null && thumbBytes.isNotEmpty) {
+      effThumbSmPath = await _persistTempThumb('${taskId}_sm.jpg', thumbBytes);
+    }
+    var effThumbMdPath = localThumbMdPath;
+    if (effThumbMdPath.isEmpty && thumbMdBytes != null && thumbMdBytes.isNotEmpty) {
+      effThumbMdPath = await _persistTempThumb('${taskId}_md.jpg', thumbMdBytes);
+    }
+
+    // Avoid keeping large full-file byte buffers in RAM when a readable local file exists.
+    Uint8List? memBytes = bytes;
+    if (localPath.isNotEmpty) {
+      try {
+        if (await File(localPath).exists()) {
+          memBytes = null;
+        }
+      } catch (_) {}
+    }
+
     final task = TransferTask(
-      id: 'up_${DateTime.now().microsecondsSinceEpoch}_${hash.substring(0, 8)}',
+      id: taskId,
       direction: TransferDirection.upload,
       filename: filename,
       userId: userId,
@@ -373,9 +412,12 @@ class TransferManager extends ChangeNotifier {
       objectHash: hash,
       mimeType: effectiveMime,
       localPath: localPath,
+      localThumbSmPath: effThumbSmPath,
+      localThumbMdPath: effThumbMdPath,
       commitMetadata: commitMeta,
-      memoryBytes: bytes,
+      memoryBytes: memBytes,
       memoryThumbBytes: thumbBytes,
+      memoryThumbMdBytes: thumbMdBytes,
     );
     _tasks.insert(0, task);
     notifyListeners();
@@ -384,6 +426,56 @@ class TransferManager extends ChangeNotifier {
       unawaited(_runUploadTask(api, task));
     }
     return task;
+  }
+
+  Future<Directory> _resolveThumbTempDir() async {
+    final base = _overrideDownloadDir ?? Directory.systemTemp;
+    final dir = Directory('${base.path}/myphoto_upload_thumbs');
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  Future<String> _persistTempThumb(String fileName, Uint8List data) async {
+    try {
+      final dir = await _resolveThumbTempDir();
+      final f = File('${dir.path}/$fileName');
+      await f.writeAsBytes(data, flush: true);
+      return f.path;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<void> _cleanupTaskTempThumbs(TransferTask task) async {
+    task._memoryThumbSmBytes = null;
+    task._memoryThumbMdBytes = null;
+    for (final p in [task.localThumbSmPath, task.localThumbMdPath]) {
+      if (p.isNotEmpty && p.contains('myphoto_upload_thumbs')) {
+        try {
+          final f = File(p);
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<T> _withUploadConcurrencyLimit<T>(Future<T> Function() fn) async {
+    if (_uploadRunning >= maxConcurrentUploads) {
+      final gate = Completer<void>();
+      _uploadWaitQueue.addLast(gate);
+      await gate.future;
+    }
+    _uploadRunning++;
+    try {
+      return await fn();
+    } finally {
+      _uploadRunning--;
+      if (_uploadWaitQueue.isNotEmpty) {
+        _uploadWaitQueue.removeFirst().complete();
+      }
+    }
   }
 
   /// Enqueues and starts a resumable Range download task (or reuses verified local copy).
@@ -480,13 +572,21 @@ class TransferManager extends ChangeNotifier {
 
   Future<void> removeTask(String id) async {
     _pauseFlags[id] = true;
+    final removing = _tasks.where((t) => t.id == id).toList();
     _tasks.removeWhere((t) => t.id == id);
+    for (final t in removing) {
+      unawaited(_cleanupTaskTempThumbs(t));
+    }
     notifyListeners();
     await _persist();
   }
 
   Future<void> clearCompleted() async {
+    final completed = _tasks.where((t) => t.status == TransferStatus.completed).toList();
     _tasks.removeWhere((t) => t.status == TransferStatus.completed);
+    for (final t in completed) {
+      unawaited(_cleanupTaskTempThumbs(t));
+    }
     notifyListeners();
     await _persist();
   }
@@ -502,12 +602,62 @@ class TransferManager extends ChangeNotifier {
     }
   }
 
-  Future<String?> _uploadThumbnailBlob(MeshImageApiClient api, int userId, Uint8List? thumbBytes) async {
+  Future<Uint8List?> _loadThumbBytes(Uint8List? memBytes, String localThumbPath) async {
+    if (memBytes != null && memBytes.isNotEmpty) return memBytes;
+    if (localThumbPath.isNotEmpty) {
+      try {
+        final f = File(localThumbPath);
+        if (await f.exists()) {
+          final disk = await f.readAsBytes();
+          if (disk.isNotEmpty) return disk;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  Future<({String hash, String storageNodeId, int sizeBytes})?> _uploadThumbnailBlob(
+    MeshImageApiClient api,
+    int userId,
+    Uint8List? memBytes,
+    String localThumbPath,
+  ) async {
+    final thumbBytes = await _loadThumbBytes(memBytes, localThumbPath);
     if (thumbBytes == null || thumbBytes.isEmpty) return null;
-    try {
-      final tHash = sha256.convert(thumbBytes).toString();
-      final ex = await api.batchCheck([tHash]);
-      if (!ex.contains(tHash)) {
+    final tHash = sha256.convert(thumbBytes).toString();
+
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final ex = await api.batchCheck([tHash]);
+        if (ex.contains(tHash)) {
+          return (hash: tHash, storageNodeId: '', sizeBytes: thumbBytes.length);
+        }
+
+        // Align with main upload mode: try direct OSS/S3 presigned upload if enabled, else relay chunks.
+        try {
+          final initData = await api.uploadInit(
+            hash: tHash,
+            contentType: 'image/jpeg',
+            sizeBytes: thumbBytes.length,
+          );
+          if (initData['direct_upload'] == true && (initData['upload_url'] as String? ?? '').isNotEmpty) {
+            final uploadUrl = initData['upload_url'] as String;
+            final targetNodeId = (initData['target_node_id'] ?? '').toString();
+            final rawHdrs = (initData['upload_headers'] as Map?) ?? {};
+            final directHdrs = <String, String>{};
+            for (final entry in rawHdrs.entries) {
+              directHdrs[entry.key.toString()] = entry.value.toString();
+            }
+            directHdrs.putIfAbsent('Content-Type', () => 'image/jpeg');
+            final putRes = await api.rawClient.put(Uri.parse(uploadUrl), headers: directHdrs, body: thumbBytes);
+            if (putRes.statusCode >= 200 && putRes.statusCode < 300 && targetNodeId.isNotEmpty) {
+              return (hash: tHash, storageNodeId: targetNodeId, sizeBytes: thumbBytes.length);
+            }
+          }
+        } catch (_) {
+          // Fall back to relay chunk upload when uploadInit is unavailable or direct PUT fails.
+        }
+
         final cInit = await api.initChunkUpload(
           userId: userId,
           objectHash: tHash,
@@ -519,17 +669,58 @@ class TransferManager extends ChangeNotifier {
         if (upId.isNotEmpty) {
           await api.putChunk(uploadId: upId, index: 0, chunk: thumbBytes);
           await api.completeChunkUpload(uploadId: upId);
+          return (hash: tHash, storageNodeId: '', sizeBytes: thumbBytes.length);
+        }
+      } catch (e) {
+        debugPrint('Thumbnail upload attempt ${attempt + 1} failed: $e');
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 350));
         }
       }
-      return tHash;
-    } catch (_) {
-      return null;
     }
+    return null;
+  }
+
+  Future<void> _attachThumbnailsAndCommit(
+    MeshImageApiClient api,
+    TransferTask task,
+    Map<String, dynamic> commitPayload,
+  ) async {
+    final smRes = await _uploadThumbnailBlob(api, task.userId, task._memoryThumbSmBytes, task.localThumbSmPath);
+    if (smRes != null && smRes.hash.isNotEmpty) {
+      commitPayload['thumb_sm_hash'] = smRes.hash;
+      if (smRes.storageNodeId.isNotEmpty) {
+        commitPayload['thumb_sm_storage_node_id'] = smRes.storageNodeId;
+        commitPayload['thumb_sm_size_bytes'] = smRes.sizeBytes;
+      }
+    }
+    final mdRes = await _uploadThumbnailBlob(api, task.userId, task._memoryThumbMdBytes, task.localThumbMdPath);
+    if (mdRes != null && mdRes.hash.isNotEmpty) {
+      commitPayload['thumb_md_hash'] = mdRes.hash;
+      if (mdRes.storageNodeId.isNotEmpty) {
+        commitPayload['thumb_md_storage_node_id'] = mdRes.storageNodeId;
+        commitPayload['thumb_md_size_bytes'] = mdRes.sizeBytes;
+      }
+    }
+    await api.commitBackupAsset(commitPayload);
+    task._memoryBytes = null;
+    await _cleanupTaskTempThumbs(task);
   }
 
   Future<void> _runUploadTask(MeshImageApiClient api, TransferTask task) async {
     _boundApi = api;
     _pauseFlags[task.id] = false;
+    await _withUploadConcurrencyLimit(() => _executeUploadTask(api, task));
+  }
+
+  Future<void> _executeUploadTask(MeshImageApiClient api, TransferTask task) async {
+    if (_pauseFlags[task.id] == true) {
+      task.status = TransferStatus.paused;
+      task.speedBytesPerSec = 0;
+      notifyListeners();
+      await _persist();
+      return;
+    }
     task.status = TransferStatus.running;
     task.error = '';
     task.updatedAt = DateTime.now();
@@ -541,7 +732,6 @@ class TransferManager extends ChangeNotifier {
         final f = File(task.localPath);
         if (await f.exists()) {
           bytes = await f.readAsBytes();
-          task._memoryBytes = bytes;
         }
       }
       if (bytes == null) {
@@ -552,11 +742,7 @@ class TransferManager extends ChangeNotifier {
       final existing = await api.batchCheck([task.objectHash]);
       if (existing.contains(task.objectHash)) {
         final commitPayload = Map<String, dynamic>.from(task.commitMetadata);
-        final thumbHash = await _uploadThumbnailBlob(api, task.userId, task._memoryThumbBytes);
-        if (thumbHash != null && thumbHash.isNotEmpty) {
-          commitPayload['thumb_sm_hash'] = thumbHash;
-        }
-        await api.commitBackupAsset(commitPayload);
+        await _attachThumbnailsAndCommit(api, task, commitPayload);
         task.transferredBytes = task.totalBytes;
         task.status = TransferStatus.completed;
         task.speedBytesPerSec = 0;
@@ -663,11 +849,7 @@ class TransferManager extends ChangeNotifier {
         await api.completeChunkUpload(uploadId: task.uploadId);
       }
 
-      final thumbHash = await _uploadThumbnailBlob(api, task.userId, task._memoryThumbBytes);
-      if (thumbHash != null && thumbHash.isNotEmpty) {
-        commitPayload['thumb_sm_hash'] = thumbHash;
-      }
-      await api.commitBackupAsset(commitPayload);
+      await _attachThumbnailsAndCommit(api, task, commitPayload);
       task.transferredBytes = task.totalBytes;
       task.status = TransferStatus.completed;
       task.speedBytesPerSec = 0;

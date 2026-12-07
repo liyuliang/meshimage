@@ -3,6 +3,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../services/api_client.dart';
+import '../services/local_thumb_helper.dart';
 import '../services/media_metadata.dart';
 import '../services/transfer_manager.dart';
 import '../theme/ios_theme.dart';
@@ -102,10 +103,7 @@ class _BackupScreenState extends State<BackupScreen> {
           cloudHashes.add(hash);
           final filename = entity.title ?? (entity.type == AssetType.video ? 'video_${entity.id}.mp4' : 'asset_${entity.id}.jpg');
           final meta = await resolveAssetMetadata(entity, bytes);
-          Uint8List? thumbBytes;
-          try {
-            thumbBytes = await entity.thumbnailDataWithSize(const ThumbnailSize.square(360), quality: 80);
-          } catch (_) {}
+          final thumbs = await extractLocalThumbnails(entity);
           final isScreenshot = meta.albumGroup == 'screenshot' ||
               filename.toLowerCase().contains('screenshot') ||
               (entity.relativePath?.toLowerCase().contains('screenshot') ?? false);
@@ -128,7 +126,8 @@ class _BackupScreenState extends State<BackupScreen> {
             exif: meta.exif,
             albumGroup: meta.albumGroup,
             localPath: origFile?.path ?? '',
-            thumbBytes: thumbBytes,
+            thumbBytes: thumbs.thumbSm,
+            thumbMdBytes: thumbs.thumbMd,
           );
           queued++;
           if (mounted) {

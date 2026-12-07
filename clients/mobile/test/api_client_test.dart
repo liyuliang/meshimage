@@ -625,4 +625,128 @@ void main() {
 
     await tmpCache.delete(recursive: true);
   });
+
+  test('MediaAsset.thumbCacheKey versions cache key by thumbnail hash', () {
+    final noThumb = MediaAsset.fromJson({'id': 11, 'original_filename': 'a.jpg', 'media_type': 'photo'});
+    expect(noThumb.thumbCacheKey('http://s', variant: 'thumb_sm'), 'http://s_asset_11_thumb_sm');
+    expect(noThumb.thumbCacheKey('http://s', variant: 'thumb_md'), 'http://s_asset_11_thumb_md');
+
+    final withSm = MediaAsset.fromJson({
+      'id': 11,
+      'original_filename': 'a.jpg',
+      'media_type': 'photo',
+      'thumb_sm_hash': 'abcdef1234567890',
+    });
+    expect(withSm.thumbCacheKey('http://s', variant: 'thumb_sm'), 'http://s_asset_11_thumb_sm_abcdef123456');
+    expect(withSm.thumbCacheKey('http://s', variant: 'thumb_md'), 'http://s_asset_11_thumb_md_abcdef123456');
+  });
+
+  test('MediaCacheService rejects video/invalid thumbnail responses and heals poisoned disk cache', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final tmpDir = await Directory.systemTemp.createTemp('meshimage_cache_poison_');
+    try {
+      var mode = 'video';
+      final validJpeg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]);
+      final mock = MockClient((req) async {
+        if (mode == 'video') {
+          return http.Response.bytes([0, 0, 0, 16, 0x66, 0x74, 0x79, 0x70], 200, headers: {'content-type': 'video/mp4'});
+        }
+        return http.Response.bytes(validJpeg, 200, headers: {'content-type': 'image/jpeg'});
+      });
+
+      final cache = MediaCacheService(cacheDir: tmpDir, client: mock);
+      await expectLater(
+        cache.getOrFetch('http://s_asset_9_thumb_sm', 'http://127.0.0.1:8080/media/v1/assets/9/thumb_sm'),
+        throwsException,
+      );
+      expect((await cache.stats()).fileCount, 0);
+
+      // Poison disk cache manually with non-image bytes and verify getOrFetch evicts and re-fetches valid JPEG
+      await cache.putCached('http://s_asset_9_thumb_sm', Uint8List.fromList([1, 2, 3, 4, 5]));
+      final cacheFresh = MediaCacheService(cacheDir: tmpDir, client: mock);
+      mode = 'jpeg';
+      final recovered = await cacheFresh.getOrFetch(
+        'http://s_asset_9_thumb_sm',
+        'http://127.0.0.1:8080/media/v1/assets/9/thumb_sm',
+      );
+      expect(recovered, validJpeg);
+    } finally {
+      if (tmpDir.existsSync()) {
+        await tmpDir.delete(recursive: true);
+      }
+    }
+  });
+
+  test('TransferManager persists and uploads both thumb_sm and thumb_md across restart', () async {
+    SharedPreferences.setMockInitialValues({});
+    final tmpDir = await Directory.systemTemp.createTemp('meshimage_dual_thumb_');
+    try {
+      final mainFile = File('${tmpDir.path}/photo.heic');
+      final mainBytes = Uint8List.fromList(utf8.encode('heic-payload-bytes'));
+      await mainFile.writeAsBytes(mainBytes, flush: true);
+
+      final smBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 1, 2]);
+      final mdBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 3, 4, 5]);
+      Map<String, dynamic>? committedBody;
+
+      final mock = MockClient((req) async {
+        if (req.url.path == '/app/v1/backup/batch-check') {
+          return http.Response(jsonEncode({'existing': []}), 200);
+        }
+        if (req.url.path == '/app/v1/backup/upload-init') {
+          return http.Response(jsonEncode({'direct_upload': false}), 200);
+        }
+        if (req.url.path == '/app/v1/backup/chunks/init') {
+          final b = jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({'upload_id': 'up_${b['object_hash']}', 'total_chunks': 1, 'uploaded_chunks': []}),
+            200,
+          );
+        }
+        if (req.url.path.startsWith('/app/v1/backup/chunks/') && req.method == 'PUT') {
+          return http.Response('{}', 200);
+        }
+        if (req.url.path.endsWith('/complete')) {
+          return http.Response(jsonEncode({'hash': 'ok'}), 201);
+        }
+        if (req.url.path == '/app/v1/backup/commit') {
+          committedBody = jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response(jsonEncode({'id': 88}), 201);
+        }
+        return http.Response('not found', 404);
+      });
+
+      final api = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', token: 'tok', client: mock);
+      final mgr1 = TransferManager.createForTest(downloadDir: tmpDir);
+      final queued = await mgr1.enqueueUpload(
+        api: api,
+        userId: 1,
+        filename: 'photo.heic',
+        bytes: mainBytes,
+        localPath: mainFile.path,
+        thumbBytes: smBytes,
+        thumbMdBytes: mdBytes,
+        autoStart: false,
+      );
+      expect(queued.localThumbSmPath.isNotEmpty, true);
+      expect(queued.localThumbMdPath.isNotEmpty, true);
+
+      // Simulate app restart with a fresh TransferManager instance loading from SharedPreferences
+      final mgr2 = TransferManager.createForTest(downloadDir: tmpDir);
+      await mgr2.ensureInitialized(api);
+      final restored = mgr2.tasks.firstWhere((t) => t.id == queued.id);
+      await mgr2.resumeTask(restored.id, api);
+
+      expect(restored.status, TransferStatus.completed);
+      expect(committedBody, isNotNull);
+      expect((committedBody!['thumb_sm_hash'] as String?)?.length, 64);
+      expect((committedBody!['thumb_md_hash'] as String?)?.length, 64);
+      expect(File(queued.localThumbSmPath).existsSync(), false);
+      expect(File(queued.localThumbMdPath).existsSync(), false);
+    } finally {
+      if (tmpDir.existsSync()) {
+        await tmpDir.delete(recursive: true);
+      }
+    }
+  });
 }

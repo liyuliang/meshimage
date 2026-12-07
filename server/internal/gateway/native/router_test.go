@@ -1093,3 +1093,193 @@ func TestMediaMetadataExtractionAndThumbGeneration(t *testing.T) {
 		t.Fatalf("expected 320x240 thumbnail, got %dx%d", resized.Bounds().Dx(), resized.Bounds().Dy())
 	}
 }
+
+func TestThumbnailFallbackWhenHashesWhitespacePaddedOrMissing(t *testing.T) {
+	aLocal := startSimulatedAgent(t)
+	appSvc := album.NewService()
+	_, alice, _ := appSvc.EnsureInitialAdmin("alice-pad", "pass-pad", album.DefaultUserQuotaBytes)
+	nodes := node.NewManager()
+	invites := node.NewInviteManager()
+	mig := migrator.NewService(nodes, scheduler.Config{DefaultMaxUsagePct: 85, MinFreeBytes: 0})
+	srv := httptest.NewServer(NewRouterWithOptions(RouterOptions{
+		Nodes:       nodes,
+		Invites:     invites,
+		Migrator:    mig,
+		App:         appSvc,
+		RequireAuth: true,
+	}))
+	defer srv.Close()
+
+	loginBody, _ := json.Marshal(map[string]string{"username": "alice-pad", "password": "pass-pad"})
+	lResp, err := http.Post(srv.URL+"/app/v1/auth/login", "application/json", bytes.NewReader(loginBody))
+	if err != nil || lResp.StatusCode != http.StatusOK {
+		t.Fatalf("login failed: err=%v resp=%v", err, lResp)
+	}
+	var lOut struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(lResp.Body).Decode(&lOut)
+	_ = lResp.Body.Close()
+
+	invBody, _ := json.Marshal(node.CreateInviteRequest{MaxUses: 1, ExpiresInMinutes: 30})
+	invReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/nodes/invites", bytes.NewReader(invBody))
+	invReq.Header.Set("Content-Type", "application/json")
+	invReq.Header.Set("Authorization", "Bearer "+lOut.Token)
+	invResp, err := srv.Client().Do(invReq)
+	if err != nil || invResp.StatusCode != http.StatusCreated {
+		t.Fatalf("create invite failed: err=%v resp=%v", err, invResp)
+	}
+	var inv node.Invite
+	_ = json.NewDecoder(invResp.Body).Decode(&inv)
+	_ = invResp.Body.Close()
+	if _, _, err := agent.JoinViaInvite(context.Background(), inv.InviteURL, node.Node{
+		ID: "edge-local", RoleMode: node.RoleHybrid, Region: "cn", Endpoint: aLocal.URL,
+		DiskType: node.DiskSSD, TotalBytes: 100 << 20, FreeBytes: 100 << 20, MaxBWMbps: 1000,
+	}); err != nil {
+		t.Fatalf("JoinViaInvite failed: %v", err)
+	}
+
+	// Encode a real 400x300 JPEG image into storage so serveGeneratedThumbnail can resize it.
+	srcImg := image.NewRGBA(image.Rect(0, 0, 400, 300))
+	for y := 0; y < 300; y++ {
+		for x := 0; x < 400; x++ {
+			srcImg.Set(x, y, color.RGBA{R: uint8(x % 255), G: uint8(y % 255), B: 96, A: 255})
+		}
+	}
+	var jpgBuf bytes.Buffer
+	if err := jpeg.Encode(&jpgBuf, srcImg, &jpeg.Options{Quality: 85}); err != nil {
+		t.Fatalf("encode jpeg failed: %v", err)
+	}
+	rawJpg := jpgBuf.Bytes()
+
+	// Store original JPEG object via migrator
+	rec1, err := mig.PutObject(context.Background(), bytes.NewReader(rawJpg), "image/jpeg", "cn", 1)
+	if err != nil {
+		t.Fatalf("PutObject failed: %v", err)
+	}
+	primaryHash := rec1.Hash
+
+	// Case 1: PostgreSQL CHAR(64) padded empty hashes (64 spaces)
+	blank64 := strings.Repeat(" ", 64)
+	a1, err := appSvc.CommitAsset(album.CommitRequest{
+		OwnerID:           alice.ID,
+		MediaType:         album.MediaPhoto,
+		MimeType:          "image/jpeg",
+		OriginalFilename:  "padded.jpg",
+		PrimaryObjectHash: primaryHash,
+		ThumbSMHash:       blank64,
+		ThumbMDHash:       blank64,
+		PairedVideoHash:   blank64,
+		SizeBytes:         int64(len(rawJpg)),
+	})
+	if err != nil {
+		t.Fatalf("commit padded asset failed: %v", err)
+	}
+	if a1.ThumbSMHash != "" || a1.ThumbMDHash != "" || a1.PairedVideoHash != "" {
+		t.Fatalf("expected trimmed empty hashes, got sm=%q md=%q paired=%q", a1.ThumbSMHash, a1.ThumbMDHash, a1.PairedVideoHash)
+	}
+
+	tResp, err := http.Get(fmt.Sprintf("%s/media/v1/assets/%d/thumb_sm?token=%s", srv.URL, a1.ID, lOut.Token))
+	if err != nil || tResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 thumb_sm fallback, got err=%v resp=%v", err, tResp)
+	}
+	thumbBytes, _ := io.ReadAll(tResp.Body)
+	_ = tResp.Body.Close()
+	if !bytes.HasPrefix(thumbBytes, []byte{0xFF, 0xD8}) {
+		t.Fatalf("expected JPEG thumbnail bytes, got %d bytes prefix=%x", len(thumbBytes), thumbBytes[:min(4, len(thumbBytes))])
+	}
+
+	mResp, err := http.Get(fmt.Sprintf("%s/media/v1/assets/%d/motion?token=%s", srv.URL, a1.ID, lOut.Token))
+	if err != nil {
+		t.Fatalf("motion request failed: %v", err)
+	}
+	_ = mResp.Body.Close()
+	if mResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 when paired video hash empty, got %d", mResp.StatusCode)
+	}
+
+	// Case 2: Non-empty thumb_sm_hash whose object metadata is missing still falls back to on-demand thumbnail generation
+	rawJpg2 := append(append([]byte{}, rawJpg...), 0x00)
+	rec2, err := mig.PutObject(context.Background(), bytes.NewReader(rawJpg2), "image/jpeg", "cn", 1)
+	if err != nil {
+		t.Fatalf("PutObject2 failed: %v", err)
+	}
+	primaryHash2 := rec2.Hash
+
+	a2, err := appSvc.CommitAsset(album.CommitRequest{
+		OwnerID:           alice.ID,
+		MediaType:         album.MediaPhoto,
+		MimeType:          "image/jpeg",
+		OriginalFilename:  "stale_thumb.jpg",
+		PrimaryObjectHash: primaryHash2,
+		ThumbSMHash:       "missing-thumb-object-hash",
+		SizeBytes:         int64(len(rawJpg)),
+	})
+	if err != nil {
+		t.Fatalf("commit a2 failed: %v", err)
+	}
+	tResp2, err := http.Get(fmt.Sprintf("%s/media/v1/assets/%d/thumb_sm?token=%s", srv.URL, a2.ID, lOut.Token))
+	if err != nil || tResp2.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 thumb_sm fallback for missing thumb blob, got err=%v resp=%v", err, tResp2)
+	}
+	_ = tResp2.Body.Close()
+
+	// Case 3: Video with thumb_sm_hash but empty thumb_md_hash falls back to thumb_sm on thumb_md request (not raw MP4)
+	smThumb := []byte{0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4}
+	smRec, err := mig.PutObject(context.Background(), bytes.NewReader(smThumb), "image/jpeg", "cn", 1)
+	if err != nil {
+		t.Fatalf("PutObject smThumb failed: %v", err)
+	}
+	vidRaw := []byte("fake-mp4-video-payload")
+	vidRec, err := mig.PutObject(context.Background(), bytes.NewReader(vidRaw), "video/mp4", "cn", 1)
+	if err != nil {
+		t.Fatalf("PutObject video failed: %v", err)
+	}
+	vidWithSM, err := appSvc.CommitAsset(album.CommitRequest{
+		OwnerID:           alice.ID,
+		MediaType:         album.MediaVideo,
+		MimeType:          "video/mp4",
+		OriginalFilename:  "clip_with_sm.mp4",
+		PrimaryObjectHash: vidRec.Hash,
+		ThumbSMHash:       smRec.Hash,
+		SizeBytes:         int64(len(vidRaw)),
+	})
+	if err != nil {
+		t.Fatalf("commit video with sm failed: %v", err)
+	}
+	vMdResp, err := http.Get(fmt.Sprintf("%s/media/v1/assets/%d/thumb_md?token=%s", srv.URL, vidWithSM.ID, lOut.Token))
+	if err != nil || vMdResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 thumb_md->thumb_sm fallback for video, got err=%v resp=%v", err, vMdResp)
+	}
+	vMdBytes, _ := io.ReadAll(vMdResp.Body)
+	_ = vMdResp.Body.Close()
+	if !bytes.Equal(vMdBytes, smThumb) {
+		t.Fatalf("expected thumb_sm bytes %x, got %x", smThumb, vMdBytes)
+	}
+
+	// Case 4: Video with NO thumbnails returns 404 on thumb_sm/thumb_md instead of streaming raw MP4
+	vidRaw2 := []byte("fake-mp4-video-payload-no-thumb")
+	vidRec2, err := mig.PutObject(context.Background(), bytes.NewReader(vidRaw2), "video/mp4", "cn", 1)
+	if err != nil {
+		t.Fatalf("PutObject video2 failed: %v", err)
+	}
+	vidNoThumb, err := appSvc.CommitAsset(album.CommitRequest{
+		OwnerID:           alice.ID,
+		MediaType:         album.MediaVideo,
+		MimeType:          "video/mp4",
+		OriginalFilename:  "clip_no_thumb.mp4",
+		PrimaryObjectHash: vidRec2.Hash,
+		SizeBytes:         int64(len(vidRaw2)),
+	})
+	if err != nil {
+		t.Fatalf("commit video no thumb failed: %v", err)
+	}
+	vSmResp, err := http.Get(fmt.Sprintf("%s/media/v1/assets/%d/thumb_sm?token=%s", srv.URL, vidNoThumb.ID, lOut.Token))
+	if err != nil {
+		t.Fatalf("thumb_sm video request failed: %v", err)
+	}
+	_ = vSmResp.Body.Close()
+	if vSmResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for video without thumbnail, got %d", vSmResp.StatusCode)
+	}
+}

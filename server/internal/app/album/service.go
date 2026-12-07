@@ -158,10 +158,10 @@ func NewServiceWithDB(db *sql.DB) (*Service, error) {
 
 	aRows, err := db.Query(`
 		SELECT id, owner_id, COALESCE(device_id,''), media_type, asset_category, mime_type, original_filename,
-		       is_animated, is_screenshot, primary_object_hash, COALESCE(paired_video_hash,''),
-		       COALESCE(thumb_sm_hash,''), COALESCE(thumb_md_hash,''),
+		       is_animated, is_screenshot, BTRIM(primary_object_hash), COALESCE(BTRIM(paired_video_hash),''),
+		       COALESCE(BTRIM(thumb_sm_hash),''), COALESCE(BTRIM(thumb_md_hash),''),
 		       access_path, thumb_sm_path, thumb_md_path, COALESCE(paired_video_path,''),
-		       COALESCE(width,0), COALESCE(height,0), COALESCE(duration_ms,0), COALESCE(phash,0),
+		       COALESCE(size_bytes,0), COALESCE(width,0), COALESCE(height,0), COALESCE(duration_ms,0), COALESCE(phash,0),
 		       COALESCE(format,''), COALESCE(location,''), latitude, longitude, COALESCE(exif_json::text,'{}'), COALESCE(album_group,'camera'),
 		       captured_at, uploaded_at, archive_after_at, is_deleted, deleted_at, purge_after_at
 		FROM media_assets`)
@@ -176,12 +176,22 @@ func NewServiceWithDB(db *sql.DB) (*Service, error) {
 			&a.IsAnimated, &a.IsScreenshot, &a.PrimaryObjectHash, &a.PairedVideoHash,
 			&a.ThumbSMHash, &a.ThumbMDHash,
 			&a.AccessPath, &a.ThumbSMPath, &a.ThumbMDPath, &a.PairedVideoPath,
-			&a.Width, &a.Height, &a.DurationMs, &phash,
+			&a.SizeBytes, &a.Width, &a.Height, &a.DurationMs, &phash,
 			&a.Format, &a.Location, &a.Latitude, &a.Longitude, &a.ExifJSON, &a.AlbumGroup,
 			&a.CapturedAt, &a.UploadedAt, &a.ArchiveAfterAt, &a.IsDeleted, &a.DeletedAt, &a.PurgeAfterAt,
 		); err != nil {
 			_ = aRows.Close()
 			return nil, err
+		}
+		a.PrimaryObjectHash = strings.TrimSpace(a.PrimaryObjectHash)
+		a.PairedVideoHash = strings.TrimSpace(a.PairedVideoHash)
+		a.ThumbSMHash = strings.TrimSpace(a.ThumbSMHash)
+		a.ThumbMDHash = strings.TrimSpace(a.ThumbMDHash)
+		if a.PairedVideoHash == "" {
+			a.PairedVideoPath = ""
+		}
+		if a.SizeBytes < 0 {
+			a.SizeBytes = 0
 		}
 		a.PHash = uint64(phash)
 		a.StorageTier = "STANDARD"
@@ -532,6 +542,10 @@ func (s *Service) BatchCheck(hashes []string) []string {
 
 // CommitAsset records a new media asset with abstract access paths and 6-month archive schedule.
 func (s *Service) CommitAsset(req CommitRequest) (*MediaAsset, error) {
+	req.PrimaryObjectHash = strings.TrimSpace(req.PrimaryObjectHash)
+	req.PairedVideoHash = strings.TrimSpace(req.PairedVideoHash)
+	req.ThumbSMHash = strings.TrimSpace(req.ThumbSMHash)
+	req.ThumbMDHash = strings.TrimSpace(req.ThumbMDHash)
 	if req.OwnerID <= 0 || req.PrimaryObjectHash == "" {
 		return nil, ErrInvalidInput
 	}
@@ -659,13 +673,13 @@ func (s *Service) CommitAsset(req CommitRequest) (*MediaAsset, error) {
 				owner_id, device_id, media_type, asset_category, mime_type, original_filename,
 				is_animated, is_screenshot, primary_object_hash, paired_video_hash,
 				thumb_sm_hash, thumb_md_hash, access_path, thumb_sm_path, thumb_md_path, paired_video_path,
-				width, height, duration_ms, phash, format, location, latitude, longitude, exif_json, album_group,
+				size_bytes, width, height, duration_ms, phash, format, location, latitude, longitude, exif_json, album_group,
 				captured_at, uploaded_at, archive_after_at
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)`,
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)`,
 			asset.OwnerID, asset.DeviceID, string(asset.MediaType), string(asset.AssetCategory), asset.MimeType, asset.OriginalFilename,
 			asset.IsAnimated, asset.IsScreenshot, asset.PrimaryObjectHash, asset.PairedVideoHash,
 			asset.ThumbSMHash, asset.ThumbMDHash, asset.AccessPath, asset.ThumbSMPath, asset.ThumbMDPath, asset.PairedVideoPath,
-			asset.Width, asset.Height, asset.DurationMs, int64(asset.PHash), asset.Format, asset.Location, asset.Latitude, asset.Longitude, asset.ExifJSON, asset.AlbumGroup,
+			asset.SizeBytes, asset.Width, asset.Height, asset.DurationMs, int64(asset.PHash), asset.Format, asset.Location, asset.Latitude, asset.Longitude, asset.ExifJSON, asset.AlbumGroup,
 			asset.CapturedAt, asset.UploadedAt, asset.ArchiveAfterAt,
 		)
 		_, _ = s.db.Exec(`UPDATE users SET used_bytes = $1 WHERE id = $2`, u.UsedBytes, u.ID)
@@ -675,16 +689,19 @@ func (s *Service) CommitAsset(req CommitRequest) (*MediaAsset, error) {
 
 func backfillAssetMetadata(existing *MediaAsset, req CommitRequest) bool {
 	updated := false
-	if existing.ThumbSMHash == "" && req.ThumbSMHash != "" {
-		existing.ThumbSMHash = req.ThumbSMHash
+	reqThumbSM := strings.TrimSpace(req.ThumbSMHash)
+	reqThumbMD := strings.TrimSpace(req.ThumbMDHash)
+	reqPaired := strings.TrimSpace(req.PairedVideoHash)
+	if strings.TrimSpace(existing.ThumbSMHash) == "" && reqThumbSM != "" {
+		existing.ThumbSMHash = reqThumbSM
 		updated = true
 	}
-	if existing.ThumbMDHash == "" && req.ThumbMDHash != "" {
-		existing.ThumbMDHash = req.ThumbMDHash
+	if strings.TrimSpace(existing.ThumbMDHash) == "" && reqThumbMD != "" {
+		existing.ThumbMDHash = reqThumbMD
 		updated = true
 	}
-	if existing.PairedVideoHash == "" && req.PairedVideoHash != "" {
-		existing.PairedVideoHash = req.PairedVideoHash
+	if strings.TrimSpace(existing.PairedVideoHash) == "" && reqPaired != "" {
+		existing.PairedVideoHash = reqPaired
 		existing.PairedVideoPath = fmt.Sprintf("/media/v1/assets/%d/motion", existing.ID)
 		updated = true
 	}
@@ -1016,12 +1033,12 @@ func (s *Service) BackfillAssetMetadata(assetID int64, patch CommitRequest) (*Me
 		a.ExifJSON = patch.ExifJSON
 		changed = true
 	}
-	if a.ThumbSMHash == "" && patch.ThumbSMHash != "" {
-		a.ThumbSMHash = patch.ThumbSMHash
+	if strings.TrimSpace(a.ThumbSMHash) == "" && strings.TrimSpace(patch.ThumbSMHash) != "" {
+		a.ThumbSMHash = strings.TrimSpace(patch.ThumbSMHash)
 		changed = true
 	}
-	if a.ThumbMDHash == "" && patch.ThumbMDHash != "" {
-		a.ThumbMDHash = patch.ThumbMDHash
+	if strings.TrimSpace(a.ThumbMDHash) == "" && strings.TrimSpace(patch.ThumbMDHash) != "" {
+		a.ThumbMDHash = strings.TrimSpace(patch.ThumbMDHash)
 		changed = true
 	}
 	if changed && s.db != nil {
