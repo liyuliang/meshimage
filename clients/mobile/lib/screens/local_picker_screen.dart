@@ -261,6 +261,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
         _cloudHashes.add(hash);
         queued++;
         final meta = await resolveAssetMetadata(item, bytes);
+        final motionVideo = meta.isLivePhoto ? extractMotionVideoBytes(bytes) : null;
         final thumbs = await extractLocalThumbnails(item);
         final fname = item.title ?? (item.type == AssetType.video ? 'video_${item.id}.mp4' : 'photo_${item.id}.jpg');
         if (mounted) {
@@ -290,6 +291,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
           localPath: origFile?.path ?? '',
           thumbBytes: thumbs.thumbSm,
           thumbMdBytes: thumbs.thumbMd,
+          motionVideoBytes: motionVideo,
         );
       }
       if (mounted) {

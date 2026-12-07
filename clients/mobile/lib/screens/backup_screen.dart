@@ -103,6 +103,7 @@ class _BackupScreenState extends State<BackupScreen> {
           cloudHashes.add(hash);
           final filename = entity.title ?? (entity.type == AssetType.video ? 'video_${entity.id}.mp4' : 'asset_${entity.id}.jpg');
           final meta = await resolveAssetMetadata(entity, bytes);
+          final motionVideo = meta.isLivePhoto ? extractMotionVideoBytes(bytes) : null;
           final thumbs = await extractLocalThumbnails(entity);
           final isScreenshot = meta.albumGroup == 'screenshot' ||
               filename.toLowerCase().contains('screenshot') ||
@@ -128,6 +129,7 @@ class _BackupScreenState extends State<BackupScreen> {
             localPath: origFile?.path ?? '',
             thumbBytes: thumbs.thumbSm,
             thumbMdBytes: thumbs.thumbMd,
+            motionVideoBytes: motionVideo,
           );
           queued++;
           if (mounted) {

@@ -42,6 +42,7 @@ class TransferTask {
   Uint8List? _memoryBytes;
   Uint8List? _memoryThumbSmBytes;
   Uint8List? _memoryThumbMdBytes;
+  Uint8List? _motionVideoBytes;
 
   TransferTask({
     required this.id,
@@ -68,12 +69,14 @@ class TransferTask {
     Uint8List? memoryBytes,
     Uint8List? memoryThumbBytes,
     Uint8List? memoryThumbMdBytes,
+    Uint8List? motionVideoBytes,
   })  : uploadedChunks = uploadedChunks ?? <int>{},
         updatedAt = updatedAt ?? DateTime.now(),
         commitMetadata = commitMetadata ?? <String, dynamic>{},
         _memoryBytes = memoryBytes,
         _memoryThumbSmBytes = memoryThumbBytes,
-        _memoryThumbMdBytes = memoryThumbMdBytes;
+        _memoryThumbMdBytes = memoryThumbMdBytes,
+        _motionVideoBytes = motionVideoBytes;
 
   double get progress =>
       totalBytes <= 0 ? (status == TransferStatus.completed ? 1.0 : 0.0) : (transferredBytes / totalBytes).clamp(0.0, 1.0);
@@ -321,6 +324,7 @@ class TransferManager extends ChangeNotifier {
     Uint8List? thumbMdBytes,
     String localThumbSmPath = '',
     String localThumbMdPath = '',
+    Uint8List? motionVideoBytes,
     int chunkSize = defaultChunkSize,
     bool autoStart = true,
   }) async {
@@ -361,7 +365,7 @@ class TransferManager extends ChangeNotifier {
     final commitMeta = <String, dynamic>{
       'owner_id': userId,
       'original_filename': filename,
-      'media_type': mediaType.toUpperCase() == 'VIDEO' ? 'video' : 'photo',
+      'media_type': mediaType.toUpperCase() == 'VIDEO' ? 'video' : (motionVideoBytes != null ? 'live_photo' : 'photo'),
       'mime_type': effectiveMime,
       'format': effectiveFormat,
       'primary_object_hash': hash,
@@ -418,6 +422,7 @@ class TransferManager extends ChangeNotifier {
       memoryBytes: memBytes,
       memoryThumbBytes: thumbBytes,
       memoryThumbMdBytes: thumbMdBytes,
+      motionVideoBytes: motionVideoBytes,
     );
     _tasks.insert(0, task);
     notifyListeners();
@@ -701,6 +706,43 @@ class TransferManager extends ChangeNotifier {
         commitPayload['thumb_md_storage_node_id'] = mdRes.storageNodeId;
         commitPayload['thumb_md_size_bytes'] = mdRes.sizeBytes;
       }
+    }
+    // Upload motion video blob for Live Photo / Motion Photo
+    if (task._motionVideoBytes != null && task._motionVideoBytes!.isNotEmpty) {
+      final mvHash = sha256.convert(task._motionVideoBytes!).toString();
+      bool mvExists = false;
+      try {
+        final ex = await api.batchCheck([mvHash]);
+        mvExists = ex.contains(mvHash);
+      } catch (_) {}
+      if (!mvExists) {
+        try {
+          final cInit = await api.initChunkUpload(
+            userId: task.userId,
+            objectHash: mvHash,
+            contentType: 'video/mp4',
+            sizeBytes: task._motionVideoBytes!.length,
+            chunkSize: defaultChunkSize,
+          );
+          final upId = (cInit['upload_id'] ?? '').toString();
+          if (upId.isNotEmpty) {
+            final totalChunks = (cInit['total_chunks'] as num?)?.toInt() ?? 1;
+            final chunkSz = (cInit['chunk_size'] as num?)?.toInt() ?? defaultChunkSize;
+            for (var i = 0; i < totalChunks; i++) {
+              final start = i * chunkSz;
+              final end = (start + chunkSz) > task._motionVideoBytes!.length
+                  ? task._motionVideoBytes!.length
+                  : (start + chunkSz);
+              await api.putChunk(uploadId: upId, index: i, chunk: task._motionVideoBytes!.sublist(start, end));
+            }
+            await api.completeChunkUpload(uploadId: upId);
+          }
+        } catch (e) {
+          debugPrint('Motion video upload failed: $e');
+        }
+      }
+      commitPayload['paired_video_hash'] = mvHash;
+      task._motionVideoBytes = null;
     }
     await api.commitBackupAsset(commitPayload);
     task._memoryBytes = null;

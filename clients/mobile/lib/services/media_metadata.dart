@@ -17,6 +17,7 @@ class ExtractedMediaMetadata {
   final String location;
   final Map<String, dynamic> exif;
   final String albumGroup;
+  final bool isLivePhoto;
 
   const ExtractedMediaMetadata({
     this.capturedAt,
@@ -30,6 +31,7 @@ class ExtractedMediaMetadata {
     this.location = '',
     this.exif = const {},
     this.albumGroup = 'camera',
+    this.isLivePhoto = false,
   });
 }
 
@@ -105,6 +107,12 @@ ExtractedMediaMetadata extractFullMediaMetadata(
     }
   }
 
+  // Detect Motion Photo: JPEG with embedded MP4 video
+  bool isLivePhoto = false;
+  if (format == 'JPEG' && bytes.length > 4096) {
+    isLivePhoto = findMotionPhotoVideoOffset(bytes) >= 0;
+  }
+
   if (format.isEmpty) {
     final inferred = _inferFormatFromFilename(filename ?? '', mtHint);
     format = inferred.$1;
@@ -136,6 +144,7 @@ ExtractedMediaMetadata extractFullMediaMetadata(
     location: locStr,
     exif: exif,
     albumGroup: albumGroup,
+    isLivePhoto: isLivePhoto,
   );
 }
 
@@ -244,6 +253,7 @@ Future<ExtractedMediaMetadata> resolveAssetMetadata(AssetEntity entity, Uint8Lis
       isScreenshot: isShot,
       exif: exifMap,
     ),
+    isLivePhoto: parsed.isLivePhoto,
   );
 }
 
@@ -407,6 +417,42 @@ bool _startsWith(Uint8List bytes, List<int> prefix) {
   }
   if (mediaType == 'video') return ('MP4', 'video/mp4');
   return ('JPEG', 'image/jpeg');
+}
+
+/// Detects embedded MP4 video in an Android Motion Photo / iOS Live Photo JPEG.
+/// Returns the byte offset where the video starts, or -1 if not a Motion Photo.
+int findMotionPhotoVideoOffset(Uint8List bytes) {
+  if (bytes.length < 16 || bytes[0] != 0xFF || bytes[1] != 0xD8) return -1;
+  // Start scanning after 1 KB to skip past EXIF/XMP text that might contain 'ftyp'.
+  final scanStart = bytes.length < 4096 ? 2 : 1024;
+  for (var i = scanStart; i + 12 <= bytes.length; i++) {
+    // ISO BMFF ftyp box: [4-byte size BE] [0x66 0x74 0x79 0x70] [4-byte brand]
+    if (bytes[i + 4] == 0x66 &&
+        bytes[i + 5] == 0x74 &&
+        bytes[i + 6] == 0x79 &&
+        bytes[i + 7] == 0x70) {
+      final boxSize = (bytes[i] << 24) | (bytes[i + 1] << 16) |
+          (bytes[i + 2] << 8) | bytes[i + 3];
+      if (boxSize >= 12 && i + boxSize <= bytes.length) {
+        // Verify brand is printable ASCII (mp41, isom, qt, etc.)
+        if (bytes[i + 8] >= 0x20 && bytes[i + 8] <= 0x7E &&
+            bytes[i + 9] >= 0x20 && bytes[i + 9] <= 0x7E &&
+            bytes[i + 10] >= 0x20 && bytes[i + 10] <= 0x7E &&
+            bytes[i + 11] >= 0x20 && bytes[i + 11] <= 0x7E) {
+          return i;
+        }
+      }
+    }
+  }
+  return -1;
+}
+
+/// Extracts the embedded motion video bytes from a Motion Photo JPEG.
+/// Returns null if not a Motion Photo.
+Uint8List? extractMotionVideoBytes(Uint8List bytes) {
+  final offset = findMotionPhotoVideoOffset(bytes);
+  if (offset < 0) return null;
+  return bytes.sublist(offset);
 }
 
 bool _looksLikeIsoBmff(Uint8List bytes) {
