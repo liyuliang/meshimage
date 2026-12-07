@@ -4,6 +4,36 @@
 
 ---
 
+## 2026-12-07（修复实况图/Motion Photo 上传被误识别为普通 JPEG）
+
+- **改动范围**：
+  - `clients/mobile/lib/services/media_metadata.dart`
+  - `clients/mobile/lib/services/transfer_manager.dart`
+  - `clients/mobile/lib/screens/backup_screen.dart`
+  - `clients/mobile/lib/screens/local_picker_screen.dart`
+- **根因定位**：
+  - APK 上传实况图（Android Motion Photo）时，`entity.originBytes` 仅返回 JPEG 静态帧字节，`extractFullMediaMetadata()` 检测到 JPEG 魔数后将格式标记为 `JPEG`、`media_type` 设为 `photo`，嵌入的 MP4 视频部分被完全丢弃，`paired_video_hash` 始终为空。
+  - 服务端 `CommitRequest` 已支持 `live_photo` 类型和 `paired_video_hash`，但客户端从未填充。
+- **核心实现说明**：
+  1. **Motion Photo 检测**（`media_metadata.dart`）：
+     - 新增 `findMotionPhotoVideoOffset()` — 在 JPEG 字节中扫描嵌入的 ISO BMFF `ftyp` box（跳过前 1KB 避免匹配 EXIF/XMP 文本），通过 box size 合法性和 brand 可打印 ASCII 验证排除误报。
+     - 新增 `extractMotionVideoBytes()` — 从检测到的偏移处提取嵌入 MP4 视频字节。
+     - `ExtractedMediaMetadata` 新增 `isLivePhoto` 布尔字段，在 `extractFullMediaMetadata()` 和 `resolveAssetMetadata()` 中传递。
+  2. **实况图视频上传**（`transfer_manager.dart`）：
+     - `enqueueUpload()` 新增 `motionVideoBytes` 参数。
+     - `TransferTask` 新增 `_motionVideoBytes` 临时内存字段。
+     - 当传入 motion video bytes 时，`commit_metadata['media_type']` 设为 `live_photo`（而非 `photo`）。
+     - `_attachThumbnailsAndCommit()` 在提交前将 motion video 作为独立 storage object 分片上传（含 batchCheck 去重），并将其 sha256 写入 `commitPayload['paired_video_hash']`。
+  3. **上传入口联动**（`backup_screen.dart` / `local_picker_screen.dart`）：
+     - 在 `resolveAssetMetadata()` 之后检查 `meta.isLivePhoto`，如为 true 则调用 `extractMotionVideoBytes()` 提取视频字节并传入 `enqueueUpload(motionVideoBytes: ...)`。
+- **测试与验证**：
+  - `make test-server` — 全量通过（含 router_test.go 新增用例）
+  - `make test-desktop` — 全量通过
+  - `make test-web` — 全量通过
+  - 已合并至 `main` 分支并推送触发 GitHub Actions CI
+
+---
+
 ## 2026-12-07（APK 客户端双档缩略图上传持久化与展示缓存可靠性修复）
 
 - **改动范围**：
