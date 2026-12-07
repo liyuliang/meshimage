@@ -60,17 +60,18 @@ ExtractedMediaMetadata extractFullMediaMetadata(
   String mimeType = '';
   final exif = <String, dynamic>{};
 
+  _ParsedJpeg? jpgResult;
   if (bytes.length >= 12) {
     if (bytes[0] == 0xFF && bytes[1] == 0xD8) {
       format = 'JPEG';
       mimeType = 'image/jpeg';
-      final jpg = _parseJpegMetadata(bytes);
-      capturedAt = jpg.capturedAt;
-      width = jpg.width;
-      height = jpg.height;
-      latitude = jpg.latitude;
-      longitude = jpg.longitude;
-      exif.addAll(jpg.exif);
+      jpgResult = _parseJpegMetadata(bytes);
+      capturedAt = jpgResult.capturedAt;
+      width = jpgResult.width;
+      height = jpgResult.height;
+      latitude = jpgResult.latitude;
+      longitude = jpgResult.longitude;
+      exif.addAll(jpgResult.exif);
     } else if (_startsWith(bytes, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) && bytes.length >= 24) {
       format = 'PNG';
       mimeType = 'image/png';
@@ -107,10 +108,12 @@ ExtractedMediaMetadata extractFullMediaMetadata(
     }
   }
 
-  // Detect Motion Photo: JPEG with embedded MP4 video
+  // Detect Motion Photo: JPEG with embedded MP4 video.
+  // Check XMP-based detection first (from initial parse), then fall back to
+  // binary ftyp/EOI scan via findMotionPhotoVideoOffset.
   bool isLivePhoto = false;
-  if (format == 'JPEG' && bytes.length > 4096) {
-    isLivePhoto = findMotionPhotoVideoOffset(bytes) >= 0;
+  if (format == 'JPEG' && bytes.length > 1024 && jpgResult != null) {
+    isLivePhoto = jpgResult.isMotionPhoto || findMotionPhotoVideoOffset(bytes) >= 0;
   }
 
   if (format.isEmpty) {
@@ -421,9 +424,22 @@ bool _startsWith(Uint8List bytes, List<int> prefix) {
 
 /// Detects embedded MP4 video in an Android Motion Photo / iOS Live Photo JPEG.
 /// Returns the byte offset where the video starts, or -1 if not a Motion Photo.
+///
+/// Detection strategies (tried in order):
+/// 1. XMP metadata: GCamera:MicroVideoOffset / MotionPhoto / MicroVideo markers
+/// 2. ISO BMFF ftyp box scan after first 1 KB of JPEG data
+/// 3. Backward scan from end for JPEG EOI (0xFF 0xD9) followed by ISOBMFF data
 int findMotionPhotoVideoOffset(Uint8List bytes) {
   if (bytes.length < 16 || bytes[0] != 0xFF || bytes[1] != 0xD8) return -1;
-  // Start scanning after 1 KB to skip past EXIF/XMP text that might contain 'ftyp'.
+
+  // Strategy 1: Use JPEG parser's XMP-based detection (most reliable for
+  // Google Pixel, Samsung, and other Android cameras)
+  final jpg = _parseJpegMetadata(bytes);
+  if (jpg.isMotionPhoto && jpg.motionVideoOffset > 0 && jpg.motionVideoOffset < bytes.length) {
+    return jpg.motionVideoOffset;
+  }
+
+  // Strategy 2: Scan for ftyp box after the first 1 KB
   final scanStart = bytes.length < 4096 ? 2 : 1024;
   for (var i = scanStart; i + 12 <= bytes.length; i++) {
     // ISO BMFF ftyp box: [4-byte size BE] [0x66 0x74 0x79 0x70] [4-byte brand]
@@ -444,6 +460,31 @@ int findMotionPhotoVideoOffset(Uint8List bytes) {
       }
     }
   }
+
+  // Strategy 3: Scan backwards from end for JPEG EOI + embedded ISOBMFF data.
+  // Some devices (Samsung) embed the video right after the JPEG EOI marker
+  // without a leading ftyp — the video may start with mdat, moov, or free.
+  final halfLen = math.max(bytes.length ~/ 2, 1024);
+  for (var i = bytes.length - 2; i >= halfLen; i--) {
+    if (bytes[i] == 0xFF && bytes[i + 1] == 0xD9) {
+      final afterEoi = i + 2;
+      if (afterEoi + 8 <= bytes.length) {
+        final tag = ascii.decode(
+          bytes.sublist(afterEoi + 4, afterEoi + 8),
+          allowInvalid: true,
+        );
+        if (tag == 'ftyp' || tag == 'mdat' || tag == 'moov' ||
+            tag == 'free' || tag == 'wide') {
+          return afterEoi;
+        }
+      }
+    }
+  }
+
+  // Strategy 3b: If XMP said MotionPhoto but we couldn't find the offset,
+  // still mark it — the video might be in a companion file or format we
+  // don't yet handle. Return -1 so callers know we couldn't extract it,
+  // but isLivePhoto from the parsed metadata will still be true.
   return -1;
 }
 
@@ -467,6 +508,8 @@ class _ParsedJpeg {
   int height = 0;
   double? latitude;
   double? longitude;
+  bool isMotionPhoto = false;
+  int motionVideoOffset = -1; // byte offset from start, or -1
   final Map<String, dynamic> exif = {};
 }
 
@@ -501,20 +544,51 @@ _ParsedJpeg _parseJpegMetadata(Uint8List bytes) {
           bytes[headerStart + 4] == 0x00 &&
           bytes[headerStart + 5] == 0x00) {
         orientation = _parseTiffIntoOut(bytes, bd, headerStart + 6, pos + segLen, out) ?? orientation;
-      } else if (out.latitude == null || out.longitude == null) {
-        final xmpHeader = ascii.decode(bytes.sublist(headerStart, math.min(pos + segLen, headerStart + 32)), allowInvalid: true);
-        if (xmpHeader.contains('ns.adobe.com/xap/1.0/')) {
+      } else {
+        final xmpHeader = ascii.decode(bytes.sublist(headerStart, math.min(pos + segLen, headerStart + 40)), allowInvalid: true);
+        if (xmpHeader.contains('ns.adobe.com/xap/1.0/') || xmpHeader.contains('xpacket')) {
           final xmpText = utf8.decode(bytes.sublist(headerStart, pos + segLen), allowMalformed: true);
-          final latM = RegExp(r'exif:GPSLatitude[=>"\s]+([0-9]+),([0-9.]+)([NS])').firstMatch(xmpText);
-          final lngM = RegExp(r'exif:GPSLongitude[=>"\s]+([0-9]+),([0-9.]+)([EW])').firstMatch(xmpText);
-          if (latM != null && lngM != null) {
-            var lat = double.parse(latM.group(1)!) + double.parse(latM.group(2)!) / 60.0;
-            var lng = double.parse(lngM.group(1)!) + double.parse(lngM.group(2)!) / 60.0;
-            if (latM.group(3) == 'S') lat = -lat;
-            if (lngM.group(3) == 'W') lng = -lng;
-            if (lat.abs() > 0.0001 || lng.abs() > 0.0001) {
-              out.latitude = lat;
-              out.longitude = lng;
+          // GPS extraction
+          if (out.latitude == null || out.longitude == null) {
+            final latM = RegExp(r'exif:GPSLatitude[=>"\s]+([0-9]+),([0-9.]+)([NS])').firstMatch(xmpText);
+            final lngM = RegExp(r'exif:GPSLongitude[=>"\s]+([0-9]+),([0-9.]+)([EW])').firstMatch(xmpText);
+            if (latM != null && lngM != null) {
+              var lat = double.parse(latM.group(1)!) + double.parse(latM.group(2)!) / 60.0;
+              var lng = double.parse(lngM.group(1)!) + double.parse(lngM.group(2)!) / 60.0;
+              if (latM.group(3) == 'S') lat = -lat;
+              if (lngM.group(3) == 'W') lng = -lng;
+              if (lat.abs() > 0.0001 || lng.abs() > 0.0001) {
+                out.latitude = lat;
+                out.longitude = lng;
+              }
+            }
+          }
+          // Motion Photo / Live Photo detection from XMP
+          if (!out.isMotionPhoto) {
+            // Google Camera: GCamera:MicroVideoOffset="<N>" (offset from end of file)
+            final microOffsetM = RegExp(r'(?:GCamera:)?MicroVideoOffset[=>"' "'" r'\s]+(\d+)').firstMatch(xmpText);
+            if (microOffsetM != null) {
+              final offsetFromEnd = int.tryParse(microOffsetM.group(1)!);
+              if (offsetFromEnd != null && offsetFromEnd > 0 && offsetFromEnd < bytes.length) {
+                out.isMotionPhoto = true;
+                out.motionVideoOffset = bytes.length - offsetFromEnd;
+              }
+            }
+            // Google/Samsung: GCamera:MotionPhoto="1" or MotionPhoto="1" or MicroVideo="1"
+            if (!out.isMotionPhoto) {
+              final hasMotionTag = RegExp(r'(?:GCamera:)?MotionPhoto[=>"' "'" r'\s]+1').hasMatch(xmpText) ||
+                  RegExp(r'(?:GCamera:)?MicroVideo[=>"' "'" r'\s]+1').hasMatch(xmpText);
+              if (hasMotionTag) {
+                out.isMotionPhoto = true;
+                // Try to find video length from Container:Item entries
+                final itemLenM = RegExp(r'(?:Item:Length|MicroVideoOffset)[=>"' "'" r'\s]+(\d+)').firstMatch(xmpText);
+                if (itemLenM != null) {
+                  final val = int.tryParse(itemLenM.group(1)!);
+                  if (val != null && val > 0 && val < bytes.length) {
+                    out.motionVideoOffset = bytes.length - val;
+                  }
+                }
+              }
             }
           }
         }
