@@ -520,7 +520,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
       });
       await _sync();
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = e);
     }
   }
 

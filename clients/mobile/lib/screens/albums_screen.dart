@@ -415,7 +415,7 @@ class _SimilarGroupsScreenState extends State<_SimilarGroupsScreen> {
   bool _loading = true;
   bool _selectMode = false;
   final Set<int> _selectedKeepIds = {};
-  String? _error;
+  Object? _error;
 
   @override
   void initState() {
@@ -510,7 +510,11 @@ class _SimilarGroupsScreenState extends State<_SimilarGroupsScreen> {
               child: _loading
                   ? const Center(child: CupertinoActivityIndicator())
                   : _error != null
-                      ? Center(child: Text(_error!, style: const TextStyle(color: IOSTheme.dangerRed)))
+                      ? SyncErrorStateCard(
+                          error: _error!,
+                          onRetry: _load,
+                          onRelogin: widget.api.onUnauthorized,
+                        )
                       : _groups.isEmpty
                           ? Center(
                               child: Text(

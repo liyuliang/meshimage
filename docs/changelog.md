@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-08（修复相似清理页 `_error` 类型错误并同步友好错误组件）
+
+- **改动范围**：
+  - `clients/mobile/lib/screens/albums_screen.dart`
+  - `clients/mobile/lib/screens/gallery_screen.dart`
+- **说明**：
+  - 修复 `_SimilarGroupsScreenState._error` 仍为 `String?` 导致编译报错 `Object can't be assigned to String?` 的问题，统一改为 `Object? _error` 并接入 `SyncErrorStateCard`。
+
+---
+
 ## 2026-12-08（会话无感续签、401 自动恢复与友好网络/同步错误提示）
 
 - **改动范围**：
