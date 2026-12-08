@@ -59,28 +59,45 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun detectDefaultCameraRelativePath(): String {
+        return detectDefaultCameraRelativePathDetailed().first
+    }
+
+    private fun detectDefaultCameraRelativePathDetailed(): Pair<String, List<String>> {
+        val trace = mutableListOf<String>()
+        trace.add("device=${Build.MANUFACTURER}/${Build.BRAND}/${Build.MODEL} sdk=${Build.VERSION.SDK_INT}(${Build.VERSION.RELEASE})")
         try {
             val cr = contentResolver
             val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                arrayOf(MediaStore.Images.Media.BUCKET_DISPLAY_NAME, MediaStore.Images.Media.RELATIVE_PATH)
+                arrayOf(
+                    MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+                    MediaStore.Images.Media.RELATIVE_PATH,
+                    MediaStore.Images.Media.DISPLAY_NAME
+                )
             } else {
-                arrayOf(MediaStore.Images.Media.BUCKET_DISPLAY_NAME, MediaStore.Images.Media.DATA)
+                arrayOf(
+                    MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+                    MediaStore.Images.Media.DATA,
+                    MediaStore.Images.Media.DISPLAY_NAME
+                )
             }
             val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC"
             val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                "(${MediaStore.Images.Media.BUCKET_DISPLAY_NAME} IN (?, ?) OR ${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?)"
+                "(${MediaStore.Images.Media.BUCKET_DISPLAY_NAME} IN (?, ?, ?) OR ${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?)"
             } else {
-                "(${MediaStore.Images.Media.BUCKET_DISPLAY_NAME} IN (?, ?) OR ${MediaStore.Images.Media.DATA} LIKE ?)"
+                "(${MediaStore.Images.Media.BUCKET_DISPLAY_NAME} IN (?, ?, ?) OR ${MediaStore.Images.Media.DATA} LIKE ?)"
             }
             val selArgs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                arrayOf("Camera", "相机", "DCIM/Camera%", "DCIM/100%")
+                arrayOf("Camera", "相机", "camera", "DCIM/Camera%", "DCIM/100%")
             } else {
-                arrayOf("Camera", "相机", "%/DCIM/%")
+                arrayOf("Camera", "相机", "camera", "%/DCIM/%")
             }
             cr.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection, selection, selArgs, sortOrder)?.use { c ->
-                while (c.moveToNext()) {
+                var scanned = 0
+                while (c.moveToNext() && scanned < 30) {
+                    scanned++
                     val bucket = c.getString(0)?.trim() ?: ""
                     val rawPath = c.getString(1)?.trim() ?: ""
+                    val sampleName = c.getString(2)?.trim() ?: ""
                     val rel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         rawPath.trim('/')
                     } else {
@@ -91,18 +108,27 @@ class MainActivity : FlutterActivity() {
                     if (rel.isEmpty()) continue
                     val lowerRel = rel.lowercase(Locale.ROOT)
                     val lowerBucket = bucket.lowercase(Locale.ROOT)
-                    if (lowerRel.contains("screenshot") || lowerBucket.contains("screenshot")) continue
-                    if (lowerBucket == "camera" || lowerBucket == "相机" || lowerRel == "dcim/camera" || lowerRel.startsWith("dcim/100")) {
-                        return rel
+                    if (lowerRel.contains("screenshot") || lowerBucket.contains("screenshot")) {
+                        trace.add("skip_screenshot rel=$rel bucket=$bucket")
+                        continue
                     }
+                    if (lowerBucket == "camera" || lowerBucket == "相机" || lowerRel == "dcim/camera" || lowerRel.startsWith("dcim/100")) {
+                        trace.add("matched_mediastore rel=$rel bucket=$bucket sample=$sampleName")
+                        return rel to trace
+                    }
+                    trace.add("candidate_unmatched rel=$rel bucket=$bucket sample=$sampleName")
                 }
+                trace.add("mediastore_query_rows_checked=$scanned")
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            trace.add("mediastore_query_err=${e.javaClass.simpleName}:${e.message}")
+        }
 
         val dcim = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM)
         val cameraDir = File(dcim, "Camera")
+        trace.add("fs_dcim=${dcim.absolutePath} exists=${dcim.exists()} camera_exists=${cameraDir.exists()}")
         if (cameraDir.exists() && cameraDir.isDirectory) {
-            return "DCIM/Camera"
+            return "DCIM/Camera" to trace
         }
         val knownSub = dcim.listFiles()?.firstOrNull {
             it.isDirectory && (it.name.equals("Camera", ignoreCase = true) ||
@@ -110,9 +136,93 @@ class MainActivity : FlutterActivity() {
                 it.name.equals("100MEDIA", ignoreCase = true))
         }
         if (knownSub != null) {
-            return "DCIM/${knownSub.name}"
+            val chosen = "DCIM/${knownSub.name}"
+            trace.add("matched_dcim_subdir=$chosen")
+            return chosen to trace
         }
-        return "DCIM/Camera"
+        trace.add("fallback_default=DCIM/Camera")
+        return "DCIM/Camera" to trace
+    }
+
+    private fun inspectDeviceMediaLayout(): Map<String, Any> {
+        val out = mutableMapOf<String, Any>()
+        out["device"] = mapOf(
+            "manufacturer" to Build.MANUFACTURER,
+            "brand" to Build.BRAND,
+            "model" to Build.MODEL,
+            "device" to Build.DEVICE,
+            "sdkInt" to Build.VERSION.SDK_INT,
+            "release" to Build.VERSION.RELEASE
+        )
+        val (detected, detectTrace) = detectDefaultCameraRelativePathDetailed()
+        out["detectedCameraRelativePath"] = detected
+        out["detectTrace"] = detectTrace
+
+        fun collectBuckets(uri: Uri, maxRows: Int): List<Map<String, Any>> {
+            val map = linkedMapOf<String, MutableMap<String, Any>>()
+            try {
+                val proj = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    arrayOf(
+                        MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
+                        MediaStore.MediaColumns.RELATIVE_PATH,
+                        MediaStore.MediaColumns.DISPLAY_NAME
+                    )
+                } else {
+                    arrayOf(
+                        MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
+                        MediaStore.MediaColumns.DATA,
+                        MediaStore.MediaColumns.DISPLAY_NAME
+                    )
+                }
+                contentResolver.query(uri, proj, null, null, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
+                    var count = 0
+                    while (c.moveToNext() && count < maxRows) {
+                        count++
+                        val bucket = c.getString(0)?.trim() ?: ""
+                        val rawPath = c.getString(1)?.trim() ?: ""
+                        val sample = c.getString(2)?.trim() ?: ""
+                        val rel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            rawPath.trim('/')
+                        } else {
+                            val parent = File(rawPath).parentFile?.absolutePath ?: ""
+                            val root = Environment.getExternalStorageDirectory().absolutePath.trimEnd('/')
+                            if (parent.startsWith(root)) parent.removePrefix(root).trim('/') else parent
+                        }
+                        val key = "$bucket|$rel"
+                        val entry = map.getOrPut(key) {
+                            mutableMapOf(
+                                "bucket" to bucket,
+                                "relPath" to rel,
+                                "count" to 0,
+                                "sample" to sample
+                            )
+                        }
+                        entry["count"] = (entry["count"] as Int) + 1
+                    }
+                }
+            } catch (e: Exception) {
+                map["error"] = mutableMapOf("error" to "${e.javaClass.simpleName}:${e.message}")
+            }
+            return map.values.take(30)
+        }
+
+        fun listSubDirs(dirType: String): List<String> {
+            return try {
+                val root = Environment.getExternalStoragePublicDirectory(dirType)
+                if (!root.exists()) return listOf("<missing:${root.absolutePath}>")
+                root.listFiles()?.map { f ->
+                    if (f.isDirectory) "${f.name}/(${f.listFiles()?.size ?: 0})" else f.name
+                }?.sorted()?.take(40) ?: emptyList()
+            } catch (e: Exception) {
+                listOf("<err:${e.javaClass.simpleName}:${e.message}>")
+            }
+        }
+
+        out["imageBuckets"] = collectBuckets(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 300)
+        out["videoBuckets"] = collectBuckets(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, 100)
+        out["dcimDirs"] = listSubDirs(Environment.DIRECTORY_DCIM)
+        out["picturesDirs"] = listSubDirs(Environment.DIRECTORY_PICTURES)
+        return out
     }
 
     private fun saveMediaWithTimestamps(
@@ -123,29 +233,67 @@ class MainActivity : FlutterActivity() {
         isVideo: Boolean,
         creationDateMs: Long?
     ): Boolean {
+        return (saveMediaWithTimestampsDetailed(
+            sourcePath = sourcePath,
+            title = title,
+            relativePath = relativePath,
+            mimeTypeArg = mimeTypeArg,
+            isVideo = isVideo,
+            creationDateMs = creationDateMs
+        )["ok"] as? Boolean) == true
+    }
+
+    private fun saveMediaWithTimestampsDetailed(
+        sourcePath: String,
+        title: String,
+        relativePath: String,
+        mimeTypeArg: String,
+        isVideo: Boolean,
+        creationDateMs: Long?
+    ): Map<String, Any> {
+        val logs = mutableListOf<String>()
+        fun fail(err: String): Map<String, Any> {
+            logs.add("fail=$err")
+            return mapOf(
+                "ok" to false,
+                "requestedRelativePath" to relativePath,
+                "actualRelativePath" to "",
+                "actualBucket" to "",
+                "error" to err,
+                "logs" to logs
+            )
+        }
+
         val srcFile = File(sourcePath)
-        if (!srcFile.exists()) return false
+        if (!srcFile.exists()) return fail("source_missing:$sourcePath")
         var tempExifCopy: File? = null
         try {
             var inputFile = srcFile
             val tsMs = creationDateMs?.takeIf { it > 0L }
             val lowerName = title.lowercase(Locale.ROOT)
             val isJpeg = !isVideo && (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || mimeTypeArg.lowercase(Locale.ROOT).contains("jpeg"))
+            logs.add("start title=$title rel=$relativePath mimeArg=$mimeTypeArg isVideo=$isVideo isJpeg=$isJpeg tsMs=${tsMs ?: 0}")
             if (isJpeg && tsMs != null) {
                 val copy = File(cacheDir, "dl_exif_${System.currentTimeMillis()}_${srcFile.name}")
                 srcFile.copyTo(copy, overwrite = true)
                 tempExifCopy = copy
                 try {
                     val exif = ExifInterface(copy.absolutePath)
-                    if (exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL).isNullOrBlank()) {
+                    val existingExifDt = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                    if (existingExifDt.isNullOrBlank()) {
                         val fmt = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US)
                         val formatted = fmt.format(Date(tsMs))
                         exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, formatted)
                         exif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, formatted)
                         exif.setAttribute(ExifInterface.TAG_DATETIME, formatted)
                         exif.saveAttributes()
+                        logs.add("exif_injected=$formatted")
+                    } else {
+                        logs.add("exif_kept=$existingExifDt")
                     }
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    logs.add("exif_err=${e.javaClass.simpleName}:${e.message}")
+                }
                 inputFile = copy
             }
 
@@ -153,6 +301,7 @@ class MainActivity : FlutterActivity() {
             val resolvedMime = mimeTypeArg.takeIf { it.isNotBlank() && it != "application/octet-stream" }
                 ?: URLConnection.guessContentTypeFromName(title)
                 ?: (if (isVideo) "video/mp4" else "image/jpeg")
+            logs.add("resolvedMime=$resolvedMime sdk=${Build.VERSION.SDK_INT}")
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val cr = contentResolver
@@ -165,11 +314,14 @@ class MainActivity : FlutterActivity() {
                 val cleanRelWithSlash = if (cleanRel.isNotEmpty()) "$cleanRel/" else ""
                 if (cleanRelWithSlash.isNotEmpty()) {
                     var alreadyExists = false
+                    var dupInfo = ""
                     runCatching {
                         val dupProj = arrayOf(
                             MediaStore.MediaColumns._ID,
                             MediaStore.MediaColumns.SIZE,
-                            MediaStore.MediaColumns.DATE_TAKEN
+                            MediaStore.MediaColumns.DATE_TAKEN,
+                            MediaStore.MediaColumns.RELATIVE_PATH,
+                            MediaStore.MediaColumns.BUCKET_DISPLAY_NAME
                         )
                         val dupSel = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} = ?"
                         cr.query(collection, dupProj, dupSel, arrayOf(title, cleanRelWithSlash), null)?.use { c ->
@@ -177,20 +329,37 @@ class MainActivity : FlutterActivity() {
                                 val existId = c.getLong(0)
                                 val existSize = c.getLong(1)
                                 val existTaken = c.getLong(2)
+                                val existRel = c.getString(3) ?: ""
+                                val existBucket = c.getString(4) ?: ""
                                 if (existSize > 0L) {
                                     val existUri = ContentUris.withAppendedId(collection, existId)
                                     val dateMismatch = tsMs != null && kotlin.math.abs(existTaken - tsMs) > 60_000L
                                     if (dateMismatch) {
-                                        val deleted = runCatching { cr.delete(existUri, null, null) > 0 }.getOrDefault(false)
+                                        val delErr = runCatching { cr.delete(existUri, null, null) }
+                                        val deleted = (delErr.getOrNull() ?: 0) > 0
+                                        dupInfo = "dup_id=$existId size=$existSize taken=$existTaken rel=$existRel bucket=$existBucket dateMismatch=true deleted=$deleted err=${delErr.exceptionOrNull()?.message ?: ""}"
                                         if (!deleted) alreadyExists = true
                                     } else {
+                                        dupInfo = "dup_id=$existId size=$existSize taken=$existTaken rel=$existRel bucket=$existBucket skipped=true"
                                         alreadyExists = true
                                     }
                                 }
                             }
                         }
+                    }.onFailure {
+                        dupInfo = "dup_query_err=${it.javaClass.simpleName}:${it.message}"
                     }
-                    if (alreadyExists) return true
+                    if (dupInfo.isNotEmpty()) logs.add(dupInfo)
+                    if (alreadyExists) {
+                        return mapOf(
+                            "ok" to true,
+                            "requestedRelativePath" to relativePath,
+                            "actualRelativePath" to cleanRelWithSlash.trimEnd('/'),
+                            "actualBucket" to "",
+                            "error" to "",
+                            "logs" to logs
+                        )
+                    }
                 }
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, title)
@@ -204,18 +373,23 @@ class MainActivity : FlutterActivity() {
                     }
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
-                val uri = cr.insert(collection, values) ?: return false
+                val uri = cr.insert(collection, values)
+                if (uri == null) {
+                    return fail("cr_insert_returned_null rel=$cleanRelWithSlash")
+                }
+                logs.add("inserted_uri=$uri")
                 try {
                     cr.openOutputStream(uri)?.use { out ->
                         FileInputStream(inputFile).use { it.copyTo(out) }
                     } ?: run {
                         runCatching { cr.delete(uri, null, null) }
-                        return false
+                        return fail("openOutputStream_null")
                     }
                     val publish = ContentValues().apply {
                         put(MediaStore.MediaColumns.IS_PENDING, 0)
                     }
-                    cr.update(uri, publish, null, null)
+                    val pubRows = cr.update(uri, publish, null, null)
+                    logs.add("published_rows=$pubRows")
 
                     // Best-effort post-publish timestamp sync (never roll back a succeeded save)
                     if (tsMs != null) {
@@ -224,7 +398,8 @@ class MainActivity : FlutterActivity() {
                                 if (c.moveToFirst()) {
                                     val destPath = c.getString(0)
                                     if (!destPath.isNullOrBlank()) {
-                                        File(destPath).setLastModified(tsMs)
+                                        val lmOk = File(destPath).setLastModified(tsMs)
+                                        logs.add("destPath=$destPath setLastModified=$lmOk")
                                     }
                                 }
                             }
@@ -237,10 +412,39 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     cr.notifyChange(uri, null)
-                    return true
-                } catch (_: Exception) {
+
+                    var actualRel = ""
+                    var actualBucket = ""
+                    var actualName = ""
+                    var actualTaken = 0L
+                    runCatching {
+                        val verifyProj = arrayOf(
+                            MediaStore.MediaColumns.DISPLAY_NAME,
+                            MediaStore.MediaColumns.RELATIVE_PATH,
+                            MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
+                            MediaStore.MediaColumns.DATE_TAKEN
+                        )
+                        cr.query(uri, verifyProj, null, null, null)?.use { vc ->
+                            if (vc.moveToFirst()) {
+                                actualName = vc.getString(0) ?: ""
+                                actualRel = (vc.getString(1) ?: "").trim('/')
+                                actualBucket = vc.getString(2) ?: ""
+                                actualTaken = vc.getLong(3)
+                            }
+                        }
+                    }
+                    logs.add("verified name=$actualName actualRel=$actualRel actualBucket=$actualBucket actualTaken=$actualTaken")
+                    return mapOf(
+                        "ok" to true,
+                        "requestedRelativePath" to relativePath,
+                        "actualRelativePath" to actualRel,
+                        "actualBucket" to actualBucket,
+                        "error" to "",
+                        "logs" to logs
+                    )
+                } catch (e: Exception) {
                     runCatching { cr.delete(uri, null, null) }
-                    return false
+                    return fail("write_err=${e.javaClass.simpleName}:${e.message}")
                 }
             } else {
                 val baseDir = Environment.getExternalStoragePublicDirectory(
@@ -253,10 +457,18 @@ class MainActivity : FlutterActivity() {
                 inputFile.copyTo(destFile, overwrite = true)
                 runCatching { destFile.setLastModified(effectiveMs) }
                 MediaScannerConnection.scanFile(this, arrayOf(destFile.absolutePath), arrayOf(resolvedMime), null)
-                return true
+                logs.add("legacy_saved=${destFile.absolutePath}")
+                return mapOf(
+                    "ok" to true,
+                    "requestedRelativePath" to relativePath,
+                    "actualRelativePath" to destFile.parentFile?.name.orEmpty(),
+                    "actualBucket" to (destFile.parentFile?.name ?: ""),
+                    "error" to "",
+                    "logs" to logs
+                )
             }
-        } catch (_: Exception) {
-            return false
+        } catch (e: Exception) {
+            return fail("outer_err=${e.javaClass.simpleName}:${e.message}")
         } finally {
             tempExifCopy?.let { runCatching { it.delete() } }
         }
@@ -429,7 +641,14 @@ class MainActivity : FlutterActivity() {
                         mainHandler.post { result.success(detected) }
                     }.start()
                 }
-                "saveToGallery" -> {
+                "inspectDeviceMediaLayout" -> {
+                    Thread {
+                        val info = inspectDeviceMediaLayout()
+                        mainHandler.post { result.success(info) }
+                    }.start()
+                }
+                "saveToGallery", "saveToGalleryDetailed" -> {
+                    val detailed = call.method == "saveToGalleryDetailed"
                     val filePath = call.argument<String>("path") ?: ""
                     val title = call.argument<String>("title") ?: ""
                     val relativePath = call.argument<String>("relativePath") ?: ""
@@ -437,11 +656,24 @@ class MainActivity : FlutterActivity() {
                     val isVideo = call.argument<Boolean>("isVideo") ?: false
                     val creationDateMs = call.argument<Number>("creationDateMs")?.toLong()
                     if (filePath.isEmpty() || !File(filePath).exists()) {
-                        result.success(false)
+                        if (detailed) {
+                            result.success(
+                                mapOf(
+                                    "ok" to false,
+                                    "requestedRelativePath" to relativePath,
+                                    "actualRelativePath" to "",
+                                    "actualBucket" to "",
+                                    "error" to "source_missing:$filePath",
+                                    "logs" to listOf("source_missing:$filePath")
+                                )
+                            )
+                        } else {
+                            result.success(false)
+                        }
                         return@setMethodCallHandler
                     }
                     Thread {
-                        val ok = saveMediaWithTimestamps(
+                        val resMap = saveMediaWithTimestampsDetailed(
                             sourcePath = filePath,
                             title = title.ifEmpty { File(filePath).name },
                             relativePath = relativePath,
@@ -449,7 +681,13 @@ class MainActivity : FlutterActivity() {
                             isVideo = isVideo,
                             creationDateMs = creationDateMs
                         )
-                        mainHandler.post { result.success(ok) }
+                        mainHandler.post {
+                            if (detailed) {
+                                result.success(resMap)
+                            } else {
+                                result.success((resMap["ok"] as? Boolean) == true)
+                            }
+                        }
                     }.start()
                 }
                 else -> result.notImplemented()

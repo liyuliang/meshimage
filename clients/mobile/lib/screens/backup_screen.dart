@@ -3,6 +3,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../services/api_client.dart';
+import '../services/diagnostic_logger.dart';
 import '../services/local_thumb_helper.dart';
 import '../services/media_metadata.dart';
 import '../services/transfer_manager.dart';
@@ -104,6 +105,20 @@ class _BackupScreenState extends State<BackupScreen> {
           final filename = entity.title ?? (entity.type == AssetType.video ? 'video_${entity.id}.mp4' : 'asset_${entity.id}.jpg');
           final meta = await resolveAssetMetadata(entity, bytes);
           final motionVideo = meta.isLivePhoto ? extractMotionVideoBytes(bytes) : null;
+          DiagnosticLogger.instance.debug('backup.asset', 'Resolved asset metadata', extra: {
+            'filename': filename,
+            'media_type': entity.type == AssetType.video ? 'VIDEO' : 'IMAGE',
+            'album_group': meta.albumGroup,
+            'format': meta.format,
+            'mime_type': meta.mimeType,
+            'is_live_photo': meta.isLivePhoto,
+            'width': meta.width,
+            'height': meta.height,
+            if (meta.capturedAt != null) 'captured_at': meta.capturedAt!.toIso8601String(),
+            if (meta.latitude != null) 'lat': meta.latitude,
+            if (meta.longitude != null) 'lng': meta.longitude,
+            'relative_path': entity.relativePath ?? '',
+          });
           final thumbs = await extractLocalThumbnails(entity);
           final isScreenshot = meta.albumGroup == 'screenshot' ||
               filename.toLowerCase().contains('screenshot') ||

@@ -1352,3 +1352,101 @@ func TestAuthRefreshEndpoint(t *testing.T) {
 	}
 	_ = meResp.Body.Close()
 }
+
+func TestRouterClientLogUploadAndAdminRead(t *testing.T) {
+	appSvc := album.NewService()
+	nodes := node.NewManager()
+	invites := node.NewInviteManager()
+	mig := migrator.NewService(nodes, scheduler.Config{DefaultMaxUsagePct: 85, MinFreeBytes: 0})
+	_, admin, err := appSvc.EnsureInitialAdmin("admin-logs", "secret123", album.DefaultAdminQuotaBytes)
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	user, err := appSvc.CreateUserWithAuth("user-logs", "secret123", "user", 0)
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	handler := NewRouterWithOptions(RouterOptions{
+		Nodes:       nodes,
+		Migrator:    mig,
+		Invites:     invites,
+		App:         appSvc,
+		RequireAuth: true,
+	})
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	login := func(username string) string {
+		resp, err := http.Post(srv.URL+"/app/v1/auth/login", "application/json",
+			strings.NewReader(fmt.Sprintf(`{"username":%q,"password":"secret123"}`, username)))
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("login %s failed: err=%v resp=%v", username, err, resp)
+		}
+		defer resp.Body.Close()
+		var out struct {
+			Token string `json:"token"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return out.Token
+	}
+
+	userTok := login(user.Username)
+	adminTok := login(admin.Username)
+
+	// Upload client logs as normal user
+	upReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/app/v1/logs", strings.NewReader(`{
+		"app_version":"1.0.58+dev",
+		"platform":"android",
+		"device_model":"HONOR Test",
+		"os_version":"Android 15",
+		"reason":"download_trace",
+		"summary":"save target=DCIM/Camera",
+		"logs":["line 1: detected=DCIM/Camera", "Authorization: Bearer should-strip", "line 2: actual=DCIM/Camera/"]
+	}`))
+	upReq.Header.Set("Authorization", "Bearer "+userTok)
+	upReq.Header.Set("Content-Type", "application/json")
+	upResp, err := http.DefaultClient.Do(upReq)
+	if err != nil || upResp.StatusCode != http.StatusCreated {
+		t.Fatalf("upload logs failed: err=%v resp=%v", err, upResp)
+	}
+	var upOut struct {
+		OK            bool `json:"ok"`
+		AcceptedLines int  `json:"accepted_lines"`
+	}
+	_ = json.NewDecoder(upResp.Body).Decode(&upOut)
+	_ = upResp.Body.Close()
+	if !upOut.OK || upOut.AcceptedLines != 2 {
+		t.Fatalf("unexpected upload response (expected sensitive line stripped -> 2 lines): %+v", upOut)
+	}
+
+	// Normal user should be forbidden from admin log listing
+	uGetReq, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/admin/app/logs", nil)
+	uGetReq.Header.Set("Authorization", "Bearer "+userTok)
+	uGetResp, _ := http.DefaultClient.Do(uGetReq)
+	_ = uGetResp.Body.Close()
+	if uGetResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin reading logs, got %d", uGetResp.StatusCode)
+	}
+
+	// Admin can read uploaded client logs
+	aGetReq, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/admin/app/logs?limit=10", nil)
+	aGetReq.Header.Set("Authorization", "Bearer "+adminTok)
+	aGetResp, err := http.DefaultClient.Do(aGetReq)
+	if err != nil || aGetResp.StatusCode != http.StatusOK {
+		t.Fatalf("admin read logs failed: err=%v resp=%v", err, aGetResp)
+	}
+	defer aGetResp.Body.Close()
+	var listOut struct {
+		Count int `json:"count"`
+		Logs  []struct {
+			UserID      int64    `json:"user_id"`
+			DeviceModel string   `json:"device_model"`
+			Reason      string   `json:"reason"`
+			Logs        []string `json:"logs"`
+		} `json:"logs"`
+	}
+	_ = json.NewDecoder(aGetResp.Body).Decode(&listOut)
+	if listOut.Count != 1 || listOut.Logs[0].UserID != user.ID || listOut.Logs[0].DeviceModel != "HONOR Test" || len(listOut.Logs[0].Logs) != 2 {
+		t.Fatalf("unexpected admin log list: %+v", listOut)
+	}
+}

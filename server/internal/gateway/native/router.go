@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -1885,6 +1886,45 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		})
 	})
 
+	// Client diagnostic log upload endpoint
+	mux.HandleFunc("POST /app/v1/diagnostic/report", func(w http.ResponseWriter, r *http.Request) {
+		var report struct {
+			Entries    []json.RawMessage `json:"entries"`
+			Device     string            `json:"device"`
+			UserID     int64             `json:"user_id"`
+			UploadedAt string            `json:"uploaded_at"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 2*1024*1024)).Decode(&report); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+
+		// Log to server stdout for immediate visibility in production
+		logLine := fmt.Sprintf("[DIAG-REPORT] user=%d device=%q entries=%d uploaded_at=%s",
+			report.UserID, report.Device, len(report.Entries), report.UploadedAt)
+		fmt.Println(logLine)
+		for i, raw := range report.Entries {
+			fmt.Printf("  [%d] %s\n", i, string(raw))
+		}
+
+		// Persist to disk if configured
+		diagDir := os.Getenv("MESHIMAGE_DIAG_DIR")
+		if diagDir == "" {
+			diagDir = "diagnostic-reports"
+		}
+		_ = os.MkdirAll(diagDir, 0o755)
+		fname := fmt.Sprintf("%s/diag_%d_%s.json", diagDir,
+			report.UserID, time.Now().UTC().Format("20060102_150405"))
+		if b, err := json.MarshalIndent(report, "", "  "); err == nil {
+			_ = os.WriteFile(fname, b, 0o644)
+		}
+
+		writeJSON(w, http.StatusOK, map[string]any{
+			"accepted": len(report.Entries),
+			"message":  "diagnostic report received",
+		})
+	})
+
 	mux.HandleFunc("PUT /api/v1/app/hot-config", func(w http.ResponseWriter, r *http.Request) {
 		if !requireAdmin(w, r) {
 			return
@@ -1901,6 +1941,134 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		b, _ := json.Marshal(m)
 		cfgMgr.SetConfig("app.hot_manifest", string(b), "json", "Mobile hot-update configuration")
 		writeJSON(w, http.StatusOK, m)
+	})
+
+	// Mobile client diagnostic log reporting & admin inspection
+	type clientLogEntry struct {
+		ID          int64    `json:"id"`
+		ReceivedAt  string   `json:"received_at"`
+		UserID      int64    `json:"user_id"`
+		Username    string   `json:"username"`
+		AppVersion  string   `json:"app_version"`
+		Platform    string   `json:"platform"`
+		DeviceModel string   `json:"device_model"`
+		OSVersion   string   `json:"os_version"`
+		Reason      string   `json:"reason"`
+		Summary     string   `json:"summary"`
+		Logs        []string `json:"logs"`
+	}
+	var clientLogMu sync.Mutex
+	var clientLogSeq int64
+	clientLogRing := make([]clientLogEntry, 0, 100)
+
+	sanitizeLogText := func(s string) string {
+		s = strings.TrimSpace(s)
+		if len(s) > 2000 {
+			s = s[:2000] + "...(truncated)"
+		}
+		return s
+	}
+
+	mux.HandleFunc("POST /app/v1/logs", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			AppVersion  string   `json:"app_version"`
+			Platform    string   `json:"platform"`
+			DeviceModel string   `json:"device_model"`
+			OSVersion   string   `json:"os_version"`
+			Reason      string   `json:"reason"`
+			Summary     string   `json:"summary"`
+			Logs        []string `json:"logs"`
+		}
+		dec := json.NewDecoder(io.LimitReader(r.Body, 256*1024))
+		if err := dec.Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		if len(req.Logs) > 600 {
+			req.Logs = req.Logs[len(req.Logs)-600:]
+		}
+		cleanedLogs := make([]string, 0, len(req.Logs))
+		for _, line := range req.Logs {
+			line = sanitizeLogText(line)
+			if line == "" {
+				continue
+			}
+			low := strings.ToLower(line)
+			if strings.Contains(low, "bearer ") || strings.Contains(low, "authorization:") {
+				continue
+			}
+			cleanedLogs = append(cleanedLogs, line)
+		}
+
+		var uid int64
+		uname := ""
+		if u, ok := authUserFromCtx(r.Context()); ok {
+			uid = u.ID
+			uname = u.Username
+		}
+		if strings.TrimSpace(req.Reason) == "" {
+			req.Reason = "manual"
+		}
+
+		clientLogMu.Lock()
+		clientLogSeq++
+		entry := clientLogEntry{
+			ID:          clientLogSeq,
+			ReceivedAt:  time.Now().UTC().Format(time.RFC3339),
+			UserID:      uid,
+			Username:    uname,
+			AppVersion:  sanitizeLogText(req.AppVersion),
+			Platform:    sanitizeLogText(req.Platform),
+			DeviceModel: sanitizeLogText(req.DeviceModel),
+			OSVersion:   sanitizeLogText(req.OSVersion),
+			Reason:      sanitizeLogText(req.Reason),
+			Summary:     sanitizeLogText(req.Summary),
+			Logs:        cleanedLogs,
+		}
+		clientLogRing = append(clientLogRing, entry)
+		if len(clientLogRing) > 100 {
+			clientLogRing = clientLogRing[len(clientLogRing)-100:]
+		}
+		clientLogMu.Unlock()
+
+		log.Printf("[CLIENT_LOG #%d] user=%d(%s) app=%s platform=%s device=%q os=%q reason=%s lines=%d summary=%q",
+			entry.ID, entry.UserID, entry.Username, entry.AppVersion, entry.Platform, entry.DeviceModel, entry.OSVersion, entry.Reason, len(entry.Logs), entry.Summary)
+		for _, line := range entry.Logs {
+			log.Printf("[CLIENT_LOG #%d] %s", entry.ID, line)
+		}
+
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"ok":             true,
+			"id":             entry.ID,
+			"accepted_lines": len(entry.Logs),
+		})
+	})
+
+	mux.HandleFunc("GET /api/v1/admin/app/logs", func(w http.ResponseWriter, r *http.Request) {
+		if !requireAdmin(w, r) {
+			return
+		}
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit <= 0 || limit > 100 {
+			limit = 20
+		}
+		reasonFilter := strings.TrimSpace(r.URL.Query().Get("reason"))
+
+		clientLogMu.Lock()
+		out := make([]clientLogEntry, 0, limit)
+		for i := len(clientLogRing) - 1; i >= 0 && len(out) < limit; i-- {
+			e := clientLogRing[i]
+			if reasonFilter != "" && e.Reason != reasonFilter {
+				continue
+			}
+			out = append(out, e)
+		}
+		clientLogMu.Unlock()
+
+		writeJSON(w, http.StatusOK, map[string]any{
+			"count": len(out),
+			"logs":  out,
+		})
 	})
 
 	// S3 & OSS compatible northbound adapters

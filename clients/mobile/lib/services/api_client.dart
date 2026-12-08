@@ -820,6 +820,34 @@ class MeshImageApiClient {
     final raw = (data['groups'] as List<dynamic>? ?? []);
     return raw.map((e) => SimilarGroup.fromJson(e as Map<String, dynamic>)).toList();
   }
+
+  Future<Map<String, dynamic>> uploadDiagnosticLogs({
+    required String appVersion,
+    required String platform,
+    required String deviceModel,
+    required String osVersion,
+    required String reason,
+    String summary = '',
+    required List<String> logs,
+  }) async {
+    final res = await _send(
+      () => _http.post(
+        Uri.parse('$_cleanBase/app/v1/logs'),
+        headers: _headers(),
+        body: jsonEncode({
+          'app_version': appVersion,
+          'platform': platform,
+          'device_model': deviceModel,
+          'os_version': osVersion,
+          'reason': reason,
+          'summary': summary,
+          'logs': logs,
+        }),
+      ),
+      'uploadDiagnosticLogs failed',
+    );
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  }
 }
 
 class SimilarGroup {

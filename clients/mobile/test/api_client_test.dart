@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:meshimage_mobile/screens/server_setup_screen.dart';
 import 'package:meshimage_mobile/services/api_client.dart';
+import 'package:meshimage_mobile/services/app_logger.dart';
 import 'package:meshimage_mobile/services/hot_update.dart';
 import 'package:meshimage_mobile/services/media_cache.dart';
 import 'package:meshimage_mobile/services/media_metadata.dart';
@@ -993,5 +994,36 @@ void main() {
     ]);
 
     await tmpDl.delete(recursive: true);
+  });
+
+  test('AppLogger persists diagnostic entries and uploads to /app/v1/logs', () async {
+    SharedPreferences.setMockInitialValues({});
+    await AppLogger.instance.clear();
+    AppLogger.instance.info('DL_TEST', 'resolved DCIM/Camera');
+    AppLogger.instance.warn('DL_TEST', 'fallback trigger');
+
+    Map<String, dynamic>? capturedBody;
+    final mock = MockClient((req) async {
+      if (req.url.path == '/app/v1/logs' && req.method == 'POST') {
+        capturedBody = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(jsonEncode({'ok': true, 'id': 42, 'accepted_lines': 2}), 201);
+      }
+      return http.Response('not found', 404);
+    });
+
+    final api = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', token: 'jwt-test', client: mock);
+    final res = await AppLogger.instance.uploadLogs(
+      api,
+      reason: 'manual',
+      includeDeviceProbe: false,
+      summary: 'test summary',
+    );
+    expect(res['ok'], true);
+    expect(res['id'], 42);
+    expect(capturedBody?['reason'], 'manual');
+    expect(capturedBody?['summary'], 'test summary');
+    final sentLogs = (capturedBody?['logs'] as List).map((e) => e.toString()).toList();
+    expect(sentLogs.any((l) => l.contains('[DL_TEST] resolved DCIM/Camera')), true);
+    expect(sentLogs.any((l) => l.contains('[DL_TEST] fallback trigger')), true);
   });
 }

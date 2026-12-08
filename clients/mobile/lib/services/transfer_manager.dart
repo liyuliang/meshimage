@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api_client.dart';
+import 'app_logger.dart';
 import 'media_cache.dart';
 import 'media_metadata.dart';
 
@@ -396,10 +397,11 @@ class TransferManager extends ChangeNotifier {
     final effectiveExif = (exif != null && exif.isNotEmpty) ? exif : extracted.exif;
     final effectiveGroup = albumGroup.isNotEmpty ? albumGroup : extracted.albumGroup;
 
+    final resolvedMediaType = mediaType.toUpperCase() == 'VIDEO' ? 'video' : (motionVideoBytes != null ? 'live_photo' : 'photo');
     final commitMeta = <String, dynamic>{
       'owner_id': userId,
       'original_filename': filename,
-      'media_type': mediaType.toUpperCase() == 'VIDEO' ? 'video' : (motionVideoBytes != null ? 'live_photo' : 'photo'),
+      'media_type': resolvedMediaType,
       'mime_type': effectiveMime,
       'format': effectiveFormat,
       'primary_object_hash': hash,
@@ -415,6 +417,20 @@ class TransferManager extends ChangeNotifier {
       if (effectiveGroup.isNotEmpty) 'album_group': effectiveGroup,
       if (effectiveCapturedAt != null) 'captured_at': effectiveCapturedAt.toUtc().toIso8601String(),
     };
+
+    DiagnosticLogger.instance.info('upload.enqueue', 'Enqueue upload', extra: {
+      'filename': filename,
+      'hash': hash.substring(0, 12),
+      'media_type': resolvedMediaType,
+      'mime_type': effectiveMime,
+      'format': effectiveFormat,
+      'album_group': effectiveGroup,
+      'size_bytes': bytes.length,
+      'is_live_photo': motionVideoBytes != null,
+      'width': effectiveWidth,
+      'height': effectiveHeight,
+      if (effectiveCapturedAt != null) 'captured_at': effectiveCapturedAt.toUtc().toIso8601String(),
+    });
 
     final effChunkSize = chunkSize > 0 ? chunkSize : defaultChunkSize;
     final totalChunks = bytes.isEmpty ? 1 : ((bytes.length + effChunkSize - 1) ~/ effChunkSize);
@@ -524,11 +540,20 @@ class TransferManager extends ChangeNotifier {
     bool autoStart = true,
   }) async {
     await ensureInitialized(api);
+    _boundApi = api;
     final activeExisting = _tasks.where((t) =>
         t.direction == TransferDirection.download &&
         (t.status == TransferStatus.queued || t.status == TransferStatus.running) &&
         (t.assetId == asset.id || (asset.primaryObjectHash.isNotEmpty && t.objectHash == asset.primaryObjectHash))).firstOrNull;
     if (activeExisting != null) return activeExisting;
+
+    AppLogger.instance.info(
+      'DL_ENQUEUE',
+      'id=${asset.id} file=${asset.originalFilename} mime=${asset.mimeType} albumGroup=${asset.albumGroup} '
+      'isScreenshot=${asset.isScreenshot} origRel=${asset.originalRelativePath} '
+      'hasCamExif=${asset.hasCameraExif} belongsToCam=${asset.belongsToCameraAlbum} '
+      'capturedAt=${asset.capturedAt} exif=${asset.exifJson}',
+    );
 
     final dlDir = await _resolveDownloadDir();
     final safeName = (asset.originalFilename.isNotEmpty ? asset.originalFilename : 'asset_${asset.id}')
@@ -788,7 +813,21 @@ class TransferManager extends ChangeNotifier {
       commitPayload['paired_video_hash'] = mvHash;
       task._motionVideoBytes = null;
     }
+    DiagnosticLogger.instance.info('upload.commit', 'Committing backup asset', extra: {
+      'filename': task.filename,
+      'hash': task.objectHash.length > 12 ? task.objectHash.substring(0, 12) : task.objectHash,
+      'media_type': commitPayload['media_type'] ?? '',
+      'album_group': commitPayload['album_group'] ?? '',
+      'mime_type': commitPayload['mime_type'] ?? '',
+      'has_paired_video': commitPayload.containsKey('paired_video_hash'),
+      'has_thumb_sm': commitPayload.containsKey('thumb_sm_hash'),
+      'has_thumb_md': commitPayload.containsKey('thumb_md_hash'),
+    });
     await api.commitBackupAsset(commitPayload);
+    DiagnosticLogger.instance.info('upload.commit.ok', 'Commit success', extra: {
+      'filename': task.filename,
+      'album_group': commitPayload['album_group'] ?? '',
+    });
     task._memoryBytes = null;
     await _cleanupTaskTempThumbs(task);
   }
@@ -940,6 +979,11 @@ class TransferManager extends ChangeNotifier {
       task.status = TransferStatus.completed;
       task.speedBytesPerSec = 0;
       task.updatedAt = DateTime.now();
+      DiagnosticLogger.instance.info('upload.complete', 'Upload completed', extra: {
+        'filename': task.filename,
+        'hash': task.objectHash.length > 12 ? task.objectHash.substring(0, 12) : task.objectHash,
+        'total_bytes': task.totalBytes,
+      });
       notifyListeners();
       await _persist();
       onAnyUploadCompleted?.call();
@@ -949,6 +993,11 @@ class TransferManager extends ChangeNotifier {
       } else {
         task.status = TransferStatus.failed;
         task.error = e.toString();
+        DiagnosticLogger.instance.error('upload.failed', 'Upload failed', extra: {
+          'filename': task.filename,
+          'hash': task.objectHash.length > 12 ? task.objectHash.substring(0, 12) : task.objectHash,
+          'error': e.toString(),
+        });
       }
       task.speedBytesPerSec = 0;
       task.updatedAt = DateTime.now();
@@ -1035,7 +1084,7 @@ class TransferManager extends ChangeNotifier {
     DateTime? creationDate,
   }) async {
     try {
-      final ok = await _galleryChannel.invokeMethod<bool>('saveToGallery', {
+      final res = await _galleryChannel.invokeMethod<Map<dynamic, dynamic>>('saveToGalleryDetailed', {
         'path': filePath,
         'title': title,
         'relativePath': relativePath,
@@ -1043,8 +1092,23 @@ class TransferManager extends ChangeNotifier {
         'isVideo': isVideo,
         if (creationDate != null) 'creationDateMs': creationDate.millisecondsSinceEpoch,
       });
-      return ok == true;
-    } catch (_) {
+      if (res == null) {
+        AppLogger.instance.warn('GALLERY_NATIVE', 'saveToGalleryDetailed returned null for title=$title rel=$relativePath');
+        return false;
+      }
+      final ok = res['ok'] == true;
+      final actualRel = (res['actualRelativePath'] ?? '').toString();
+      final actualBucket = (res['actualBucket'] ?? '').toString();
+      final err = (res['error'] ?? '').toString();
+      final rawLogs = (res['logs'] as List?)?.map((e) => e.toString()).join(' ; ') ?? '';
+      AppLogger.instance.log(
+        'GALLERY_NATIVE',
+        'ok=$ok title=$title reqRel=$relativePath actualRel=$actualRel actualBucket=$actualBucket err=$err trace=[$rawLogs]',
+        level: ok ? 'INFO' : 'WARN',
+      );
+      return ok;
+    } catch (e) {
+      AppLogger.instance.error('GALLERY_NATIVE', 'channel_error title=$title rel=$relativePath err=$e');
       return false;
     }
   }
@@ -1054,9 +1118,12 @@ class TransferManager extends ChangeNotifier {
   Future<String> detectDefaultCameraAlbumRelativePath({bool refresh = false}) async {
     if (_detectCameraAlbumOverride != null) {
       final raw = await _detectCameraAlbumOverride!();
-      return raw.trim().replaceAll('\\', '/').replaceAll(RegExp(r'^/+|/+$'), '');
+      final cleaned = raw.trim().replaceAll('\\', '/').replaceAll(RegExp(r'^/+|/+$'), '');
+      AppLogger.instance.info('CAM_DETECT', 'source=override result=$cleaned');
+      return cleaned;
     }
     if (!refresh && _cachedCameraAlbumPath != null && _cachedCameraAlbumPath!.isNotEmpty) {
+      AppLogger.instance.info('CAM_DETECT', 'source=cache result=$_cachedCameraAlbumPath');
       return _cachedCameraAlbumPath!;
     }
     var detected = '';
@@ -1066,12 +1133,15 @@ class TransferManager extends ChangeNotifier {
         if (res != null && res.trim().isNotEmpty) {
           detected = res.trim().replaceAll('\\', '/').replaceAll(RegExp(r'^/+|/+$'), '');
         }
-      } catch (_) {}
+      } catch (e) {
+        AppLogger.instance.warn('CAM_DETECT', 'native_detect_err=$e');
+      }
     }
     if (detected.isEmpty) {
       detected = 'DCIM/Camera';
     }
     _cachedCameraAlbumPath = detected;
+    AppLogger.instance.info('CAM_DETECT', 'source=native result=$detected');
     return detected;
   }
 
@@ -1089,10 +1159,20 @@ class TransferManager extends ChangeNotifier {
       if (task.belongsToCameraAlbum) {
         final detectedCamera = await detectDefaultCameraAlbumRelativePath();
         if (detectedCamera.isNotEmpty) {
-          return resolveTargetGalleryRelativePath(detectedCamera, isVideo: isVideo);
+          final resolvedCam = resolveTargetGalleryRelativePath(detectedCamera, isVideo: isVideo);
+          AppLogger.instance.info(
+            'DL_ALBUM',
+            'file=${task.filename} belongsToCam=true taskRel=${task.relativePath} detectedCam=$detectedCamera -> target=$resolvedCam',
+          );
+          return resolvedCam;
         }
       }
-      return resolveTargetGalleryRelativePath(task.relativePath, isVideo: isVideo);
+      final fallbackResolved = resolveTargetGalleryRelativePath(task.relativePath, isVideo: isVideo);
+      AppLogger.instance.info(
+        'DL_ALBUM',
+        'file=${task.filename} belongsToCam=${task.belongsToCameraAlbum} taskRel=${task.relativePath} -> target=$fallbackResolved',
+      );
+      return fallbackResolved;
     }
 
     if (_saveToGalleryOverride != null) {
@@ -1108,6 +1188,7 @@ class TransferManager extends ChangeNotifier {
     }
     if (_overrideDownloadDir != null) return true;
     if (!Platform.isAndroid && !Platform.isIOS) return true;
+    var finalSaved = false;
     try {
       final perm = await PhotoManager.requestPermissionExtend(
         requestOption: const PermissionRequestOption(
@@ -1117,7 +1198,10 @@ class TransferManager extends ChangeNotifier {
           ),
         ),
       );
-      if (!perm.hasAccess) return false;
+      if (!perm.hasAccess) {
+        AppLogger.instance.warn('DL_SAVE', 'permission denied file=${task.filename} state=$perm');
+        return false;
+      }
       final targetRelPath = await resolveAlbumPath();
       task.relativePath = targetRelPath;
       if (Platform.isAndroid) {
@@ -1129,8 +1213,10 @@ class TransferManager extends ChangeNotifier {
           isVideo: isVideo,
           creationDate: creationDate,
         )) {
+          finalSaved = true;
           return true;
         }
+        AppLogger.instance.warn('DL_SAVE', 'native primary failed, trying fallback defaultPath=$defaultPath file=${task.filename}');
         if (targetRelPath != defaultPath &&
             await _saveViaNativeAndroidGallery(
               filePath,
@@ -1141,6 +1227,7 @@ class TransferManager extends ChangeNotifier {
               creationDate: creationDate,
             )) {
           task.relativePath = defaultPath;
+          finalSaved = true;
           return true;
         }
       }
@@ -1163,17 +1250,28 @@ class TransferManager extends ChangeNotifier {
       AssetEntity? saved;
       try {
         saved = await trySave(targetRelPath);
-      } catch (_) {
+        AppLogger.instance.info('DL_SAVE', 'PhotoManager fallback primary rel=$targetRelPath savedId=${saved?.id}');
+      } catch (e) {
+        AppLogger.instance.warn('DL_SAVE', 'PhotoManager fallback primary err=$e');
         saved = null;
       }
       if (saved == null && targetRelPath != defaultPath) {
         saved = await trySave(defaultPath);
+        AppLogger.instance.info('DL_SAVE', 'PhotoManager fallback default rel=$defaultPath savedId=${saved?.id}');
         if (saved != null) task.relativePath = defaultPath;
       }
-      return saved != null;
+      finalSaved = saved != null;
+      return finalSaved;
     } catch (e) {
+      AppLogger.instance.error('DL_SAVE', 'Save to gallery failed file=${task.filename} err=$e');
       debugPrint('Save to gallery failed: $e');
       return false;
+    } finally {
+      AppLogger.instance.scheduleAutoFlush(
+        _boundApi,
+        reason: 'download_trace',
+        summary: '${task.filename} -> ${task.relativePath} saved=$finalSaved',
+      );
     }
   }
 
