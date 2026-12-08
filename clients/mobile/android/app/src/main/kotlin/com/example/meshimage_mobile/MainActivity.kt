@@ -2,14 +2,18 @@ package com.example.meshimage_mobile
 
 import android.annotation.SuppressLint
 import android.app.Dialog
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.MediaMetadataRetriever
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -24,14 +28,20 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.content.FileProvider
+import androidx.exifinterface.media.ExifInterface
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLConnection
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : FlutterActivity() {
     private var pendingOidcResult: MethodChannel.Result? = null
@@ -44,6 +54,124 @@ class MainActivity : FlutterActivity() {
         val data = intent.data
         if (data != null && data.scheme == "ltd.kutu.meshimage" && data.host == "callback") {
             completeOidcCallback(data.toString())
+        }
+    }
+
+    private fun saveMediaWithTimestamps(
+        sourcePath: String,
+        title: String,
+        relativePath: String,
+        mimeTypeArg: String,
+        isVideo: Boolean,
+        creationDateMs: Long?
+    ): Boolean {
+        val srcFile = File(sourcePath)
+        if (!srcFile.exists()) return false
+        var tempExifCopy: File? = null
+        try {
+            var inputFile = srcFile
+            val tsMs = creationDateMs?.takeIf { it > 0L }
+            val lowerName = title.lowercase(Locale.ROOT)
+            val isJpeg = !isVideo && (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || mimeTypeArg.lowercase(Locale.ROOT).contains("jpeg"))
+            if (isJpeg && tsMs != null) {
+                val copy = File(cacheDir, "dl_exif_${System.currentTimeMillis()}_${srcFile.name}")
+                srcFile.copyTo(copy, overwrite = true)
+                tempExifCopy = copy
+                try {
+                    val exif = ExifInterface(copy.absolutePath)
+                    if (exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL).isNullOrBlank()) {
+                        val fmt = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US)
+                        val formatted = fmt.format(Date(tsMs))
+                        exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, formatted)
+                        exif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, formatted)
+                        exif.setAttribute(ExifInterface.TAG_DATETIME, formatted)
+                        exif.saveAttributes()
+                    }
+                } catch (_: Exception) {}
+                inputFile = copy
+            }
+
+            val effectiveMs = tsMs ?: System.currentTimeMillis()
+            val effectiveSec = effectiveMs / 1000L
+            val resolvedMime = mimeTypeArg.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+                ?: URLConnection.guessContentTypeFromName(title)
+                ?: (if (isVideo) "video/mp4" else "image/jpeg")
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val cr = contentResolver
+                val collection = if (isVideo) {
+                    MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                } else {
+                    MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                }
+                val cleanRel = relativePath.trim().trim('/')
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, title)
+                    put(MediaStore.MediaColumns.TITLE, title)
+                    put(MediaStore.MediaColumns.MIME_TYPE, resolvedMime)
+                    put(MediaStore.MediaColumns.DATE_ADDED, effectiveSec)
+                    put(MediaStore.MediaColumns.DATE_MODIFIED, effectiveSec)
+                    put(MediaStore.MediaColumns.DATE_TAKEN, effectiveMs)
+                    if (cleanRel.isNotEmpty()) {
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, cleanRel)
+                    }
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri = cr.insert(collection, values) ?: return false
+                try {
+                    cr.openOutputStream(uri)?.use { out ->
+                        FileInputStream(inputFile).use { it.copyTo(out) }
+                    } ?: run {
+                        runCatching { cr.delete(uri, null, null) }
+                        return false
+                    }
+                    val publish = ContentValues().apply {
+                        put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        put(MediaStore.MediaColumns.DATE_TAKEN, effectiveMs)
+                        put(MediaStore.MediaColumns.DATE_MODIFIED, effectiveSec)
+                    }
+                    cr.update(uri, publish, null, null)
+
+                    // Also sync filesystem mtime + re-assert MediaStore columns after un-pending scan
+                    cr.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val destPath = c.getString(0)
+                            if (!destPath.isNullOrBlank()) {
+                                runCatching { File(destPath).setLastModified(effectiveMs) }
+                            }
+                        }
+                    }
+                    runCatching {
+                        val fixDates = ContentValues().apply {
+                            put(MediaStore.MediaColumns.DATE_TAKEN, effectiveMs)
+                            put(MediaStore.MediaColumns.DATE_ADDED, effectiveSec)
+                            put(MediaStore.MediaColumns.DATE_MODIFIED, effectiveSec)
+                        }
+                        cr.update(uri, fixDates, null, null)
+                    }
+                    cr.notifyChange(uri, null)
+                    return true
+                } catch (_: Exception) {
+                    runCatching { cr.delete(uri, null, null) }
+                    return false
+                }
+            } else {
+                val baseDir = Environment.getExternalStoragePublicDirectory(
+                    if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+                )
+                val subDir = relativePath.trim().trim('/').substringAfter('/', "MyPhoto").ifBlank { "MyPhoto" }
+                val targetDir = File(baseDir, subDir)
+                if (!targetDir.exists()) targetDir.mkdirs()
+                val destFile = File(targetDir, title)
+                inputFile.copyTo(destFile, overwrite = true)
+                runCatching { destFile.setLastModified(effectiveMs) }
+                MediaScannerConnection.scanFile(this, arrayOf(destFile.absolutePath), arrayOf(resolvedMime), null)
+                return true
+            }
+        } catch (_: Exception) {
+            return false
+        } finally {
+            tempExifCopy?.let { runCatching { it.delete() } }
         }
     }
 
@@ -202,8 +330,38 @@ class MainActivity : FlutterActivity() {
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "meshimage/updater")
         val oChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "meshimage/oidc")
         val thumbChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "meshimage/video_thumb")
+        val galleryChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "meshimage/gallery")
         oidcChannel = oChannel
         val mainHandler = Handler(Looper.getMainLooper())
+
+        galleryChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "saveToGallery" -> {
+                    val filePath = call.argument<String>("path") ?: ""
+                    val title = call.argument<String>("title") ?: ""
+                    val relativePath = call.argument<String>("relativePath") ?: ""
+                    val mimeTypeArg = call.argument<String>("mimeType") ?: ""
+                    val isVideo = call.argument<Boolean>("isVideo") ?: false
+                    val creationDateMs = call.argument<Number>("creationDateMs")?.toLong()
+                    if (filePath.isEmpty() || !File(filePath).exists()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    Thread {
+                        val ok = saveMediaWithTimestamps(
+                            sourcePath = filePath,
+                            title = title.ifEmpty { File(filePath).name },
+                            relativePath = relativePath,
+                            mimeTypeArg = mimeTypeArg,
+                            isVideo = isVideo,
+                            creationDateMs = creationDateMs
+                        )
+                        mainHandler.post { result.success(ok) }
+                    }.start()
+                }
+                else -> result.notImplemented()
+            }
+        }
 
         thumbChannel.setMethodCallHandler { call, result ->
             when (call.method) {

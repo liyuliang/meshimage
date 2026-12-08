@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -170,6 +171,7 @@ class TransferManager extends ChangeNotifier {
 
   static const _prefsKey = 'myphoto_transfer_tasks_v1';
   static const _dlHashPrefsKey = 'myphoto_dl_hashes_v1';
+  static const MethodChannel _galleryChannel = MethodChannel('meshimage/gallery');
   static const int defaultChunkSize = 512 * 1024; // 512 KB
   static const int maxConcurrentUploads = 3;
 
@@ -982,19 +984,54 @@ class TransferManager extends ChangeNotifier {
     }
     try {
       final f = File(filePath);
-      if (await f.exists() && await f.length() <= 32 * 1024 * 1024) {
-        final bytes = await f.readAsBytes();
-        final meta = extractFullMediaMetadata(
-          bytes,
-          filename: task.filename,
-          mediaType: isVideo ? 'video' : 'photo',
-        );
-        if (meta.capturedAt != null && meta.capturedAt!.year >= 1971) {
-          return meta.capturedAt!.toLocal();
-        }
+      final bytes = (await f.exists() && await f.length() <= 32 * 1024 * 1024)
+          ? await f.readAsBytes()
+          : Uint8List(0);
+      final meta = extractFullMediaMetadata(
+        bytes,
+        filename: task.filename,
+        mediaType: isVideo ? 'video' : 'photo',
+      );
+      if (meta.capturedAt != null && meta.capturedAt!.year >= 1971) {
+        return meta.capturedAt!.toLocal();
       }
     } catch (_) {}
+    final fnMatch = RegExp(r'(?:^|[^0-9])(20\d{2})(\d{2})(\d{2})[_-]?(\d{2})(\d{2})(\d{2})(?:[^0-9]|$)').firstMatch(task.filename);
+    if (fnMatch != null) {
+      final y = int.tryParse(fnMatch.group(1)!) ?? 0;
+      final m = int.tryParse(fnMatch.group(2)!) ?? 0;
+      final d = int.tryParse(fnMatch.group(3)!) ?? 0;
+      final hh = int.tryParse(fnMatch.group(4)!) ?? 0;
+      final mm = int.tryParse(fnMatch.group(5)!) ?? 0;
+      final ss = int.tryParse(fnMatch.group(6)!) ?? 0;
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31 && hh <= 23 && mm <= 59 && ss <= 59) {
+        return DateTime(y, m, d, hh, mm, ss);
+      }
+    }
     return null;
+  }
+
+  Future<bool> _saveViaNativeAndroidGallery(
+    String filePath, {
+    required String title,
+    required String relativePath,
+    required String mimeType,
+    required bool isVideo,
+    DateTime? creationDate,
+  }) async {
+    try {
+      final ok = await _galleryChannel.invokeMethod<bool>('saveToGallery', {
+        'path': filePath,
+        'title': title,
+        'relativePath': relativePath,
+        'mimeType': mimeType,
+        'isVideo': isVideo,
+        if (creationDate != null) 'creationDateMs': creationDate.millisecondsSinceEpoch,
+      });
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<bool> _saveDownloadedToGallery(TransferTask task, String filePath) async {
@@ -1028,6 +1065,29 @@ class TransferManager extends ChangeNotifier {
         ),
       );
       if (!perm.hasAccess) return false;
+      if (Platform.isAndroid) {
+        if (await _saveViaNativeAndroidGallery(
+          filePath,
+          title: task.filename,
+          relativePath: targetRelPath,
+          mimeType: task.mimeType,
+          isVideo: isVideo,
+          creationDate: creationDate,
+        )) {
+          return true;
+        }
+        if (targetRelPath != defaultPath &&
+            await _saveViaNativeAndroidGallery(
+              filePath,
+              title: task.filename,
+              relativePath: defaultPath,
+              mimeType: task.mimeType,
+              isVideo: isVideo,
+              creationDate: creationDate,
+            )) {
+          return true;
+        }
+      }
       Future<AssetEntity?> trySave(String relPath) {
         return isVideo
             ? PhotoManager.editor.saveVideo(

@@ -4,6 +4,27 @@
 
 ---
 
+## 2026-12-08（Android 原生 MediaStore 与 EXIF 写入修复无 EXIF 图片下载仍显示今天的问题）
+
+- **改动范围**：
+  - `clients/mobile/android/app/build.gradle.kts`
+  - `clients/mobile/android/app/src/main/kotlin/com/example/meshimage_mobile/MainActivity.kt`
+  - `clients/mobile/lib/services/transfer_manager.dart`
+  - `clients/mobile/test/api_client_test.dart`
+- **根因定位**：
+  - 以 `TITANS_20261201_172931.jpg`（`id = 3`）为例，该文件为纯 JFIF 格式 JPEG，内部不含 EXIF `DateTimeOriginal`。
+  - `photo_manager` 插件的 Android 原生实现 `IDBUtils.kt` 在插入 `MediaStore` 时始终把 `DATE_ADDED` 和 `DATE_MODIFIED` 设为当前系统秒级时间，在 `IS_PENDING = 0` 触发系统媒体扫描后，缺少 EXIF 的图片在系统相册中仍按当前日期归类为“今天”。
+- **核心实现说明**：
+  1. **新增 Android 原生通道 `meshimage/gallery` (`saveToGallery`)**：
+     - 对不含 `TAG_DATETIME_ORIGINAL` 的 JPEG 图片，在写入前通过 `androidx.exifinterface.media.ExifInterface` 向临时副本注入 `DateTimeOriginal` / `DateTimeDigitized` / `DateTime`；
+     - 插入 Android `MediaStore` 时将 `DATE_TAKEN`、`DATE_ADDED`、`DATE_MODIFIED` 全部设为原拍摄时间，解除 `IS_PENDING` 后再次同步底层文件 `lastModified` 与 `MediaStore` 日期列。
+  2. **文件名日期兜底**：
+     - `TransferManager._resolveCreationDate()` 在 `captured_at` 与 EXIF 均缺失时，补充解析文件名时间戳（如 `TITANS_20261201_172931.jpg`），并优先走原生通道保存 Android 媒体。
+- **测试与验证**：
+  - 在 `api_client_test.dart` 补充 `TITANS_20261201_172931.jpg` 文件名时间戳兜底测试，待提交后由 GitHub Actions CI 执行 `flutter test` 与 APK 编译验证。
+
+---
+
 ## 2026-12-08（修复相似清理页 `_error` 类型错误并同步友好错误组件）
 
 - **改动范围**：

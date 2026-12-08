@@ -834,6 +834,28 @@ void main() {
     expect(savedCalls[1].relativePath, 'Movies/MyPhoto');
     expect(savedCalls[1].creationDate, isNull);
 
+    // Filename timestamp fallback when neither captured_at nor EXIF is present
+    final fnMock = MockClient((req) async => http.Response.bytes(imgBytes, 200));
+    final fnApi = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', token: 'tok', client: fnMock);
+    DateTime? fnCaptured;
+    final fnMgr = TransferManager.createForTest(
+      downloadDir: tmpDl,
+      saveToGallery: (filePath, {required bool isVideo, required String title, required String relativePath, DateTime? creationDate}) async {
+        fnCaptured = creationDate;
+        return true;
+      },
+    );
+    final fnAsset = MediaAsset.fromJson({
+      'id': 503,
+      'original_filename': 'TITANS_20261201_172931.jpg',
+      'media_type': 'photo',
+      'mime_type': 'image/jpeg',
+      'size_bytes': imgBytes.length,
+    });
+    final t3 = await fnMgr.enqueueDownload(api: fnApi, asset: fnAsset, autoStart: false);
+    await fnMgr.resumeTask(t3.id, fnApi);
+    expect(fnCaptured, DateTime(2026, 12, 1, 17, 29, 31));
+
     expect(TransferManager.resolveTargetGalleryRelativePath('Pictures/WeiXin/', isVideo: false), 'Pictures/WeiXin');
     expect(TransferManager.resolveTargetGalleryRelativePath('/storage/emulated/0/Movies/Clips/', isVideo: true), 'Movies/Clips');
     expect(TransferManager.resolveTargetGalleryRelativePath('Download/Tmp', isVideo: false), 'Pictures/MyPhoto');
