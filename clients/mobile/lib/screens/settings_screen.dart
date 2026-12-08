@@ -634,7 +634,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ],
               ),
-              CupertinoListSection.insetGrouped(
+            ),
+            SliverToBoxAdapter(
+              child: CupertinoListSection.insetGrouped(
                 header: Text(IOSTheme.tr('更新', 'Update'), style: TextStyle(color: IOSTheme.textDim)),
                 children: [
                   CupertinoListTile(
