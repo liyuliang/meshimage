@@ -1163,16 +1163,13 @@ class TransferManager extends ChangeNotifier {
     }
 
     Future<String> resolveAlbumPath() async {
-      // Route to camera album when belongsToCameraAlbum OR albumGroup is 'camera'
-      final shouldUseCameraAlbum = task.belongsToCameraAlbum ||
-          task.albumGroup.toLowerCase() == 'camera';
-      if (shouldUseCameraAlbum) {
+      if (task.belongsToCameraAlbum) {
         final detectedCamera = await detectDefaultCameraAlbumRelativePath();
         if (detectedCamera.isNotEmpty) {
           final resolvedCam = resolveTargetGalleryRelativePath(detectedCamera, isVideo: isVideo);
           AppLogger.instance.info(
             'DL_ALBUM',
-            'file=${task.filename} belongsToCam=${task.belongsToCameraAlbum} albumGroup=${task.albumGroup} taskRel=${task.relativePath} detectedCam=$detectedCamera -> target=$resolvedCam',
+            'file=${task.filename} belongsToCam=true albumGroup=${task.albumGroup} taskRel=${task.relativePath} detectedCam=$detectedCamera -> target=$resolvedCam',
           );
           return resolvedCam;
         }
