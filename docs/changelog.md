@@ -4,6 +4,36 @@
 
 ---
 
+## 2026-12-08（会话无感续签、401 自动恢复与友好网络/同步错误提示）
+
+- **改动范围**：
+  - `server/internal/gateway/native/router.go`
+  - `server/internal/gateway/native/router_test.go`
+  - `clients/mobile/lib/services/api_client.dart`
+  - `clients/mobile/lib/main.dart`
+  - `clients/mobile/lib/widgets/sync_error_view.dart`
+  - `clients/mobile/lib/screens/gallery_screen.dart`
+  - `clients/mobile/lib/screens/albums_screen.dart`
+  - `clients/mobile/lib/screens/server_setup_screen.dart`
+  - `clients/mobile/test/api_client_test.dart`
+- **根因定位**：
+  - 服务端 JWT 默认有效期仅 24 小时且缺少续签接口，移动端启动时只判断本地 `meshimage_jwt_token` 非空便进入主页并吞掉 `getMe()` 的 401 异常，导致超过 24 小时重开 App 后 `syncAlbums` 持续报错 `Sync failed: 401` 且下拉刷新无法恢复。
+  - `GalleryScreen` / `AlbumsScreen` 直接把原始异常 `e.toString()` 显示在顶部小红字里，断网或 401 时无中文友好说明、无重试/重新登录按钮，空数据时还误显示「暂无媒体」。
+- **核心实现说明**：
+  1. **服务端长效会话与续签**（`router.go`、`router_test.go`）：
+     - 将会话 JWT 有效期从 24 小时延长至 30 天（`30*24*time.Hour`）；
+     - 新增 `POST /app/v1/auth/refresh` 鉴权接口用于签发新 JWT 并返回最新用户信息，补充单元测试 `TestAuthRefreshEndpoint`。
+  2. **客户端自动续签与 401/断网区分**（`api_client.dart`、`main.dart`、`server_setup_screen.dart`）：
+     - 新增 `ApiException`（区分 `isUnauthorized` / `isNetworkError` / `statusCode`）、15 秒超时包装与 `friendlyApiErrorMessage()`，新增 `refreshSession()`（兼容旧服务 404 时降级校验 `/auth/me`）。
+     - `MeshImageApp` 引入 `WidgetsBindingObserver`，启动与回到前台时自动调用 `refreshSession()` 并持久化新 token；仅在明确收到 401 时清理失效 token 跳转登录页并提示「登录状态已过期，请重新登录」，断网时保留本地登录态。
+  3. **友好错误提示 UI**（`sync_error_view.dart`、`gallery_screen.dart`、`albums_screen.dart`）：
+     - 新增共享组件 `SyncErrorBanner` 与 `SyncErrorStateCard`：区分断网/超时、登录过期与其他异常，提供「重试」「重新登录」按钮；首次同步失败且本地无列表数据时展示居中错误卡片而非「暂无媒体」；补充相册分类详情页 `_refresh()` 的异常捕获与错误横幅。
+- **测试与验证**：
+  - `make test-server`（含新增 `TestAuthRefreshEndpoint`）与 `make test-web` 全部通过；
+  - `api_client_test.dart` 新增 401、断网、`refreshSession()` 单元测试，待 CI 执行 `flutter test`。
+
+---
+
 ## 2026-12-08（下载保存至系统相册保留原拍摄时间）
 
 - **改动范围**：

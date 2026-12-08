@@ -840,4 +840,59 @@ void main() {
 
     await tmpDl.delete(recursive: true);
   });
+
+  test('MeshImageApiClient handles 401 unauthorized, network errors, and session refresh', () async {
+    var unauthCalls = 0;
+    String? refreshedToken;
+
+    final unauthMock = MockClient((req) async => http.Response('{"error":"expired"}', 401));
+    final api1 = MeshImageApiClient(
+      baseUrl: 'http://127.0.0.1:8080',
+      token: 'old-tok',
+      client: unauthMock,
+      onUnauthorized: () => unauthCalls++,
+    );
+    await expectLater(
+      () => api1.syncAlbums(userId: 1),
+      throwsA(isA<ApiException>().having((e) => e.isUnauthorized, 'isUnauthorized', true)),
+    );
+    expect(unauthCalls, 1);
+
+    final offlineMock = MockClient((req) async => throw const SocketException('Network unreachable'));
+    final api2 = MeshImageApiClient(
+      baseUrl: 'http://127.0.0.1:8080',
+      token: 'old-tok',
+      client: offlineMock,
+      onUnauthorized: () => unauthCalls++,
+    );
+    await expectLater(
+      () => api2.syncAlbums(userId: 1),
+      throwsA(isA<ApiException>().having((e) => e.isNetworkError, 'isNetworkError', true)),
+    );
+    expect(unauthCalls, 1); // Offline must not clear token
+
+    final refreshMock = MockClient((req) async {
+      if (req.url.path == '/app/v1/auth/refresh' && req.method == 'POST') {
+        return http.Response(
+          jsonEncode({
+            'token': 'fresh-jwt-token',
+            'user': {'id': 9, 'username': 'refreshed-user'},
+          }),
+          200,
+        );
+      }
+      return http.Response('not found', 404);
+    });
+    final api3 = MeshImageApiClient(
+      baseUrl: 'http://127.0.0.1:8080',
+      token: 'old-tok',
+      client: refreshMock,
+      onTokenRefreshed: (tok) => refreshedToken = tok,
+    );
+    final nextTok = await api3.refreshSession();
+    expect(nextTok, 'fresh-jwt-token');
+    expect(api3.token, 'fresh-jwt-token');
+    expect(refreshedToken, 'fresh-jwt-token');
+    expect(MeshImageApiClient.sharedProfile.value?.username, 'refreshed-user');
+  });
 }

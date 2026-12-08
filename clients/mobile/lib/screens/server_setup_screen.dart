@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:http/http.dart' as http;
+import '../services/api_client.dart';
 import '../theme/ios_theme.dart';
 import 'pre_login_settings_screen.dart';
 
@@ -19,6 +20,7 @@ String normalizeServerUrl(String raw) {
 class ServerSetupScreen extends StatefulWidget {
   final String initialUrl;
   final String initialUsername;
+  final String? initialNotice;
   final Future<void> Function(String url, String username, String password) onConnected;
   final Future<void> Function(String url)? onConnectedOIDC;
   final ValueChanged<String>? onServerUrlSaved;
@@ -27,6 +29,7 @@ class ServerSetupScreen extends StatefulWidget {
     super.key,
     this.initialUrl = '',
     this.initialUsername = 'admin',
+    this.initialNotice,
     required this.onConnected,
     this.onConnectedOIDC,
     this.onServerUrlSaved,
@@ -49,6 +52,7 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
     _serverUrl = normalizeServerUrl(widget.initialUrl);
     _usernameCtrl = TextEditingController(text: widget.initialUsername);
     _passwordCtrl = TextEditingController();
+    _error = widget.initialNotice;
   }
 
   @override
@@ -56,6 +60,9 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialUrl != widget.initialUrl) {
       _serverUrl = normalizeServerUrl(widget.initialUrl);
+    }
+    if (oldWidget.initialNotice != widget.initialNotice && widget.initialNotice != null) {
+      _error = widget.initialNotice;
     }
   }
 
@@ -109,7 +116,7 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
       }
       await widget.onConnected(normalized, uname, pwd);
     } catch (e) {
-      setState(() => _error = '${IOSTheme.tr('连接失败', 'Connection failed')} ($normalized): $e');
+      setState(() => _error = '${IOSTheme.tr('连接失败', 'Connection failed')}: ${friendlyApiErrorMessage(e)}');
     } finally {
       if (mounted) setState(() => _checking = false);
     }
@@ -135,7 +142,7 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
       }
       await widget.onConnectedOIDC!(normalized);
     } catch (e) {
-      setState(() => _error = '${IOSTheme.tr('OIDC 失败', 'OIDC failed')} ($normalized): $e');
+      setState(() => _error = '${IOSTheme.tr('OIDC 登录失败', 'OIDC failed')}: ${friendlyApiErrorMessage(e)}');
     } finally {
       if (mounted) setState(() => _checking = false);
     }

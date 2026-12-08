@@ -832,7 +832,7 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 	mux.HandleFunc("PATCH /app/v1/assets/{id}", handleAssetUpdate)
 	mux.HandleFunc("PUT /app/v1/assets/{id}", handleAssetUpdate)
 
-	jwtMgr := auth.NewJWTManager(os.Getenv("MESHIMAGE_JWT_SECRET"), 24*time.Hour)
+	jwtMgr := auth.NewJWTManager(os.Getenv("MESHIMAGE_JWT_SECRET"), 30*24*time.Hour)
 	loadLogtoVerifier := func() *auth.OIDCVerifier {
 		ep := cfgMgr.GetString("logto.endpoint")
 		appID := cfgMgr.GetString("logto.app_id")
@@ -957,6 +957,22 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			}
 		}
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid token"})
+	})
+	mux.HandleFunc("POST /app/v1/auth/refresh", func(w http.ResponseWriter, r *http.Request) {
+		u, ok := authUserFromCtx(r.Context())
+		if !ok || u == nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+			return
+		}
+		tok, err := jwtMgr.Issue(u.ID, u.Username, "session-refresh")
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"token": tok,
+			"user":  u,
+		})
 	})
 	mux.HandleFunc("POST /app/v1/auth/login", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

@@ -1,9 +1,63 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import '../theme/ios_theme.dart';
 import 'media_metadata.dart';
+
+class ApiException implements Exception {
+  final int statusCode;
+  final String message;
+  final bool isUnauthorized;
+  final bool isNetworkError;
+
+  const ApiException({
+    this.statusCode = 0,
+    required this.message,
+    this.isUnauthorized = false,
+    this.isNetworkError = false,
+  });
+
+  @override
+  String toString() => message;
+}
+
+bool isUnauthorizedError(Object error) => error is ApiException && error.isUnauthorized;
+
+bool isNetworkError(Object error) =>
+    (error is ApiException && error.isNetworkError) ||
+    error is SocketException ||
+    error is TimeoutException ||
+    error is http.ClientException;
+
+String friendlyApiErrorMessage(Object error) {
+  if (isUnauthorizedError(error)) {
+    return IOSTheme.tr('登录状态已过期，请重新登录', 'Session expired, please sign in again');
+  }
+  if (isNetworkError(error)) {
+    return IOSTheme.tr('网络连接不可用，请检查网络或服务器地址', 'Network unavailable, check connection or server URL');
+  }
+  if (error is ApiException) {
+    return error.message;
+  }
+  final raw = error.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
+  final lower = raw.toLowerCase();
+  if (lower.contains('socketexception') ||
+      lower.contains('failed host lookup') ||
+      lower.contains('connection refused') ||
+      lower.contains('network is unreachable') ||
+      lower.contains('timed out') ||
+      lower.contains('clientexception')) {
+    return IOSTheme.tr('网络连接不可用，请检查网络或服务器地址', 'Network unavailable, check connection or server URL');
+  }
+  if (lower.contains('401')) {
+    return IOSTheme.tr('登录状态已过期，请重新登录', 'Session expired, please sign in again');
+  }
+  return raw;
+}
 
 class UserProfile {
   final int id;
@@ -261,11 +315,15 @@ class MeshImageApiClient {
   final String baseUrl;
   final http.Client _http;
   String token;
+  VoidCallback? onUnauthorized;
+  ValueChanged<String>? onTokenRefreshed;
 
   MeshImageApiClient({
     required this.baseUrl,
     this.token = '',
     http.Client? client,
+    this.onUnauthorized,
+    this.onTokenRefreshed,
   }) : _http = client ?? http.Client();
 
   String get _cleanBase => baseUrl.replaceAll(RegExp(r'/$'), '');
@@ -277,13 +335,62 @@ class MeshImageApiClient {
     return h;
   }
 
+  Future<http.Response> _send(
+    Future<http.Response> Function() request,
+    String op, {
+    bool notifyUnauthorized = true,
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    final http.Response res;
+    try {
+      res = await request().timeout(timeout);
+    } on TimeoutException {
+      throw ApiException(
+        isNetworkError: true,
+        message: IOSTheme.tr('连接服务器超时，请检查网络后重试', 'Request timed out, please check network'),
+      );
+    } on SocketException {
+      throw ApiException(
+        isNetworkError: true,
+        message: IOSTheme.tr('网络连接不可用，请检查网络或服务器地址', 'Network unavailable, check connection or server URL'),
+      );
+    } on http.ClientException {
+      throw ApiException(
+        isNetworkError: true,
+        message: IOSTheme.tr('网络连接失败，请检查网络或服务器地址', 'Connection failed, check network or server URL'),
+      );
+    }
+    if (res.statusCode == 401) {
+      if (notifyUnauthorized) {
+        onUnauthorized?.call();
+      }
+      throw ApiException(
+        statusCode: 401,
+        isUnauthorized: true,
+        message: IOSTheme.tr('登录状态已过期，请重新登录', 'Session expired, please sign in again'),
+      );
+    }
+    if (res.statusCode >= 300) {
+      throw ApiException(
+        statusCode: res.statusCode,
+        message: res.statusCode >= 500
+            ? IOSTheme.tr('服务器开小差了 (${res.statusCode})，请稍后重试', 'Server error (${res.statusCode}), please try again')
+            : '$op (${res.statusCode})',
+      );
+    }
+    return res;
+  }
+
   Future<({String token, int userId})> login({required String username, String password = '', String deviceId = 'flutter-ios'}) async {
-    final res = await _http.post(
-      Uri.parse('$_cleanBase/app/v1/auth/login'),
-      headers: _headers(),
-      body: jsonEncode({'username': username, 'password': password, 'device_id': deviceId}),
+    final res = await _send(
+      () => _http.post(
+        Uri.parse('$_cleanBase/app/v1/auth/login'),
+        headers: _headers(),
+        body: jsonEncode({'username': username, 'password': password, 'device_id': deviceId}),
+      ),
+      'Login failed',
+      notifyUnauthorized: false,
     );
-    if (res.statusCode >= 300) throw Exception('Login failed: ${res.statusCode}');
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     token = (data['token'] ?? '') as String;
     final uid = (data['user_id'] ?? 1) as int;
@@ -291,26 +398,64 @@ class MeshImageApiClient {
   }
 
   Future<Map<String, dynamic>> getOIDCConfig() async {
-    final res = await _http.get(Uri.parse('$_cleanBase/app/v1/auth/oidc/config'));
-    if (res.statusCode >= 300) throw Exception('OIDC config failed: ${res.statusCode}');
+    final res = await _send(
+      () => _http.get(Uri.parse('$_cleanBase/app/v1/auth/oidc/config')),
+      'OIDC config failed',
+      notifyUnauthorized: false,
+    );
     return jsonDecode(res.body) as Map<String, dynamic>;
   }
 
   Future<Map<String, dynamic>> loginWithOIDC({String idToken = '', String code = '', String redirectUri = '', String codeVerifier = ''}) async {
-    final res = await _http.post(
-      Uri.parse('$_cleanBase/app/v1/auth/oidc/callback'),
-      headers: _headers(),
-      body: jsonEncode({
-        'id_token': idToken,
-        'code': code,
-        'redirect_uri': redirectUri,
-        'code_verifier': codeVerifier,
-      }),
+    final res = await _send(
+      () => _http.post(
+        Uri.parse('$_cleanBase/app/v1/auth/oidc/callback'),
+        headers: _headers(),
+        body: jsonEncode({
+          'id_token': idToken,
+          'code': code,
+          'redirect_uri': redirectUri,
+          'code_verifier': codeVerifier,
+        }),
+      ),
+      'OIDC login failed',
+      notifyUnauthorized: false,
     );
-    if (res.statusCode >= 300) throw Exception('OIDC login failed: ${res.statusCode}');
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     token = (data['token'] ?? '') as String;
     return data;
+  }
+
+  Future<String?> refreshSession() async {
+    if (token.isEmpty) return null;
+    try {
+      final res = await _send(
+        () => _http.post(
+          Uri.parse('$_cleanBase/app/v1/auth/refresh'),
+          headers: _headers(json: false),
+        ),
+        'Refresh session failed',
+        notifyUnauthorized: false,
+      );
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      final nextToken = (data['token'] ?? '').toString().trim();
+      if (nextToken.isNotEmpty) {
+        token = nextToken;
+        onTokenRefreshed?.call(nextToken);
+      }
+      final rawUser = data['user'];
+      if (rawUser is Map<String, dynamic>) {
+        sharedProfile.value = UserProfile.fromJson(rawUser);
+      }
+      return token;
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) {
+        // Older server without /auth/refresh: validate current token via /auth/me.
+        await getMe(notifyUnauthorized: false);
+        return token;
+      }
+      rethrow;
+    }
   }
 
   Future<List<MediaAsset>> syncAlbums({
@@ -325,20 +470,21 @@ class MeshImageApiClient {
       'cursor': '$cursor',
       'exclude_screenshots': '$excludeScreenshots',
     });
-    final res = await _http.get(uri, headers: _headers(json: false));
-    if (res.statusCode >= 300) throw Exception('Sync failed: ${res.statusCode}');
+    final res = await _send(() => _http.get(uri, headers: _headers(json: false)), 'Sync failed');
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     final list = (data['assets'] as List<dynamic>? ?? []);
     return list.map((e) => MediaAsset.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<Set<String>> batchCheck(List<String> hashes) async {
-    final res = await _http.post(
-      Uri.parse('$_cleanBase/app/v1/backup/batch-check'),
-      headers: _headers(),
-      body: jsonEncode({'hashes': hashes}),
+    final res = await _send(
+      () => _http.post(
+        Uri.parse('$_cleanBase/app/v1/backup/batch-check'),
+        headers: _headers(),
+        body: jsonEncode({'hashes': hashes}),
+      ),
+      'batchCheck failed',
     );
-    if (res.statusCode >= 300) throw Exception('batchCheck failed: ${res.statusCode}');
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     return (data['existing'] as List<dynamic>? ?? []).map((e) => e.toString()).toSet();
   }
@@ -457,21 +603,23 @@ class MeshImageApiClient {
   }
 
   Future<MediaAsset> requestRestore({required int assetId, required int actorId}) async {
-    final res = await _http.post(
-      Uri.parse('$_cleanBase/app/v1/assets/$assetId/restore'),
-      headers: _headers(),
-      body: jsonEncode({'actor_id': actorId}),
+    final res = await _send(
+      () => _http.post(
+        Uri.parse('$_cleanBase/app/v1/assets/$assetId/restore'),
+        headers: _headers(),
+        body: jsonEncode({'actor_id': actorId}),
+      ),
+      'restore failed',
     );
-    if (res.statusCode >= 300) throw Exception('restore failed: ${res.statusCode}');
     return MediaAsset.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
   }
 
-  Future<UserProfile> getMe() async {
-    final res = await _http.get(
-      Uri.parse('$_cleanBase/app/v1/auth/me'),
-      headers: _headers(json: false),
+  Future<UserProfile> getMe({bool notifyUnauthorized = true}) async {
+    final res = await _send(
+      () => _http.get(Uri.parse('$_cleanBase/app/v1/auth/me'), headers: _headers(json: false)),
+      'getMe failed',
+      notifyUnauthorized: notifyUnauthorized,
     );
-    if (res.statusCode >= 300) throw Exception('getMe failed: ${res.statusCode}');
     final profile = UserProfile.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
     sharedProfile.value = profile;
     return profile;
@@ -490,42 +638,50 @@ class MeshImageApiClient {
     if (isScreenshot != null) body['is_screenshot'] = isScreenshot;
     if (thumbSmHash != null && thumbSmHash.isNotEmpty) body['thumb_sm_hash'] = thumbSmHash;
     if (thumbMdHash != null && thumbMdHash.isNotEmpty) body['thumb_md_hash'] = thumbMdHash;
-    final res = await _http.patch(
-      Uri.parse('$_cleanBase/app/v1/assets/$assetId'),
-      headers: _headers(),
-      body: jsonEncode(body),
+    final res = await _send(
+      () => _http.patch(
+        Uri.parse('$_cleanBase/app/v1/assets/$assetId'),
+        headers: _headers(),
+        body: jsonEncode(body),
+      ),
+      'update failed',
     );
-    if (res.statusCode >= 300) throw Exception('update failed: ${res.statusCode}');
     return MediaAsset.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
   }
 
   Future<void> deleteAssets({required int actorId, required List<int> assetIds}) async {
     if (assetIds.isEmpty) return;
-    final res = await _http.post(
-      Uri.parse('$_cleanBase/app/v1/assets/batch-delete'),
-      headers: _headers(),
-      body: jsonEncode({'actor_id': actorId, 'asset_ids': assetIds}),
+    await _send(
+      () => _http.post(
+        Uri.parse('$_cleanBase/app/v1/assets/batch-delete'),
+        headers: _headers(),
+        body: jsonEncode({'actor_id': actorId, 'asset_ids': assetIds}),
+      ),
+      'delete failed',
     );
-    if (res.statusCode >= 300) throw Exception('delete failed: ${res.statusCode}');
   }
 
   Future<Map<String, dynamic>> createGroup({required int creatorId, required String name}) async {
-    final res = await _http.post(
-      Uri.parse('$_cleanBase/app/v1/groups'),
-      headers: _headers(),
-      body: jsonEncode({'creator_id': creatorId, 'name': name}),
+    final res = await _send(
+      () => _http.post(
+        Uri.parse('$_cleanBase/app/v1/groups'),
+        headers: _headers(),
+        body: jsonEncode({'creator_id': creatorId, 'name': name}),
+      ),
+      'createGroup failed',
     );
-    if (res.statusCode >= 300) throw Exception('createGroup failed: ${res.statusCode}');
     return jsonDecode(res.body) as Map<String, dynamic>;
   }
 
   Future<void> shareAssets({required int groupId, required int actorId, required List<int> assetIds}) async {
-    final res = await _http.post(
-      Uri.parse('$_cleanBase/app/v1/groups/$groupId/shares'),
-      headers: _headers(),
-      body: jsonEncode({'actor_id': actorId, 'asset_ids': assetIds}),
+    await _send(
+      () => _http.post(
+        Uri.parse('$_cleanBase/app/v1/groups/$groupId/shares'),
+        headers: _headers(),
+        body: jsonEncode({'actor_id': actorId, 'asset_ids': assetIds}),
+      ),
+      'shareAssets failed',
     );
-    if (res.statusCode >= 300) throw Exception('shareAssets failed: ${res.statusCode}');
   }
 
   Map<String, String> authHeaders() => _headers(json: false);
@@ -618,18 +774,16 @@ class MeshImageApiClient {
   }
 
   Future<MediaAsset> getAsset(int assetId) async {
-    final res = await _http.get(
-      Uri.parse('$_cleanBase/app/v1/assets/$assetId'),
-      headers: _headers(json: false),
+    final res = await _send(
+      () => _http.get(Uri.parse('$_cleanBase/app/v1/assets/$assetId'), headers: _headers(json: false)),
+      'getAsset failed',
     );
-    if (res.statusCode >= 300) throw Exception('getAsset failed: ${res.statusCode}');
     return MediaAsset.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
   }
 
   Future<List<SimilarGroup>> getSimilarGroups({required int userId}) async {
     final uri = Uri.parse('$_cleanBase/app/v1/albums/similar-groups').replace(queryParameters: {'user_id': '$userId'});
-    final res = await _http.get(uri, headers: _headers(json: false));
-    if (res.statusCode >= 300) throw Exception('getSimilarGroups failed: ${res.statusCode}');
+    final res = await _send(() => _http.get(uri, headers: _headers(json: false)), 'getSimilarGroups failed');
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     final raw = (data['groups'] as List<dynamic>? ?? []);
     return raw.map((e) => SimilarGroup.fromJson(e as Map<String, dynamic>)).toList();

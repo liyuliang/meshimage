@@ -22,7 +22,7 @@ class MeshImageApp extends StatefulWidget {
   State<MeshImageApp> createState() => _MeshImageAppState();
 }
 
-class _MeshImageAppState extends State<MeshImageApp> {
+class _MeshImageAppState extends State<MeshImageApp> with WidgetsBindingObserver {
   static const _keyUrl = 'meshimage_server_url';
   static const _keyUserId = 'meshimage_user_id';
   static const _keyUsername = 'meshimage_username';
@@ -32,26 +32,81 @@ class _MeshImageAppState extends State<MeshImageApp> {
   String? _serverUrl;
   int _userId = 1;
   String _username = 'admin';
+  String? _authNotice;
+  bool _refreshingSession = false;
   MeshImageApiClient? _api;
   final CupertinoTabController _tabCtrl = CupertinoTabController();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _tabCtrl.addListener(_onTabChanged);
     _loadSavedServer();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tabCtrl.removeListener(_onTabChanged);
     _tabCtrl.dispose();
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _api != null) {
+      _refreshSessionQuietly();
+    }
+  }
+
+  MeshImageApiClient _createBoundClient(String url, {String token = ''}) {
+    return MeshImageApiClient(
+      baseUrl: url,
+      token: token,
+      onUnauthorized: _handleSessionExpired,
+      onTokenRefreshed: _persistRefreshedToken,
+    );
+  }
+
+  Future<void> _persistRefreshedToken(String newToken) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_keyToken, newToken);
+    } catch (_) {}
+  }
+
+  Future<void> _handleSessionExpired() async {
+    if (_api == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_keyToken);
+    MeshImageApiClient.sharedProfile.value = null;
+    if (!mounted) return;
+    setState(() {
+      _api = null;
+      _authNotice = IOSTheme.tr('登录状态已过期，请重新登录', 'Session expired, please sign in again');
+    });
+  }
+
+  Future<void> _refreshSessionQuietly() async {
+    final client = _api;
+    if (client == null || _refreshingSession) return;
+    _refreshingSession = true;
+    try {
+      await client.refreshSession();
+    } catch (e) {
+      if (isUnauthorizedError(e)) {
+        await _handleSessionExpired();
+      }
+      // Keep current session when offline/network error so cached gallery remains usable.
+    } finally {
+      _refreshingSession = false;
+    }
+  }
+
   void _onTabChanged() {
     if (_api != null) {
-      _api!.getMe().catchError((_) => MeshImageApiClient.sharedProfile.value ?? UserProfile(id: _userId, username: _username));
+      _api!.getMe(notifyUnauthorized: false).catchError((_) => MeshImageApiClient.sharedProfile.value ?? UserProfile(id: _userId, username: _username));
     }
   }
 
@@ -67,17 +122,19 @@ class _MeshImageAppState extends State<MeshImageApp> {
       _userId = savedUid;
       _username = savedName;
       if (_serverUrl != null && savedToken.isNotEmpty) {
-        _api = MeshImageApiClient(baseUrl: _serverUrl!, token: savedToken);
+        _api = _createBoundClient(_serverUrl!, token: savedToken);
         MeshImageApiClient.sharedProfile.value = UserProfile(id: _userId, username: _username);
         TransferManager.instance.ensureInitialized(_api);
-        _api!.getMe().catchError((_) => MeshImageApiClient.sharedProfile.value!);
       }
       _loaded = true;
     });
+    if (_api != null) {
+      await _refreshSessionQuietly();
+    }
   }
 
   Future<void> _saveAndConnect(String url, String username, String password) async {
-    final api = MeshImageApiClient(baseUrl: url);
+    final api = _createBoundClient(url);
     final res = await api.login(username: username, password: password);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyUrl, url);
@@ -85,17 +142,18 @@ class _MeshImageAppState extends State<MeshImageApp> {
     await prefs.setString(_keyUsername, username);
     await prefs.setString(_keyToken, res.token);
     MeshImageApiClient.sharedProfile.value = UserProfile(id: res.userId, username: username);
-    api.getMe().catchError((_) => MeshImageApiClient.sharedProfile.value!);
+    api.getMe(notifyUnauthorized: false).catchError((_) => MeshImageApiClient.sharedProfile.value!);
     setState(() {
       _serverUrl = url;
       _userId = res.userId;
       _username = username;
+      _authNotice = null;
       _api = api;
     });
   }
 
   Future<void> _saveAndConnectOIDC(String url) async {
-    final api = MeshImageApiClient(baseUrl: url);
+    final api = _createBoundClient(url);
     final res = await OidcService.authenticate(api);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyUrl, url);
@@ -103,11 +161,12 @@ class _MeshImageAppState extends State<MeshImageApp> {
     await prefs.setString(_keyUsername, res.username);
     await prefs.setString(_keyToken, res.token);
     MeshImageApiClient.sharedProfile.value = UserProfile(id: res.userId, username: res.username);
-    api.getMe().catchError((_) => MeshImageApiClient.sharedProfile.value!);
+    api.getMe(notifyUnauthorized: false).catchError((_) => MeshImageApiClient.sharedProfile.value!);
     setState(() {
       _serverUrl = url;
       _userId = res.userId;
       _username = res.username;
+      _authNotice = null;
       _api = api;
     });
   }
@@ -125,6 +184,7 @@ class _MeshImageAppState extends State<MeshImageApp> {
     await prefs.remove(_keyToken);
     MeshImageApiClient.sharedProfile.value = null;
     setState(() {
+      _authNotice = null;
       _api = null;
     });
   }
@@ -150,6 +210,7 @@ class _MeshImageAppState extends State<MeshImageApp> {
             home: ServerSetupScreen(
               initialUrl: _serverUrl ?? '',
               initialUsername: _username,
+              initialNotice: _authNotice,
               onConnected: _saveAndConnect,
               onConnectedOIDC: _saveAndConnectOIDC,
               onServerUrlSaved: _saveServerUrlOnly,

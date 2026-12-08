@@ -8,6 +8,7 @@ import '../services/video_thumb_service.dart';
 import '../theme/ios_theme.dart';
 import '../widgets/asset_metadata_sheet.dart';
 import '../widgets/cached_media_image.dart';
+import '../widgets/sync_error_view.dart';
 import 'asset_viewer_screen.dart';
 import 'local_picker_screen.dart';
 
@@ -45,7 +46,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
   UserProfile? _profile;
   bool _loading = false;
   int _refreshRevision = 0;
-  String? _error;
+  Object? _error;
   bool _selectMode = false;
   final Set<int> _selectedIds = {};
 
@@ -282,7 +283,7 @@ class _GalleryScreenState extends State<GalleryScreen> {
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString());
+      setState(() => _error = e);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -710,14 +711,24 @@ class _GalleryScreenState extends State<GalleryScreen> {
                         physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
                         slivers: [
                           CupertinoSliverRefreshControl(onRefresh: _sync),
-                          if (_error != null)
+                          if (_error != null && sections.isNotEmpty)
                             SliverToBoxAdapter(
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-                                child: Text(_error!, style: const TextStyle(color: IOSTheme.dangerRed, fontSize: 12)),
+                              child: SyncErrorBanner(
+                                error: _error!,
+                                onRetry: _sync,
+                                onRelogin: widget.api.onUnauthorized,
                               ),
                             ),
-                          if (sections.isEmpty && !_loading)
+                          if (sections.isEmpty && !_loading && _error != null)
+                            SliverFillRemaining(
+                              hasScrollBody: false,
+                              child: SyncErrorStateCard(
+                                error: _error!,
+                                onRetry: _sync,
+                                onRelogin: widget.api.onUnauthorized,
+                              ),
+                            )
+                          else if (sections.isEmpty && !_loading)
                             SliverFillRemaining(
                               hasScrollBody: false,
                               child: Center(

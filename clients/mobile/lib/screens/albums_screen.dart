@@ -6,6 +6,7 @@ import '../services/video_thumb_service.dart';
 import '../theme/ios_theme.dart';
 import '../widgets/asset_metadata_sheet.dart';
 import '../widgets/cached_media_image.dart';
+import '../widgets/sync_error_view.dart';
 import 'asset_viewer_screen.dart';
 import 'groups_screen.dart';
 
@@ -105,7 +106,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
   List<MediaAsset> _assets = [];
   bool _loading = false;
   int _refreshRevision = 0;
-  String? _error;
+  Object? _error;
 
   @override
   void initState() {
@@ -130,7 +131,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
         _refreshRevision++;
       });
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = e);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -177,11 +178,20 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
           physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
           slivers: [
             CupertinoSliverRefreshControl(onRefresh: _sync),
-            if (_error != null)
+            if (_error != null && _assets.isNotEmpty)
               SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-                  child: Text(_error!, style: const TextStyle(color: IOSTheme.dangerRed, fontSize: 12)),
+                child: SyncErrorBanner(
+                  error: _error!,
+                  onRetry: _sync,
+                  onRelogin: widget.api.onUnauthorized,
+                ),
+              )
+            else if (_error != null && _assets.isEmpty && !_loading)
+              SliverToBoxAdapter(
+                child: SyncErrorStateCard(
+                  error: _error!,
+                  onRetry: _sync,
+                  onRelogin: widget.api.onUnauthorized,
                 ),
               ),
 
@@ -427,7 +437,7 @@ class _SimilarGroupsScreenState extends State<_SimilarGroupsScreen> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = e);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -698,6 +708,7 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
   late List<MediaAsset> _items;
   bool _loading = false;
   int _refreshRevision = 0;
+  Object? _error;
   bool _selectMode = false;
   final Set<int> _selectedIds = {};
 
@@ -708,7 +719,10 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
   }
 
   Future<void> _refresh() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final all = await widget.api.syncAlbums(userId: widget.userId);
       all.sort((a, b) {
@@ -721,6 +735,8 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
         _refreshRevision++;
       });
       await widget.onMutated();
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -875,7 +891,13 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
         child: Column(
           children: [
             Expanded(
-              child: _items.isEmpty
+              child: _items.isEmpty && _error != null && !_loading
+                  ? SyncErrorStateCard(
+                      error: _error!,
+                      onRetry: _refresh,
+                      onRelogin: widget.api.onUnauthorized,
+                    )
+                  : _items.isEmpty
                   ? Center(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -893,6 +915,14 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
                       physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
                       slivers: [
                         CupertinoSliverRefreshControl(onRefresh: _refresh),
+                        if (_error != null)
+                          SliverToBoxAdapter(
+                            child: SyncErrorBanner(
+                              error: _error!,
+                              onRetry: _refresh,
+                              onRelogin: widget.api.onUnauthorized,
+                            ),
+                          ),
                         for (final entry in groups.entries) ...[
                           SliverToBoxAdapter(
                             child: GestureDetector(

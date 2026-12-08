@@ -1283,3 +1283,72 @@ func TestThumbnailFallbackWhenHashesWhitespacePaddedOrMissing(t *testing.T) {
 		t.Fatalf("expected 404 for video without thumbnail, got %d", vSmResp.StatusCode)
 	}
 }
+
+func TestAuthRefreshEndpoint(t *testing.T) {
+	appSvc := album.NewService()
+	nodes := node.NewManager()
+	invites := node.NewInviteManager()
+	mig := migrator.NewService(nodes, scheduler.Config{DefaultMaxUsagePct: 85, MinFreeBytes: 0})
+	srv := httptest.NewServer(NewRouterWithOptions(RouterOptions{
+		Nodes:       nodes,
+		Invites:     invites,
+		Migrator:    mig,
+		App:         appSvc,
+		RequireAuth: true,
+	}))
+	defer srv.Close()
+
+	_, alice, err := appSvc.EnsureInitialAdmin("alice-refresh", "secret123", album.DefaultUserQuotaBytes)
+	if err != nil {
+		t.Fatalf("EnsureInitialAdmin failed: %v", err)
+	}
+
+	// Unauthenticated refresh -> 401
+	unauthResp, err := http.Post(srv.URL+"/app/v1/auth/refresh", "application/json", nil)
+	if err != nil {
+		t.Fatalf("unauth refresh failed: %v", err)
+	}
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauth refresh, got %d", unauthResp.StatusCode)
+	}
+
+	// Login -> obtain initial token
+	lResp, err := http.Post(srv.URL+"/app/v1/auth/login", "application/json",
+		strings.NewReader(`{"username":"alice-refresh","password":"secret123","device_id":"flutter-android"}`))
+	if err != nil || lResp.StatusCode != http.StatusOK {
+		t.Fatalf("login failed: err=%v resp=%v", err, lResp)
+	}
+	var lOut struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(lResp.Body).Decode(&lOut)
+	_ = lResp.Body.Close()
+
+	// Authenticated refresh -> returns fresh token usable for protected endpoints
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/app/v1/auth/refresh", nil)
+	req.Header.Set("Authorization", "Bearer "+lOut.Token)
+	rResp, err := http.DefaultClient.Do(req)
+	if err != nil || rResp.StatusCode != http.StatusOK {
+		t.Fatalf("refresh failed: err=%v resp=%v", err, rResp)
+	}
+	var rOut struct {
+		Token string `json:"token"`
+		User  struct {
+			ID int64 `json:"id"`
+		} `json:"user"`
+	}
+	_ = json.NewDecoder(rResp.Body).Decode(&rOut)
+	_ = rResp.Body.Close()
+	if rOut.Token == "" || rOut.User.ID != alice.ID {
+		t.Fatalf("unexpected refresh response: %+v", rOut)
+	}
+
+	meReq, _ := http.NewRequest(http.MethodGet, srv.URL+"/app/v1/auth/me", nil)
+	meReq.Header.Set("Authorization", "Bearer "+rOut.Token)
+	meResp, err := http.DefaultClient.Do(meReq)
+	if err != nil || meResp.StatusCode != http.StatusOK {
+		t.Fatalf("refreshed token failed /auth/me: err=%v resp=%v", err, meResp)
+	}
+	_ = meResp.Body.Close()
+}
