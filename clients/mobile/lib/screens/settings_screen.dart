@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import '../services/api_client.dart';
 import '../services/app_logger.dart';
+import '../services/diagnostic_logger.dart';
 import '../services/hot_update.dart';
 import '../services/media_cache.dart';
 import '../theme/ios_theme.dart';
@@ -306,12 +307,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   itemCount: entries.length,
                   itemBuilder: (_, i) {
                     final e = entries[entries.length - 1 - i]; // newest first
-                    final levelColor = switch (e.level) {
-                      DiagLevel.error => CupertinoColors.destructiveRed,
-                      DiagLevel.warn => CupertinoColors.systemOrange,
-                      DiagLevel.info => CupertinoColors.activeBlue,
-                      DiagLevel.debug => IOSTheme.textDim,
-                    };
+                    final Color levelColor;
+                    if (e.level == DiagLevel.error) {
+                      levelColor = CupertinoColors.destructiveRed;
+                    } else if (e.level == DiagLevel.warn) {
+                      levelColor = CupertinoColors.systemOrange;
+                    } else if (e.level == DiagLevel.info) {
+                      levelColor = CupertinoColors.activeBlue;
+                    } else {
+                      levelColor = IOSTheme.textDim;
+                    }
                     final timeStr = '${e.timestamp.hour.toString().padLeft(2, '0')}:${e.timestamp.minute.toString().padLeft(2, '0')}:${e.timestamp.second.toString().padLeft(2, '0')}';
                     return Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -337,7 +342,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               Expanded(
                                 child: Text(
                                   '[${e.tag}]',
-                                  style: TextStyle(fontSize: 11, color: IOSTheme.textSecondary, fontFamily: 'Menlo'),
+                                  style: TextStyle(fontSize: 11, color: IOSTheme.textFaint, fontFamily: 'Menlo'),
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
@@ -352,7 +357,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               maxLines: 3,
                               overflow: TextOverflow.ellipsis,
                             ),
-                          Divider(height: 8, color: IOSTheme.border),
+                          Container(height: 0.5, margin: const EdgeInsets.only(top: 4), color: IOSTheme.border),
                         ],
                       ),
                     );
