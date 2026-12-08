@@ -11,6 +11,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api_client.dart';
 import 'app_logger.dart';
+import 'diagnostic_logger.dart';
 import 'media_cache.dart';
 import 'media_metadata.dart';
 
