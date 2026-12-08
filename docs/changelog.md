@@ -225,6 +225,46 @@
 
 ---
 
+## 2026-12-08（APK 增加诊断日志上报功能，排查相册归类问题）
+
+- **改动范围**：
+  - `clients/mobile/lib/services/diagnostic_logger.dart`（新增）
+  - `clients/mobile/lib/services/transfer_manager.dart`
+  - `clients/mobile/lib/services/api_client.dart`
+  - `clients/mobile/lib/screens/backup_screen.dart`
+  - `clients/mobile/lib/screens/settings_screen.dart`
+  - `clients/mobile/lib/main.dart`
+  - `server/internal/gateway/native/router.go`
+- **核心实现说明**：
+  1. **DiagnosticLogger 服务**（`diagnostic_logger.dart`）：
+     - 结构化日志系统：每条记录包含时间戳、严重级别（debug/info/warn/error）、标签、消息和额外键值数据
+     - 本地持久化：通过 SharedPreferences 存储，最多保留 500 条
+     - 服务端上报：batch 上传到 `POST /app/v1/diagnostic/report`
+     - 导出功能：纯文本格式导出，支持剪贴板复制
+  2. **上传流程埋点**（`transfer_manager.dart`）：
+     - `upload.enqueue`：记录 album_group、media_type、format、mime_type、is_live_photo 等元数据
+     - `upload.commit`：记录提交到服务端的完整 commit payload 关键字段
+     - `upload.complete` / `upload.failed`：记录结果和错误详情
+  3. **下载流程埋点**（`transfer_manager.dart`）：
+     - `download.complete`：记录本地保存路径、文件大小
+     - `download.failed`：记录错误信息
+  4. **备份流程埋点**（`backup_screen.dart`）：
+     - `backup.asset`：记录每个资源的解析元数据（album_group、relative_path、格式、GPS 等）
+  5. **API 层埋点**（`api_client.dart`）：
+     - `api.sync`：记录 syncAlbums 返回的 album_group 和 media_type 分布统计
+     - `api.commit`：记录提交请求的关键字段
+  6. **设置界面诊断入口**（`settings_screen.dart`）：
+     - 「诊断日志」分组：查看日志（全功能日志查看器）、上报日志（发送到服务器）、复制日志（剪贴板）、清空日志
+  7. **服务端日志接收**（`router.go`）：
+     - `POST /app/v1/diagnostic/report`：接收客户端日志，输出到 stdout 并持久化到 `MESHIMAGE_DIAG_DIR` 目录
+- **测试与验证**：
+  - `make test-server` — 全量通过
+  - `make test-desktop` — 全量通过
+  - `make test-web` — 全量通过
+  - 已合并至 `main` 和 `dev` 分支，推送触发 GitHub Actions CI
+
+---
+
 ## 2026-12-07（修复实况图/Motion Photo 上传被误识别为普通 JPEG）
 
 - **改动范围**：
