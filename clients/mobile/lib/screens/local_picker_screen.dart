@@ -121,15 +121,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
       if (paths.isEmpty) {
         setState(() {
           _albums = [];
-          try {
-        final camRel = await TransferManager.instance.detectDefaultCameraAlbumRelativePath();
-        final seg = camRel.split('/').last.trim().toLowerCase();
-        if (seg.isNotEmpty && !seg.contains('screenshot')) {
-          _detectedCameraFolder = seg;
-        }
-      } catch (_) {}
-
-      _albumCounts.clear();
+          _albumCounts.clear();
           _items = [];
           _totalCount = 0;
         });

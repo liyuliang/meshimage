@@ -4,6 +4,13 @@
 
 ---
 
+## 2026-12-08（修复 local_picker_screen.dart 误插入 await 导致的编译错误）
+
+- **改动范围**：`clients/mobile/lib/screens/local_picker_screen.dart`
+- **说明**：移除 `if (paths.isEmpty)` `setState()` 内误替换的 `await` 块，保留外层的异步相机目录识别逻辑。
+
+---
+
 ## 2026-12-08（自动识别本机默认相机相册并在下载/上传时对齐）
 
 - **改动范围**：
