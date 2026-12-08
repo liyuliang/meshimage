@@ -2,7 +2,6 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import '../services/api_client.dart';
 import '../services/app_logger.dart';
-import '../services/diagnostic_logger.dart';
 import '../services/hot_update.dart';
 import '../services/media_cache.dart';
 import '../theme/ios_theme.dart';
@@ -268,106 +267,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _uploadDiagLogs() async {
-    final count = await DiagnosticLogger.instance.uploadToServer(
-      baseUrl: widget.api.baseUrl,
-      authHeaders: widget.api.authHeaders(),
-      userId: _profile?.id,
-    );
-    if (mounted) {
-      setState(() => _updateInfo = count > 0
-          ? IOSTheme.tr('已上报 $count 条日志', 'Uploaded $count log entries')
-          : IOSTheme.tr('暂无日志或上报失败', 'No logs or upload failed'));
-    }
-  }
-
-  void _showDiagLogViewer() {
-    final entries = DiagnosticLogger.instance.entries;
-    showCupertinoModalPopup(
-      context: context,
-      builder: (ctx) => CupertinoPageScaffold(
-        navigationBar: CupertinoNavigationBar(
-          backgroundColor: IOSTheme.barBackground,
-          middle: Text(IOSTheme.tr('诊断日志', 'Diagnostic Logs')),
-          trailing: CupertinoButton(
-            padding: EdgeInsets.zero,
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(IOSTheme.tr('关闭', 'Close')),
-          ),
-        ),
-        child: SafeArea(
-          child: entries.isEmpty
-              ? Center(
-                  child: Text(
-                    IOSTheme.tr('暂无日志', 'No log entries'),
-                    style: TextStyle(color: IOSTheme.textDim),
-                  ),
-                )
-              : ListView.builder(
-                  itemCount: entries.length,
-                  itemBuilder: (_, i) {
-                    final e = entries[entries.length - 1 - i]; // newest first
-                    final Color levelColor;
-                    if (e.level == DiagLevel.error) {
-                      levelColor = CupertinoColors.destructiveRed;
-                    } else if (e.level == DiagLevel.warn) {
-                      levelColor = CupertinoColors.systemOrange;
-                    } else if (e.level == DiagLevel.info) {
-                      levelColor = CupertinoColors.activeBlue;
-                    } else {
-                      levelColor = IOSTheme.textDim;
-                    }
-                    final timeStr = '${e.timestamp.hour.toString().padLeft(2, '0')}:${e.timestamp.minute.toString().padLeft(2, '0')}:${e.timestamp.second.toString().padLeft(2, '0')}';
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Text(timeStr, style: TextStyle(fontSize: 11, color: IOSTheme.textDim, fontFamily: 'Menlo')),
-                              const SizedBox(width: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                decoration: BoxDecoration(
-                                  color: levelColor.withOpacity(0.15),
-                                  borderRadius: BorderRadius.circular(3),
-                                ),
-                                child: Text(
-                                  e.level.name.toUpperCase(),
-                                  style: TextStyle(fontSize: 9, color: levelColor, fontWeight: FontWeight.w600),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  '[${e.tag}]',
-                                  style: TextStyle(fontSize: 11, color: IOSTheme.textFaint, fontFamily: 'Menlo'),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 2),
-                          Text(e.message, style: TextStyle(fontSize: 13, color: IOSTheme.textPrimary)),
-                          if (e.extra.isNotEmpty)
-                            Text(
-                              e.extra.entries.map((kv) => '${kv.key}: ${kv.value}').join(', '),
-                              style: TextStyle(fontSize: 11, color: IOSTheme.textDim, fontFamily: 'Menlo'),
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          Container(height: 0.5, margin: const EdgeInsets.only(top: 4), color: IOSTheme.border),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildAccountCard() {
     return ValueListenableBuilder<UserProfile?>(
       valueListenable: MeshImageApiClient.sharedProfile,
@@ -585,52 +484,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               style: const TextStyle(color: IOSTheme.dangerRed, fontSize: 12, fontWeight: FontWeight.w600),
                             ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: CupertinoListSection.insetGrouped(
-                backgroundColor: IOSTheme.bgBase,
-                header: Text(IOSTheme.tr('诊断日志', 'Diagnostics'), style: TextStyle(color: IOSTheme.textDim)),
-                children: [
-                  CupertinoListTile(
-                    title: Text(IOSTheme.tr('查看日志', 'View Logs'), style: TextStyle(color: IOSTheme.textPrimary)),
-                    subtitle: Text(
-                      '${DiagnosticLogger.instance.entries.length} ${IOSTheme.tr('条记录', 'entries')}',
-                      style: TextStyle(color: IOSTheme.textDim, fontSize: 12),
-                    ),
-                    trailing: const CupertinoListTileChevron(),
-                    onTap: () => _showDiagLogViewer(),
-                  ),
-                  CupertinoListTile(
-                    title: Text(IOSTheme.tr('上报日志', 'Upload Logs'), style: TextStyle(color: IOSTheme.textPrimary)),
-                    subtitle: Text(
-                      IOSTheme.tr('发送诊断日志到服务器', 'Send diagnostic logs to server'),
-                      style: TextStyle(color: IOSTheme.textDim, fontSize: 12),
-                    ),
-                    onTap: () => _uploadDiagLogs(),
-                  ),
-                  CupertinoListTile(
-                    title: Text(IOSTheme.tr('复制日志', 'Copy Logs'), style: TextStyle(color: IOSTheme.textPrimary)),
-                    subtitle: Text(
-                      IOSTheme.tr('复制到剪贴板', 'Copy to clipboard'),
-                      style: TextStyle(color: IOSTheme.textDim, fontSize: 12),
-                    ),
-                    onTap: () {
-                      final text = DiagnosticLogger.instance.exportAsText();
-                      Clipboard.setData(ClipboardData(text: text));
-                      if (mounted) {
-                        setState(() => _updateInfo = IOSTheme.tr('日志已复制', 'Logs copied'));
-                      }
-                    },
-                  ),
-                  CupertinoListTile(
-                    title: Text(IOSTheme.tr('清空日志', 'Clear Logs'), style: TextStyle(color: CupertinoColors.destructiveRed)),
-                    onTap: () async {
-                      await DiagnosticLogger.instance.clear();
-                      if (mounted) setState(() {});
-                    },
                   ),
                 ],
               ),

@@ -39,6 +39,7 @@ class TransferTask {
   String relativePath;
   String capturedAt;
   bool belongsToCameraAlbum;
+  String albumGroup;
   TransferStatus status;
   double speedBytesPerSec;
   String error;
@@ -71,6 +72,7 @@ class TransferTask {
     this.relativePath = '',
     this.capturedAt = '',
     this.belongsToCameraAlbum = false,
+    this.albumGroup = '',
     this.status = TransferStatus.queued,
     this.speedBytesPerSec = 0,
     this.error = '',
@@ -111,6 +113,7 @@ class TransferTask {
         'relative_path': relativePath,
         'captured_at': capturedAt,
         'belongs_to_camera_album': belongsToCameraAlbum,
+        'album_group': albumGroup,
         'status': status.name,
         'error': error,
         'updated_at': updatedAt.toIso8601String(),
@@ -147,6 +150,7 @@ class TransferTask {
       relativePath: (json['relative_path'] ?? '').toString(),
       capturedAt: (json['captured_at'] ?? '').toString(),
       belongsToCameraAlbum: (json['belongs_to_camera_album'] ?? false) == true,
+      albumGroup: (json['album_group'] ?? '').toString(),
       status: st,
       error: (json['error'] ?? '').toString(),
       updatedAt: DateTime.tryParse((json['updated_at'] ?? '').toString()) ?? DateTime.now(),
@@ -584,6 +588,7 @@ class TransferManager extends ChangeNotifier {
         relativePath: asset.originalRelativePath,
         capturedAt: asset.hasCapturedTime ? asset.capturedAt : '',
         belongsToCameraAlbum: asset.belongsToCameraAlbum,
+        albumGroup: asset.albumGroup,
         status: TransferStatus.completed,
       );
       final saved = await _saveDownloadedToGallery(reusedTask, targetPath);
@@ -609,6 +614,7 @@ class TransferManager extends ChangeNotifier {
       relativePath: asset.originalRelativePath,
       capturedAt: asset.hasCapturedTime ? asset.capturedAt : '',
       belongsToCameraAlbum: asset.belongsToCameraAlbum,
+      albumGroup: asset.albumGroup,
     );
     _tasks.insert(0, task);
     notifyListeners();
@@ -1157,13 +1163,16 @@ class TransferManager extends ChangeNotifier {
     }
 
     Future<String> resolveAlbumPath() async {
-      if (task.belongsToCameraAlbum) {
+      // Route to camera album when belongsToCameraAlbum OR albumGroup is 'camera'
+      final shouldUseCameraAlbum = task.belongsToCameraAlbum ||
+          task.albumGroup.toLowerCase() == 'camera';
+      if (shouldUseCameraAlbum) {
         final detectedCamera = await detectDefaultCameraAlbumRelativePath();
         if (detectedCamera.isNotEmpty) {
           final resolvedCam = resolveTargetGalleryRelativePath(detectedCamera, isVideo: isVideo);
           AppLogger.instance.info(
             'DL_ALBUM',
-            'file=${task.filename} belongsToCam=true taskRel=${task.relativePath} detectedCam=$detectedCamera -> target=$resolvedCam',
+            'file=${task.filename} belongsToCam=${task.belongsToCameraAlbum} albumGroup=${task.albumGroup} taskRel=${task.relativePath} detectedCam=$detectedCamera -> target=$resolvedCam',
           );
           return resolvedCam;
         }
@@ -1171,7 +1180,7 @@ class TransferManager extends ChangeNotifier {
       final fallbackResolved = resolveTargetGalleryRelativePath(task.relativePath, isVideo: isVideo);
       AppLogger.instance.info(
         'DL_ALBUM',
-        'file=${task.filename} belongsToCam=${task.belongsToCameraAlbum} taskRel=${task.relativePath} -> target=$fallbackResolved',
+        'file=${task.filename} belongsToCam=${task.belongsToCameraAlbum} albumGroup=${task.albumGroup} taskRel=${task.relativePath} -> target=$fallbackResolved',
       );
       return fallbackResolved;
     }
