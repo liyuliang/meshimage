@@ -4,6 +4,22 @@
 
 ---
 
+## 2026-12-08（下载保存至系统相册保留原拍摄时间）
+
+- **改动范围**：
+  - `clients/mobile/lib/services/transfer_manager.dart`
+  - `clients/mobile/pubspec.yaml`
+  - `clients/mobile/test/api_client_test.dart`
+- **根因与修复**：
+  - 此前 `PhotoManager.editor.saveImageWithPath` / `saveVideo` 未传 `creationDate`，Android MediaStore 新建条目时默认将 `DATE_TAKEN`/`DATE_MODIFIED` 置为当前下载时间，导致从其他手机上传的相机照片下载后在系统相册中显示为“今天”。
+  - `TransferTask` 新增持久化字段 `capturedAt`，新增 `_resolveCreationDate()` 优先读取资产 `captured_at`（缺失时再从文件 EXIF/MP4 头提取），在保存前同步更新文件 `lastModified` 并将 `creationDate` 传入 `PhotoManager.editor.saveImageWithPath` / `saveVideo`。
+  - `pubspec.yaml` 将 `photo_manager` 下限提升至 `^3.11.0`（对应 `pubspec.lock` 已锁定的 `3.12.0`）。
+  - 在 `api_client_test.dart` 补充 `creationDate` 传递校验。
+- **测试与验证**：
+  - 本机未安装 Flutter SDK，`flutter test` 由推送合并 `main` 后触发的 GitHub Actions CI 执行验证。
+
+---
+
 ## 2026-12-07（下载优先放回原相册、上传默认打开原相册并重构相册选择器 UI）
 
 - **改动范围**：

@@ -775,7 +775,7 @@ void main() {
   test('TransferManager download saves image and video to original or fallback system gallery', () async {
     SharedPreferences.setMockInitialValues({});
     final tmpDl = await Directory.systemTemp.createTemp('meshimage_dl_gallery_');
-    final savedCalls = <({String path, bool isVideo, String title, String relativePath})>[];
+    final savedCalls = <({String path, bool isVideo, String title, String relativePath, DateTime? creationDate})>[];
     final imgBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]);
     final vidBytes = Uint8List.fromList([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]);
 
@@ -792,8 +792,8 @@ void main() {
     final api = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', token: 'tok', client: mock);
     final mgr = TransferManager.createForTest(
       downloadDir: tmpDl,
-      saveToGallery: (filePath, {required bool isVideo, required String title, required String relativePath}) async {
-        savedCalls.add((path: filePath, isVideo: isVideo, title: title, relativePath: relativePath));
+      saveToGallery: (filePath, {required bool isVideo, required String title, required String relativePath, DateTime? creationDate}) async {
+        savedCalls.add((path: filePath, isVideo: isVideo, title: title, relativePath: relativePath, creationDate: creationDate));
         return true;
       },
     );
@@ -803,6 +803,7 @@ void main() {
       'original_filename': 'pic_501.jpg',
       'media_type': 'photo',
       'mime_type': 'image/jpeg',
+      'captured_at': '2026-11-29T10:50:00Z',
       'exif_json': jsonEncode({'relative_path': 'DCIM/Camera/'}),
       'size_bytes': imgBytes.length,
     });
@@ -827,9 +828,11 @@ void main() {
     expect(savedCalls[0].isVideo, false);
     expect(savedCalls[0].title, 'pic_501.jpg');
     expect(savedCalls[0].relativePath, 'DCIM/Camera');
+    expect(savedCalls[0].creationDate?.toUtc(), DateTime.utc(2026, 11, 29, 10, 50, 0));
     expect(savedCalls[1].isVideo, true);
     expect(savedCalls[1].title, 'clip_502.mp4');
     expect(savedCalls[1].relativePath, 'Movies/MyPhoto');
+    expect(savedCalls[1].creationDate, isNull);
 
     expect(TransferManager.resolveTargetGalleryRelativePath('Pictures/WeiXin/', isVideo: false), 'Pictures/WeiXin');
     expect(TransferManager.resolveTargetGalleryRelativePath('/storage/emulated/0/Movies/Clips/', isVideo: true), 'Movies/Clips');

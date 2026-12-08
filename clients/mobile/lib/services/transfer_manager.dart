@@ -34,6 +34,7 @@ class TransferTask {
   String localThumbSmPath;
   String localThumbMdPath;
   String relativePath;
+  String capturedAt;
   TransferStatus status;
   double speedBytesPerSec;
   String error;
@@ -64,6 +65,7 @@ class TransferTask {
     this.localThumbSmPath = '',
     this.localThumbMdPath = '',
     this.relativePath = '',
+    this.capturedAt = '',
     this.status = TransferStatus.queued,
     this.speedBytesPerSec = 0,
     this.error = '',
@@ -102,6 +104,7 @@ class TransferTask {
         'local_thumb_sm_path': localThumbSmPath,
         'local_thumb_md_path': localThumbMdPath,
         'relative_path': relativePath,
+        'captured_at': capturedAt,
         'status': status.name,
         'error': error,
         'updated_at': updatedAt.toIso8601String(),
@@ -136,6 +139,7 @@ class TransferTask {
       localThumbSmPath: (json['local_thumb_sm_path'] ?? '').toString(),
       localThumbMdPath: (json['local_thumb_md_path'] ?? '').toString(),
       relativePath: (json['relative_path'] ?? '').toString(),
+      capturedAt: (json['captured_at'] ?? '').toString(),
       status: st,
       error: (json['error'] ?? '').toString(),
       updatedAt: DateTime.tryParse((json['updated_at'] ?? '').toString()) ?? DateTime.now(),
@@ -149,6 +153,7 @@ typedef SaveToGalleryFn = Future<bool> Function(
   required bool isVideo,
   required String title,
   required String relativePath,
+  DateTime? creationDate,
 });
 
 /// Persistent resumable upload & download manager backed by HTTP Range & server chunks.
@@ -536,6 +541,7 @@ class TransferManager extends ChangeNotifier {
         mimeType: asset.mimeType.isNotEmpty ? asset.mimeType : 'application/octet-stream',
         localPath: targetPath,
         relativePath: asset.originalRelativePath,
+        capturedAt: asset.hasCapturedTime ? asset.capturedAt : '',
         status: TransferStatus.completed,
       );
       final saved = await _saveDownloadedToGallery(reusedTask, targetPath);
@@ -559,6 +565,7 @@ class TransferManager extends ChangeNotifier {
       mimeType: asset.mimeType.isNotEmpty ? asset.mimeType : 'application/octet-stream',
       localPath: targetPath,
       relativePath: asset.originalRelativePath,
+      capturedAt: asset.hasCapturedTime ? asset.capturedAt : '',
     );
     _tasks.insert(0, task);
     notifyListeners();
@@ -968,12 +975,46 @@ class TransferManager extends ChangeNotifier {
     return fallback;
   }
 
+  Future<DateTime?> _resolveCreationDate(TransferTask task, String filePath, {required bool isVideo}) async {
+    if (task.capturedAt.isNotEmpty) {
+      final dt = DateTime.tryParse(task.capturedAt);
+      if (dt != null && dt.year >= 1971) return dt.toLocal();
+    }
+    try {
+      final f = File(filePath);
+      if (await f.exists() && await f.length() <= 32 * 1024 * 1024) {
+        final bytes = await f.readAsBytes();
+        final meta = extractFullMediaMetadata(
+          bytes,
+          filename: task.filename,
+          mediaType: isVideo ? 'video' : 'photo',
+        );
+        if (meta.capturedAt != null && meta.capturedAt!.year >= 1971) {
+          return meta.capturedAt!.toLocal();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<bool> _saveDownloadedToGallery(TransferTask task, String filePath) async {
     final isVideo = _isVideoTransfer(task);
     final defaultPath = isVideo ? 'Movies/MyPhoto' : 'Pictures/MyPhoto';
     final targetRelPath = resolveTargetGalleryRelativePath(task.relativePath, isVideo: isVideo);
+    final creationDate = await _resolveCreationDate(task, filePath, isVideo: isVideo);
+    if (creationDate != null) {
+      try {
+        await File(filePath).setLastModified(creationDate);
+      } catch (_) {}
+    }
     if (_saveToGalleryOverride != null) {
-      return _saveToGalleryOverride!(filePath, isVideo: isVideo, title: task.filename, relativePath: targetRelPath);
+      return _saveToGalleryOverride!(
+        filePath,
+        isVideo: isVideo,
+        title: task.filename,
+        relativePath: targetRelPath,
+        creationDate: creationDate,
+      );
     }
     if (_overrideDownloadDir != null) return true;
     if (!Platform.isAndroid && !Platform.isIOS) return true;
@@ -993,11 +1034,13 @@ class TransferManager extends ChangeNotifier {
                 File(filePath),
                 title: task.filename,
                 relativePath: relPath,
+                creationDate: creationDate,
               )
             : PhotoManager.editor.saveImageWithPath(
                 filePath,
                 title: task.filename,
                 relativePath: relPath,
+                creationDate: creationDate,
               );
       }
 
