@@ -229,6 +229,20 @@ class MediaAsset {
   bool get isArchivePendingRestore => storageTier == 'ARCHIVE' && restoreStatus != 'RESTORED';
   bool get isLivePhoto => pairedVideoHash.trim().isNotEmpty;
 
+  /// Returns the original device folder relative path recorded in EXIF on upload, if any.
+  String get originalRelativePath {
+    if (exifJson.isNotEmpty && exifJson != '{}') {
+      try {
+        final decoded = jsonDecode(exifJson);
+        if (decoded is Map) {
+          final rp = (decoded['relative_path'] ?? '').toString().trim();
+          if (rp.isNotEmpty) return rp;
+        }
+      } catch (_) {}
+    }
+    return '';
+  }
+
   String thumbCacheKey(String baseUrl, {String variant = 'thumb_sm'}) {
     final hash = variant == 'thumb_md'
         ? (thumbMdHash.isNotEmpty ? thumbMdHash : thumbSmHash)

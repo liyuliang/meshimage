@@ -4,6 +4,26 @@
 
 ---
 
+## 2026-12-07（下载优先放回原相册、上传默认打开原相册并重构相册选择器 UI）
+
+- **改动范围**：
+  - `clients/mobile/lib/services/api_client.dart`
+  - `clients/mobile/lib/services/transfer_manager.dart`
+  - `clients/mobile/lib/screens/local_picker_screen.dart`
+  - `clients/mobile/test/api_client_test.dart`
+- **核心实现说明**：
+  1. **下载优先放回原相册**：
+     - `MediaAsset` 新增 `originalRelativePath` 解析上传时写入 `exif_json.relative_path` 的原始目录；`TransferTask` 持久化 `relativePath` 字段。
+     - `TransferManager.resolveTargetGalleryRelativePath()` 校验 Android MediaStore 合法根目录（图片允许 `DCIM` / `Pictures`，视频允许 `DCIM` / `Movies` / `Pictures`），优先放回原相册目录；若为空或不合法（或保存失败），自动回退到 `Pictures/MyPhoto` / `Movies/MyPhoto`。
+  2. **上传默认打开原相册**：
+     - `LocalPickerScreen._loadLocalAssets()` 统计各本地相册数量并过滤空相册，默认优先选中系统相机原相册（`Camera` / `相机` / `DCIM` / `Camera Roll` / `胶卷`），无原相册时再回退 `全部`。
+  3. **优化上传相册列表 UI**：
+     - 替换原先简陋的 `CupertinoActionSheet` 纯文本弹窗，改为圆角底部抽屉式相册列表（顶部拖拽条、标题与相册总数统计、封面缩略图预览、`原相册` 徽章、媒体计数、高亮边框及蓝色勾选态），并同步美化导航栏顶部相册切换胶囊按钮。
+- **测试与验证**：
+  - 在 `api_client_test.dart` 更新并扩展下载回原相册与路径清洗测试；本机未安装 Flutter SDK，`flutter test` 待提交后由 GitHub Actions CI 验证。
+
+---
+
 ## 2026-12-07（APK 下载完成后自动保存至手机系统相册）
 
 - **改动范围**：

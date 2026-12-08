@@ -23,6 +23,8 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
 
   final ScrollController _scrollCtrl = ScrollController();
   List<AssetPathEntity> _albums = [];
+  final Map<String, int> _albumCounts = {};
+  final Map<String, Uint8List?> _albumCoverCache = {};
   AssetPathEntity? _activeAlbum;
   List<AssetEntity> _items = [];
   int _totalCount = 0;
@@ -68,6 +70,17 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
     });
   }
 
+  static bool _isPrimaryCameraAlbum(AssetPathEntity p) {
+    if (p.isAll) return false;
+    final n = p.name.trim().toLowerCase();
+    return n == 'camera' ||
+        n == '相机' ||
+        n == 'dcim' ||
+        n == 'camera roll' ||
+        n == '胶卷' ||
+        n == '本机照片';
+  }
+
   Future<void> _loadLocalAssets() async {
     setState(() {
       _loading = true;
@@ -106,21 +119,43 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
       if (paths.isEmpty) {
         setState(() {
           _albums = [];
+          _albumCounts.clear();
           _items = [];
           _totalCount = 0;
         });
         return;
       }
 
-      final allPath = paths.firstWhere((p) => p.isAll, orElse: () => paths.first);
-      _albums = paths;
+      _albumCounts.clear();
+      _albumCoverCache.clear();
+      for (final p in paths) {
+        try {
+          _albumCounts[p.id] = await p.assetCountAsync;
+        } catch (_) {
+          _albumCounts[p.id] = 0;
+        }
+      }
+
+      final nonEmpty = paths.where((p) => p.isAll || (_albumCounts[p.id] ?? 0) > 0).toList();
+      final source = nonEmpty.isNotEmpty ? nonEmpty : paths;
+      final others = source.where((p) => !p.isAll && !_isPrimaryCameraAlbum(p)).toList()
+        ..sort((a, b) => (_albumCounts[b.id] ?? 0).compareTo(_albumCounts[a.id] ?? 0));
+      final ordered = <AssetPathEntity>[
+        ...source.where(_isPrimaryCameraAlbum),
+        ...source.where((p) => p.isAll),
+        ...others,
+      ];
+
+      final primaryAlbum = ordered.where((p) => _isPrimaryCameraAlbum(p) && (_albumCounts[p.id] ?? 0) > 0).firstOrNull;
+      final defaultAlbum = primaryAlbum ?? ordered.firstWhere((p) => p.isAll, orElse: () => ordered.first);
+      _albums = ordered;
       try {
         final synced = await widget.api.syncAlbums(userId: widget.userId);
         _cloudHashes
           ..clear()
           ..addAll(synced.map((a) => a.primaryObjectHash).where((h) => h.isNotEmpty));
       } catch (_) {}
-      await _selectAlbum(allPath);
+      await _selectAlbum(defaultAlbum);
     } catch (e) {
       if (mounted) setState(() => _status = '${IOSTheme.tr('读取相册失败', 'Load failed')}: $e');
     } finally {
@@ -171,6 +206,23 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
     final data = await asset.thumbnailDataWithSize(const ThumbnailSize.square(260));
     _thumbCache[asset.id] = data;
     return data;
+  }
+
+  Future<Uint8List?> _getAlbumCover(AssetPathEntity album) async {
+    if (_albumCoverCache.containsKey(album.id)) return _albumCoverCache[album.id];
+    try {
+      final list = await album.getAssetListRange(start: 0, end: 1);
+      if (list.isEmpty) {
+        _albumCoverCache[album.id] = null;
+        return null;
+      }
+      final data = await list.first.thumbnailDataWithSize(const ThumbnailSize.square(140));
+      _albumCoverCache[album.id] = data;
+      return data;
+    } catch (_) {
+      _albumCoverCache[album.id] = null;
+      return null;
+    }
   }
 
   void _toggleSelection(String id) {
@@ -311,32 +363,202 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
     }
   }
 
+  String _albumDisplayName(AssetPathEntity a) {
+    if (a.isAll) return IOSTheme.tr('全部照片与视频', 'All Photos & Videos');
+    return a.name;
+  }
+
   void _pickAlbumSheet() {
     if (_albums.isEmpty) return;
-    showCupertinoModalPopup(
+    showCupertinoModalPopup<void>(
       context: context,
-      builder: (sheetCtx) => CupertinoActionSheet(
-        title: Text(IOSTheme.tr('选择设备相册', 'Device Album')),
-        actions: [
-          for (final a in _albums)
-            CupertinoActionSheetAction(
-              onPressed: () {
-                Navigator.of(sheetCtx).pop();
-                _selectAlbum(a);
-              },
-              child: FutureBuilder<int>(
-                future: a.assetCountAsync,
-                builder: (_, snap) {
-                  final name = a.isAll ? IOSTheme.tr('全部图片与视频', 'All Photos & Videos') : a.name;
-                  final cnt = snap.data;
-                  return Text(cnt != null ? '$name ($cnt)' : name);
-                },
-              ),
+      builder: (sheetCtx) => DefaultTextStyle(
+        style: TextStyle(
+          color: IOSTheme.textPrimary,
+          fontSize: 14,
+          decoration: TextDecoration.none,
+        ),
+        child: Container(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(sheetCtx).size.height * 0.72),
+          decoration: BoxDecoration(
+            color: IOSTheme.bgPanel,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+            border: Border(top: BorderSide(color: IOSTheme.border, width: 0.9)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 10),
+                Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: IOSTheme.borderStrong,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 12, 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              IOSTheme.tr('选择设备相册', 'Device Albums'),
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                                color: IOSTheme.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              IOSTheme.tr('共 ${_albums.length} 个相册', '${_albums.length} albums'),
+                              style: TextStyle(fontSize: 12, color: IOSTheme.textDim),
+                            ),
+                          ],
+                        ),
+                      ),
+                      CupertinoButton(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        minSize: 28,
+                        onPressed: () => Navigator.of(sheetCtx).pop(),
+                        child: Text(
+                          IOSTheme.tr('关闭', 'Close'),
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(height: 0.6, color: IOSTheme.border),
+                Flexible(
+                  child: ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
+                    itemCount: _albums.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (_, idx) {
+                      final a = _albums[idx];
+                      final isActive = _activeAlbum?.id == a.id;
+                      final isPrimary = _isPrimaryCameraAlbum(a);
+                      final cachedCount = _albumCounts[a.id];
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          Navigator.of(sheetCtx).pop();
+                          _selectAlbum(a);
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: isActive ? IOSTheme.accentBlue.withOpacity(0.12) : IOSTheme.bgElev,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isActive ? IOSTheme.accentBlue.withOpacity(0.55) : IOSTheme.border,
+                              width: isActive ? 1.1 : 0.8,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: Container(
+                                  width: 52,
+                                  height: 52,
+                                  color: IOSTheme.bgHover,
+                                  child: FutureBuilder<Uint8List?>(
+                                    future: _getAlbumCover(a),
+                                    builder: (_, snap) {
+                                      if (snap.hasData && snap.data != null) {
+                                        return Image.memory(snap.data!, fit: BoxFit.cover);
+                                      }
+                                      return Icon(
+                                        isPrimary
+                                            ? CupertinoIcons.camera_fill
+                                            : (a.isAll ? CupertinoIcons.photo_on_rectangle : CupertinoIcons.folder_fill),
+                                        size: 22,
+                                        color: isActive ? IOSTheme.accentBlue : IOSTheme.textFaint,
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            _albumDisplayName(a),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w600,
+                                              color: IOSTheme.textPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                        if (isPrimary) ...[
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: IOSTheme.accentBlue.withOpacity(0.16),
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              IOSTheme.tr('原相册', 'Camera'),
+                                              style: const TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w600,
+                                                color: IOSTheme.accentBlue,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    FutureBuilder<int>(
+                                      initialData: cachedCount,
+                                      future: cachedCount != null ? null : a.assetCountAsync,
+                                      builder: (_, snap) {
+                                        final cnt = snap.data;
+                                        return Text(
+                                          cnt != null
+                                              ? IOSTheme.tr('$cnt 项媒体', '$cnt items')
+                                              : IOSTheme.tr('读取中...', 'Loading...'),
+                                          style: TextStyle(fontSize: 12, color: IOSTheme.textDim),
+                                        );
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Icon(
+                                isActive ? CupertinoIcons.checkmark_circle_fill : CupertinoIcons.chevron_right,
+                                size: isActive ? 22 : 16,
+                                color: isActive ? IOSTheme.accentBlue : IOSTheme.textFaint,
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
             ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.of(sheetCtx).pop(),
-          child: Text(IOSTheme.tr('取消', 'Cancel')),
+          ),
         ),
       ),
     );
@@ -354,22 +576,38 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
         backgroundColor: IOSTheme.barBackground,
         middle: GestureDetector(
           onTap: _albums.length > 1 ? _pickAlbumSheet : null,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: Text(
-                  '$albumTitle (${_items.length}/$_totalCount)',
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: IOSTheme.textPrimary),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+            decoration: BoxDecoration(
+              color: IOSTheme.bgElev,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: IOSTheme.border, width: 0.8),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  _activeAlbum != null && _isPrimaryCameraAlbum(_activeAlbum!)
+                      ? CupertinoIcons.camera_fill
+                      : CupertinoIcons.photo_on_rectangle,
+                  size: 13,
+                  color: IOSTheme.accentBlue,
                 ),
-              ),
-              if (_albums.length > 1)
-                Padding(
-                  padding: const EdgeInsets.only(left: 4),
-                  child: Icon(CupertinoIcons.chevron_down, size: 13, color: IOSTheme.textDim),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    '$albumTitle ($_totalCount)',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: IOSTheme.textPrimary),
+                  ),
                 ),
-            ],
+                if (_albums.length > 1)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4),
+                    child: Icon(CupertinoIcons.chevron_down, size: 12, color: IOSTheme.textDim),
+                  ),
+              ],
+            ),
           ),
         ),
         trailing: CupertinoButton(

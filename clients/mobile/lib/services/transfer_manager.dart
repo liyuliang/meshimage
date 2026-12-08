@@ -33,6 +33,7 @@ class TransferTask {
   String localPath;
   String localThumbSmPath;
   String localThumbMdPath;
+  String relativePath;
   TransferStatus status;
   double speedBytesPerSec;
   String error;
@@ -62,6 +63,7 @@ class TransferTask {
     this.localPath = '',
     this.localThumbSmPath = '',
     this.localThumbMdPath = '',
+    this.relativePath = '',
     this.status = TransferStatus.queued,
     this.speedBytesPerSec = 0,
     this.error = '',
@@ -99,6 +101,7 @@ class TransferTask {
         'local_path': localPath,
         'local_thumb_sm_path': localThumbSmPath,
         'local_thumb_md_path': localThumbMdPath,
+        'relative_path': relativePath,
         'status': status.name,
         'error': error,
         'updated_at': updatedAt.toIso8601String(),
@@ -132,6 +135,7 @@ class TransferTask {
       localPath: (json['local_path'] ?? '').toString(),
       localThumbSmPath: (json['local_thumb_sm_path'] ?? '').toString(),
       localThumbMdPath: (json['local_thumb_md_path'] ?? '').toString(),
+      relativePath: (json['relative_path'] ?? '').toString(),
       status: st,
       error: (json['error'] ?? '').toString(),
       updatedAt: DateTime.tryParse((json['updated_at'] ?? '').toString()) ?? DateTime.now(),
@@ -140,7 +144,12 @@ class TransferTask {
   }
 }
 
-typedef SaveToGalleryFn = Future<bool> Function(String filePath, {required bool isVideo, required String title});
+typedef SaveToGalleryFn = Future<bool> Function(
+  String filePath, {
+  required bool isVideo,
+  required String title,
+  required String relativePath,
+});
 
 /// Persistent resumable upload & download manager backed by HTTP Range & server chunks.
 class TransferManager extends ChangeNotifier {
@@ -526,6 +535,7 @@ class TransferManager extends ChangeNotifier {
         objectHash: asset.primaryObjectHash,
         mimeType: asset.mimeType.isNotEmpty ? asset.mimeType : 'application/octet-stream',
         localPath: targetPath,
+        relativePath: asset.originalRelativePath,
         status: TransferStatus.completed,
       );
       final saved = await _saveDownloadedToGallery(reusedTask, targetPath);
@@ -548,6 +558,7 @@ class TransferManager extends ChangeNotifier {
       objectHash: asset.primaryObjectHash,
       mimeType: asset.mimeType.isNotEmpty ? asset.mimeType : 'application/octet-stream',
       localPath: targetPath,
+      relativePath: asset.originalRelativePath,
     );
     _tasks.insert(0, task);
     notifyListeners();
@@ -935,10 +946,34 @@ class TransferManager extends ChangeNotifier {
         lower.endsWith('.3gp');
   }
 
+  /// Resolves the target MediaStore album relativePath, preferring the asset's
+  /// original folder (when valid for Android MediaStore) and falling back to MyPhoto.
+  static String resolveTargetGalleryRelativePath(String rawRelativePath, {required bool isVideo}) {
+    final fallback = isVideo ? 'Movies/MyPhoto' : 'Pictures/MyPhoto';
+    var cleaned = rawRelativePath.trim().replaceAll('\\', '/');
+    for (final prefix in ['/storage/emulated/0/', 'storage/emulated/0/', '/sdcard/', 'sdcard/']) {
+      if (cleaned.toLowerCase().startsWith(prefix)) {
+        cleaned = cleaned.substring(prefix.length);
+        break;
+      }
+    }
+    cleaned = cleaned.replaceAll(RegExp(r'^/+|/+$'), '');
+    if (cleaned.isEmpty) return fallback;
+
+    final firstSeg = cleaned.split('/').first.toLowerCase();
+    final allowedRoots = isVideo ? const {'dcim', 'movies', 'pictures'} : const {'dcim', 'pictures'};
+    if (allowedRoots.contains(firstSeg)) {
+      return cleaned;
+    }
+    return fallback;
+  }
+
   Future<bool> _saveDownloadedToGallery(TransferTask task, String filePath) async {
     final isVideo = _isVideoTransfer(task);
+    final defaultPath = isVideo ? 'Movies/MyPhoto' : 'Pictures/MyPhoto';
+    final targetRelPath = resolveTargetGalleryRelativePath(task.relativePath, isVideo: isVideo);
     if (_saveToGalleryOverride != null) {
-      return _saveToGalleryOverride!(filePath, isVideo: isVideo, title: task.filename);
+      return _saveToGalleryOverride!(filePath, isVideo: isVideo, title: task.filename, relativePath: targetRelPath);
     }
     if (_overrideDownloadDir != null) return true;
     if (!Platform.isAndroid && !Platform.isIOS) return true;
@@ -952,17 +987,29 @@ class TransferManager extends ChangeNotifier {
         ),
       );
       if (!perm.hasAccess) return false;
-      final AssetEntity? saved = isVideo
-          ? await PhotoManager.editor.saveVideo(
-              File(filePath),
-              title: task.filename,
-              relativePath: 'Movies/MyPhoto',
-            )
-          : await PhotoManager.editor.saveImageWithPath(
-              filePath,
-              title: task.filename,
-              relativePath: 'Pictures/MyPhoto',
-            );
+      Future<AssetEntity?> trySave(String relPath) {
+        return isVideo
+            ? PhotoManager.editor.saveVideo(
+                File(filePath),
+                title: task.filename,
+                relativePath: relPath,
+              )
+            : PhotoManager.editor.saveImageWithPath(
+                filePath,
+                title: task.filename,
+                relativePath: relPath,
+              );
+      }
+
+      AssetEntity? saved;
+      try {
+        saved = await trySave(targetRelPath);
+      } catch (_) {
+        saved = null;
+      }
+      if (saved == null && targetRelPath != defaultPath) {
+        saved = await trySave(defaultPath);
+      }
       return saved != null;
     } catch (e) {
       debugPrint('Save to gallery failed: $e');
