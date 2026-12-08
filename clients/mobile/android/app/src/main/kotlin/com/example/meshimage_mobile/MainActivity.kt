@@ -2,6 +2,7 @@ package com.example.meshimage_mobile
 
 import android.annotation.SuppressLint
 import android.app.Dialog
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
@@ -66,11 +67,18 @@ class MainActivity : FlutterActivity() {
                 arrayOf(MediaStore.Images.Media.BUCKET_DISPLAY_NAME, MediaStore.Images.Media.DATA)
             }
             val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC"
-            var dcimCandidate: String? = null
-            cr.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection, null, null, sortOrder)?.use { c ->
-                var checked = 0
-                while (c.moveToNext() && checked < 500) {
-                    checked++
+            val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                "(${MediaStore.Images.Media.BUCKET_DISPLAY_NAME} IN (?, ?) OR ${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?)"
+            } else {
+                "(${MediaStore.Images.Media.BUCKET_DISPLAY_NAME} IN (?, ?) OR ${MediaStore.Images.Media.DATA} LIKE ?)"
+            }
+            val selArgs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                arrayOf("Camera", "相机", "DCIM/Camera%", "DCIM/100%")
+            } else {
+                arrayOf("Camera", "相机", "%/DCIM/%")
+            }
+            cr.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection, selection, selArgs, sortOrder)?.use { c ->
+                while (c.moveToNext()) {
                     val bucket = c.getString(0)?.trim() ?: ""
                     val rawPath = c.getString(1)?.trim() ?: ""
                     val rel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -81,18 +89,14 @@ class MainActivity : FlutterActivity() {
                         if (parent.startsWith(root)) parent.removePrefix(root).trim('/') else ""
                     }
                     if (rel.isEmpty()) continue
-                    val lowerBucket = bucket.lowercase(Locale.ROOT)
                     val lowerRel = rel.lowercase(Locale.ROOT)
+                    val lowerBucket = bucket.lowercase(Locale.ROOT)
                     if (lowerRel.contains("screenshot") || lowerBucket.contains("screenshot")) continue
-                    if (lowerBucket == "camera" || lowerBucket == "相机" || lowerRel == "dcim/camera" || lowerRel == "pictures/camera") {
+                    if (lowerBucket == "camera" || lowerBucket == "相机" || lowerRel == "dcim/camera" || lowerRel.startsWith("dcim/100")) {
                         return rel
-                    }
-                    if (dcimCandidate == null && (lowerRel == "dcim" || lowerRel.startsWith("dcim/"))) {
-                        dcimCandidate = rel
                     }
                 }
             }
-            if (!dcimCandidate.isNullOrBlank()) return dcimCandidate!!
         } catch (_: Exception) {}
 
         val dcim = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM)
@@ -146,7 +150,6 @@ class MainActivity : FlutterActivity() {
             }
 
             val effectiveMs = tsMs ?: System.currentTimeMillis()
-            val effectiveSec = effectiveMs / 1000L
             val resolvedMime = mimeTypeArg.takeIf { it.isNotBlank() && it != "application/octet-stream" }
                 ?: URLConnection.guessContentTypeFromName(title)
                 ?: (if (isVideo) "video/mp4" else "image/jpeg")
@@ -159,15 +162,45 @@ class MainActivity : FlutterActivity() {
                     MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                 }
                 val cleanRel = relativePath.trim().trim('/')
+                val cleanRelWithSlash = if (cleanRel.isNotEmpty()) "$cleanRel/" else ""
+                if (cleanRelWithSlash.isNotEmpty()) {
+                    var alreadyExists = false
+                    runCatching {
+                        val dupProj = arrayOf(
+                            MediaStore.MediaColumns._ID,
+                            MediaStore.MediaColumns.SIZE,
+                            MediaStore.MediaColumns.DATE_TAKEN
+                        )
+                        val dupSel = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} = ?"
+                        cr.query(collection, dupProj, dupSel, arrayOf(title, cleanRelWithSlash), null)?.use { c ->
+                            if (c.moveToFirst()) {
+                                val existId = c.getLong(0)
+                                val existSize = c.getLong(1)
+                                val existTaken = c.getLong(2)
+                                if (existSize > 0L) {
+                                    val existUri = ContentUris.withAppendedId(collection, existId)
+                                    val dateMismatch = tsMs != null && kotlin.math.abs(existTaken - tsMs) > 60_000L
+                                    if (dateMismatch) {
+                                        val deleted = runCatching { cr.delete(existUri, null, null) > 0 }.getOrDefault(false)
+                                        if (!deleted) alreadyExists = true
+                                    } else {
+                                        alreadyExists = true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (alreadyExists) return true
+                }
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, title)
                     put(MediaStore.MediaColumns.TITLE, title)
                     put(MediaStore.MediaColumns.MIME_TYPE, resolvedMime)
-                    put(MediaStore.MediaColumns.DATE_ADDED, effectiveSec)
-                    put(MediaStore.MediaColumns.DATE_MODIFIED, effectiveSec)
-                    put(MediaStore.MediaColumns.DATE_TAKEN, effectiveMs)
-                    if (cleanRel.isNotEmpty()) {
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, cleanRel)
+                    if (tsMs != null) {
+                        put(MediaStore.MediaColumns.DATE_TAKEN, tsMs)
+                    }
+                    if (cleanRelWithSlash.isNotEmpty()) {
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, cleanRelWithSlash)
                     }
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
@@ -181,27 +214,27 @@ class MainActivity : FlutterActivity() {
                     }
                     val publish = ContentValues().apply {
                         put(MediaStore.MediaColumns.IS_PENDING, 0)
-                        put(MediaStore.MediaColumns.DATE_TAKEN, effectiveMs)
-                        put(MediaStore.MediaColumns.DATE_MODIFIED, effectiveSec)
                     }
                     cr.update(uri, publish, null, null)
 
-                    // Also sync filesystem mtime + re-assert MediaStore columns after un-pending scan
-                    cr.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { c ->
-                        if (c.moveToFirst()) {
-                            val destPath = c.getString(0)
-                            if (!destPath.isNullOrBlank()) {
-                                runCatching { File(destPath).setLastModified(effectiveMs) }
+                    // Best-effort post-publish timestamp sync (never roll back a succeeded save)
+                    if (tsMs != null) {
+                        runCatching {
+                            cr.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { c ->
+                                if (c.moveToFirst()) {
+                                    val destPath = c.getString(0)
+                                    if (!destPath.isNullOrBlank()) {
+                                        File(destPath).setLastModified(tsMs)
+                                    }
+                                }
                             }
                         }
-                    }
-                    runCatching {
-                        val fixDates = ContentValues().apply {
-                            put(MediaStore.MediaColumns.DATE_TAKEN, effectiveMs)
-                            put(MediaStore.MediaColumns.DATE_ADDED, effectiveSec)
-                            put(MediaStore.MediaColumns.DATE_MODIFIED, effectiveSec)
+                        runCatching {
+                            val fixTaken = ContentValues().apply {
+                                put(MediaStore.MediaColumns.DATE_TAKEN, tsMs)
+                            }
+                            cr.update(uri, fixTaken, null, null)
                         }
-                        cr.update(uri, fixDates, null, null)
                     }
                     cr.notifyChange(uri, null)
                     return true

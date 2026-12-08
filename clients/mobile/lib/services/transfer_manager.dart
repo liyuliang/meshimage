@@ -1078,22 +1078,26 @@ class TransferManager extends ChangeNotifier {
   Future<bool> _saveDownloadedToGallery(TransferTask task, String filePath) async {
     final isVideo = _isVideoTransfer(task);
     final defaultPath = isVideo ? 'Movies/MyPhoto' : 'Pictures/MyPhoto';
-    String targetRelPath;
-    if (task.belongsToCameraAlbum) {
-      final detectedCamera = await detectDefaultCameraAlbumRelativePath();
-      targetRelPath = detectedCamera.isNotEmpty
-          ? resolveTargetGalleryRelativePath(detectedCamera, isVideo: isVideo)
-          : resolveTargetGalleryRelativePath(task.relativePath, isVideo: isVideo);
-    } else {
-      targetRelPath = resolveTargetGalleryRelativePath(task.relativePath, isVideo: isVideo);
-    }
     final creationDate = await _resolveCreationDate(task, filePath, isVideo: isVideo);
     if (creationDate != null) {
       try {
         await File(filePath).setLastModified(creationDate);
       } catch (_) {}
     }
+
+    Future<String> resolveAlbumPath() async {
+      if (task.belongsToCameraAlbum) {
+        final detectedCamera = await detectDefaultCameraAlbumRelativePath();
+        if (detectedCamera.isNotEmpty) {
+          return resolveTargetGalleryRelativePath(detectedCamera, isVideo: isVideo);
+        }
+      }
+      return resolveTargetGalleryRelativePath(task.relativePath, isVideo: isVideo);
+    }
+
     if (_saveToGalleryOverride != null) {
+      final targetRelPath = await resolveAlbumPath();
+      task.relativePath = targetRelPath;
       return _saveToGalleryOverride!(
         filePath,
         isVideo: isVideo,
@@ -1114,6 +1118,8 @@ class TransferManager extends ChangeNotifier {
         ),
       );
       if (!perm.hasAccess) return false;
+      final targetRelPath = await resolveAlbumPath();
+      task.relativePath = targetRelPath;
       if (Platform.isAndroid) {
         if (await _saveViaNativeAndroidGallery(
           filePath,
@@ -1134,6 +1140,7 @@ class TransferManager extends ChangeNotifier {
               isVideo: isVideo,
               creationDate: creationDate,
             )) {
+          task.relativePath = defaultPath;
           return true;
         }
       }
@@ -1161,6 +1168,7 @@ class TransferManager extends ChangeNotifier {
       }
       if (saved == null && targetRelPath != defaultPath) {
         saved = await trySave(defaultPath);
+        if (saved != null) task.relativePath = defaultPath;
       }
       return saved != null;
     } catch (e) {

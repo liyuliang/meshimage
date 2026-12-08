@@ -4,6 +4,24 @@
 
 ---
 
+## 2026-12-08（修复 Android MediaStore 写入只读列导致保存失败回退及相机路径识别精准化）
+
+- **改动范围**：
+  - `clients/mobile/android/app/src/main/kotlin/com/example/meshimage_mobile/MainActivity.kt`
+  - `clients/mobile/lib/services/transfer_manager.dart`
+  - `clients/mobile/lib/screens/transfers_screen.dart`
+- **根因定位**：
+  - Android 11+ 分区存储中 `DATE_ADDED` 和 `DATE_MODIFIED` 属于系统只读列，此前 `saveMediaWithTimestamps()` 在 `insert`/`update(IS_PENDING=0)` 中写入这两列会触发异常被捕获并返回 `false`，导致回退到 `PhotoManager.editor` 且丢失 EXIF 注入与正确目录归位。
+  - `detectDefaultCameraRelativePath()` 此前未按条件过滤，容易在最新媒体较少包含相机照片时误命中第三方 `DCIM/*` 子目录。
+  - `TransferManager._saveDownloadedToGallery()` 此前在请求相册权限之前就先调用了相机目录识别。
+- **核心实现说明**：
+  - 从 `saveMediaWithTimestamps()` 的 `insert`/`publish` 中移除 `DATE_ADDED` 和 `DATE_MODIFIED`，`RELATIVE_PATH` 规范为 `"$cleanRel/"`，解除 `IS_PENDING` 后再尽力同步 `lastModified` 与 `DATE_TAKEN`。
+  - `detectDefaultCameraRelativePath()` 改为通过 SQL `WHERE` 精准匹配 `Camera` / `相机` / `DCIM/Camera%` / `DCIM/100%`，并排除截图目录。
+  - `TransferManager._saveDownloadedToGallery()` 先申请权限再识别目标相册，并在 `TransfersScreen` 完成记录副标题展示实际保存相册路径（如 `DCIM/Camera`）。
+  - `saveMediaWithTimestamps()` 在写入 `MediaStore` 前检查目标相册下是否已存在同名非空媒体文件，避免重复下载生成 `(1)` 副本；若检测到由本应用写入的旧副本日期不对则自动替换更新。
+
+---
+
 ## 2026-12-08（修复 local_picker_screen.dart 误插入 await 导致的编译错误）
 
 - **改动范围**：`clients/mobile/lib/screens/local_picker_screen.dart`

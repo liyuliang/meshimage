@@ -417,6 +417,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
                     Text(
                       '${_fmtBytes(t.transferredBytes)} / ${_fmtBytes(t.totalBytes)}'
                       '${isUp && t.totalChunks > 1 ? ' · ${IOSTheme.tr('分片', 'Chunks')} ${t.uploadedChunks.length}/${t.totalChunks}' : ''}'
+                      '${!isUp && t.status == TransferStatus.completed && t.relativePath.isNotEmpty ? ' · ${t.relativePath}' : ''}'
                       '${speed.isNotEmpty ? ' · $speed' : ''}',
                       style: TextStyle(fontSize: 11, color: IOSTheme.textFaint),
                     ),
