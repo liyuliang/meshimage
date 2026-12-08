@@ -4,6 +4,19 @@
 
 ---
 
+## 2026-12-08（CI 按变更目录分情况增量测试与构建，仅改 APK 时跳过服务端/桌面/Web）
+
+- **改动范围**：
+  - `.github/workflows/release.yml`
+- **核心改动**：
+  - 将 `actions/checkout@v4` 配置 `fetch-depth: 0`，新增 `Detect Changed Components` 步骤，通过 `git -c core.quotepath=false diff --name-only` 对比 `github.event.before..github.sha` 自动判定受影响模块（`server`、`desktop`、`web`、`mobile`）：
+    - 仅修改 `clients/mobile/*`（及 `docs/*` / `*.md` 等文档）时，仅安装 Java 21 与 Flutter、仅执行 `flutter test` 与 `flutter build apk --release`，跳过 Go / Node.js 环境配置与服务端/桌面端/Web 端的测试及构建。
+    - 仅修改 `docs/*`、`*.md` 等文档时，跳过全部测试、构建与 Release 发布。
+    - 手动触发（`workflow_dispatch`）、Tag 推送（`v*`）或修改共享配置（如 `.github/workflows/*`、`Makefile`、`deploy/*`）时保持全量测试与构建。
+  - 新增 `Carry Forward Unchanged Release Assets` 步骤：部分模块跳过构建时，自动从上一个 `Latest` GitHub Release 拉取未变更端产物（如 `meshimage-desktop.exe`、`meshimage-desktop.exe.meta.json`、`control-plane-*`、`storage-agent-*`、`meshimage-web.zip`、`meshimage-android.apk*`）一并打包进新 Release，确保 `/api/v1/downloads` 与 `/api/v1/app/update` 所依赖的 `releases/latest/download/*` 与 `.meta.json` 始终完整且保留各自真实版本号。
+- **验证情况**：
+  - 本地已通过 Python `yaml.safe_load` 校验 `.github/workflows/release.yml` 语法合法；改动已保存在 `dev` 分支，待确认「要 ci」后合并推送 `main` 验证。
+
 ## 2026-12-08（修复 Android MediaStore 写入只读列导致保存失败回退及相机路径识别精准化）
 
 - **改动范围**：

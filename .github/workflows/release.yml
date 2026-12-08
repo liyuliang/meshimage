@@ -18,42 +18,128 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect Changed Components
+        id: changes
+        run: |
+          set -euo pipefail
+          FORCE_ALL=false
+          BEFORE="${{ github.event.before }}"
+
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]] || [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            FORCE_ALL=true
+          elif [[ -z "$BEFORE" ]] || [[ "$BEFORE" == "0000000000000000000000000000000000000000" ]] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            FORCE_ALL=true
+          fi
+
+          SERVER=false
+          DESKTOP=false
+          WEB=false
+          MOBILE=false
+
+          if [[ "$FORCE_ALL" == "true" ]]; then
+            echo "Force full build (event=${GITHUB_EVENT_NAME}, ref=${GITHUB_REF})"
+            SERVER=true
+            DESKTOP=true
+            WEB=true
+            MOBILE=true
+          else
+            CHANGED_FILES=$(git -c core.quotepath=false diff --name-only "$BEFORE" "${{ github.sha }}")
+            echo "Changed files between $BEFORE and ${{ github.sha }}:"
+            echo "$CHANGED_FILES"
+            while IFS= read -r file; do
+              [[ -z "$file" ]] && continue
+              case "$file" in
+                docs/*|*.md|*.txt|.gitignore|.gitattributes)
+                  echo "  [docs/meta] $file (no build triggered)"
+                  ;;
+                clients/mobile/*)
+                  MOBILE=true
+                  ;;
+                clients/desktop/*)
+                  DESKTOP=true
+                  ;;
+                clients/web/*)
+                  WEB=true
+                  ;;
+                server/*)
+                  SERVER=true
+                  ;;
+                *)
+                  echo "  [shared/workflow] $file (triggering full build)"
+                  SERVER=true
+                  DESKTOP=true
+                  WEB=true
+                  MOBILE=true
+                  ;;
+              esac
+            done <<< "$CHANGED_FILES"
+          fi
+
+          ANY=false
+          if [[ "$SERVER" == "true" || "$DESKTOP" == "true" || "$WEB" == "true" || "$MOBILE" == "true" ]]; then
+            ANY=true
+          fi
+
+          echo "server=${SERVER}" >> "$GITHUB_OUTPUT"
+          echo "desktop=${DESKTOP}" >> "$GITHUB_OUTPUT"
+          echo "web=${WEB}" >> "$GITHUB_OUTPUT"
+          echo "mobile=${MOBILE}" >> "$GITHUB_OUTPUT"
+          echo "any=${ANY}" >> "$GITHUB_OUTPUT"
+          echo "Build matrix => server=${SERVER}, desktop=${DESKTOP}, web=${WEB}, mobile=${MOBILE}, any=${ANY}"
 
       - name: Set up Go
+        if: steps.changes.outputs.server == 'true' || steps.changes.outputs.desktop == 'true'
         uses: actions/setup-go@v5
         with:
           go-version: "1.25.x"
 
       - name: Set up Node.js
+        if: steps.changes.outputs.web == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "22"
 
       - name: Set up Java 21
+        if: steps.changes.outputs.mobile == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: "temurin"
           java-version: "21"
 
       - name: Set up Flutter
+        if: steps.changes.outputs.mobile == 'true'
         uses: subosito/flutter-action@v2
         with:
           channel: "stable"
           cache: true
 
-      - name: Run Server, Desktop & Web Tests
+      - name: Run Server Tests
+        if: steps.changes.outputs.server == 'true'
         run: |
           cd server && go test -count=1 ./...
-          cd ../clients/desktop && go test -count=1 ./...
-          cd ../web && npm test
+
+      - name: Run Desktop Tests
+        if: steps.changes.outputs.desktop == 'true'
+        run: |
+          cd clients/desktop && go test -count=1 ./...
+
+      - name: Run Web Tests
+        if: steps.changes.outputs.web == 'true'
+        run: |
+          cd clients/web && npm test
 
       - name: Run Flutter Tests
+        if: steps.changes.outputs.mobile == 'true'
         run: |
           cd clients/mobile
           flutter pub get
           flutter test
 
       - name: Compute Version & Build Time
+        if: steps.changes.outputs.any == 'true'
         id: meta
         run: |
           SHORT_SHA=$(git rev-parse --short HEAD)
@@ -68,7 +154,8 @@ jobs:
           echo "build_time=${BUILD_TIME}" >> "$GITHUB_OUTPUT"
           echo "build_num=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
 
-      - name: Build Server & Desktop Binaries (Windows & Linux)
+      - name: Build Server Binaries (Windows & Linux)
+        if: steps.changes.outputs.server == 'true'
         run: |
           mkdir -p dist
           cd server
@@ -76,24 +163,33 @@ jobs:
           GOOS=windows GOARCH=amd64 go build -o ../dist/storage-agent-windows-amd64.exe ./cmd/storage-agent
           GOOS=linux   GOARCH=amd64 go build -o ../dist/control-plane-linux-amd64 ./cmd/control-plane
           GOOS=linux   GOARCH=amd64 go build -o ../dist/storage-agent-linux-amd64 ./cmd/storage-agent
-          cd ../clients/desktop
+
+      - name: Build Desktop Binaries (Windows & Linux)
+        if: steps.changes.outputs.desktop == 'true'
+        run: |
+          mkdir -p dist
+          cd clients/desktop
           GOOS=windows GOARCH=amd64 go build -ldflags "-X main.Version=${{ steps.meta.outputs.version }} -X 'main.BuildTime=${{ steps.meta.outputs.build_time }}'" -o ../../dist/meshimage-desktop.exe ./cmd/meshimage-desktop
           GOOS=linux   GOARCH=amd64 go build -ldflags "-X main.Version=${{ steps.meta.outputs.version }} -X 'main.BuildTime=${{ steps.meta.outputs.build_time }}'" -o ../../dist/meshimage-desktop-linux-amd64 ./cmd/meshimage-desktop
           cd ../..
           printf '{"version":"%s","build_time":"%s"}\n' "${{ steps.meta.outputs.version }}" "${{ steps.meta.outputs.build_time }}" > dist/meshimage-desktop.exe.meta.json
 
       - name: Package Web Console
+        if: steps.changes.outputs.web == 'true'
         run: |
+          mkdir -p dist
           cd clients/web
           zip -r ../../dist/meshimage-web.zip index.html src
 
       - name: Build Android Release APK
+        if: steps.changes.outputs.mobile == 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           MESHIMAGE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           MESHIMAGE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           MESHIMAGE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          mkdir -p dist
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/meshimage-release.jks
             export MESHIMAGE_KEYSTORE_PATH=/tmp/meshimage-release.jks
@@ -106,7 +202,44 @@ jobs:
           cp build/app/outputs/flutter-apk/app-release.apk ../../dist/meshimage-android.apk
           printf '{"version":"%s","build_time":"%s"}\n' "${{ steps.meta.outputs.version }}" "${{ steps.meta.outputs.build_time }}" > ../../dist/meshimage-android.apk.meta.json
 
+      - name: Carry Forward Unchanged Release Assets
+        if: steps.changes.outputs.any == 'true' && (steps.changes.outputs.server != 'true' || steps.changes.outputs.desktop != 'true' || steps.changes.outputs.web != 'true' || steps.changes.outputs.mobile != 'true')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          LATEST_TAG=$(gh release view -R "${{ github.repository }}" --json tagName --jq '.tagName' 2>/dev/null || true)
+          if [[ -z "$LATEST_TAG" ]]; then
+            echo "No previous GitHub release found; publishing only newly built artifacts."
+            exit 0
+          fi
+          echo "Carrying forward unchanged assets from ${LATEST_TAG}..."
+
+          carry() {
+            for asset in "$@"; do
+              if [[ ! -f "dist/${asset}" ]]; then
+                gh release download "$LATEST_TAG" -R "${{ github.repository }}" --pattern "$asset" --dir dist --clobber \
+                  || echo "Warning: could not download ${asset} from ${LATEST_TAG}"
+              fi
+            done
+          }
+
+          if [[ "${{ steps.changes.outputs.server }}" != "true" ]]; then
+            carry control-plane-windows-amd64.exe storage-agent-windows-amd64.exe control-plane-linux-amd64 storage-agent-linux-amd64
+          fi
+          if [[ "${{ steps.changes.outputs.desktop }}" != "true" ]]; then
+            carry meshimage-desktop.exe meshimage-desktop-linux-amd64 meshimage-desktop.exe.meta.json
+          fi
+          if [[ "${{ steps.changes.outputs.web }}" != "true" ]]; then
+            carry meshimage-web.zip
+          fi
+          if [[ "${{ steps.changes.outputs.mobile }}" != "true" ]]; then
+            carry meshimage-android.apk meshimage-android.apk.meta.json
+          fi
+
       - name: Publish GitHub Release
+        if: steps.changes.outputs.any == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
