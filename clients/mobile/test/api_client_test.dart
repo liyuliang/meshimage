@@ -917,4 +917,81 @@ void main() {
     expect(refreshedToken, 'fresh-jwt-token');
     expect(MeshImageApiClient.sharedProfile.value?.username, 'refreshed-user');
   });
+
+  test('TransferManager detects current phone camera album and restores camera photos into it', () async {
+    SharedPreferences.setMockInitialValues({});
+    final tmpDl = await Directory.systemTemp.createTemp('meshimage_cam_detect_');
+    final savedPaths = <String>[];
+    final imgBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]);
+    final mock = MockClient((req) async => http.Response.bytes(imgBytes, 200));
+    final api = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', token: 'tok', client: mock);
+
+    final mgr = TransferManager.createForTest(
+      downloadDir: tmpDl,
+      detectCameraAlbum: () async => 'DCIM/100ANDRO/',
+      saveToGallery: (filePath, {required bool isVideo, required String title, required String relativePath, DateTime? creationDate}) async {
+        savedPaths.add('$title=>$relativePath');
+        return true;
+      },
+    );
+
+    expect(await mgr.detectDefaultCameraAlbumRelativePath(), 'DCIM/100ANDRO');
+
+    // Camera photo from another phone (`DCIM/`) -> routed to current phone's detected camera album
+    final otherCam = MediaAsset.fromJson({
+      'id': 601,
+      'original_filename': 'other_cam.jpg',
+      'media_type': 'photo',
+      'mime_type': 'image/jpeg',
+      'exif_json': jsonEncode({'relative_path': 'DCIM/'}),
+      'size_bytes': imgBytes.length,
+    });
+    // iOS/Web camera photo (no relative_path, has EXIF make/model) -> routed to detected camera album
+    final iosCam = MediaAsset.fromJson({
+      'id': 602,
+      'original_filename': 'ios_cam.jpg',
+      'media_type': 'photo',
+      'mime_type': 'image/jpeg',
+      'exif_json': jsonEncode({'make': 'Apple', 'model': 'iPhone 16 Pro'}),
+      'size_bytes': imgBytes.length,
+    });
+    // Non-camera WeChat photo -> keeps its own folder
+    final wechat = MediaAsset.fromJson({
+      'id': 603,
+      'original_filename': 'wx.jpg',
+      'media_type': 'photo',
+      'mime_type': 'image/jpeg',
+      'exif_json': jsonEncode({'relative_path': 'Pictures/WeiXin/'}),
+      'size_bytes': imgBytes.length,
+    });
+    // Xiaomi screenshot under DCIM/Screenshots -> NOT treated as camera album
+    final miuiShot = MediaAsset.fromJson({
+      'id': 604,
+      'original_filename': 'shot.jpg',
+      'media_type': 'photo',
+      'mime_type': 'image/jpeg',
+      'is_screenshot': false,
+      'exif_json': jsonEncode({'relative_path': 'DCIM/Screenshots/'}),
+      'size_bytes': imgBytes.length,
+    });
+
+    expect(otherCam.belongsToCameraAlbum, true);
+    expect(iosCam.belongsToCameraAlbum, true);
+    expect(wechat.belongsToCameraAlbum, false);
+    expect(miuiShot.belongsToCameraAlbum, false);
+
+    for (final a in [otherCam, iosCam, wechat, miuiShot]) {
+      final t = await mgr.enqueueDownload(api: api, asset: a, autoStart: false);
+      await mgr.resumeTask(t.id, api);
+    }
+
+    expect(savedPaths, [
+      'other_cam.jpg=>DCIM/100ANDRO',
+      'ios_cam.jpg=>DCIM/100ANDRO',
+      'wx.jpg=>Pictures/WeiXin',
+      'shot.jpg=>DCIM/Screenshots',
+    ]);
+
+    await tmpDl.delete(recursive: true);
+  });
 }

@@ -297,6 +297,38 @@ class MediaAsset {
     return '';
   }
 
+  bool get hasCameraExif {
+    if (exifJson.isNotEmpty && exifJson != '{}') {
+      try {
+        final decoded = jsonDecode(exifJson);
+        if (decoded is Map) {
+          final make = (decoded['make'] ?? '').toString().trim();
+          final model = (decoded['model'] ?? '').toString().trim();
+          if (make.isNotEmpty || model.isNotEmpty) return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  /// Returns true if this asset originated from the phone camera's default album.
+  bool get belongsToCameraAlbum {
+    if (isScreenshot || albumGroup.toLowerCase() == 'screenshot') return false;
+    final rel = originalRelativePath
+        .trim()
+        .replaceAll('\\', '/')
+        .replaceAll(RegExp(r'^/+|/+$'), '')
+        .toLowerCase();
+    if (rel.contains('screenshot')) return false;
+    if (rel.isNotEmpty) {
+      return rel == 'dcim' ||
+          rel.startsWith('dcim/') ||
+          rel == 'camera' ||
+          rel == 'pictures/camera';
+    }
+    return hasCameraExif;
+  }
+
   String thumbCacheKey(String baseUrl, {String variant = 'thumb_sm'}) {
     final hash = variant == 'thumb_md'
         ? (thumbMdHash.isNotEmpty ? thumbMdHash : thumbSmHash)

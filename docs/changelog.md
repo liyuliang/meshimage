@@ -4,6 +4,28 @@
 
 ---
 
+## 2026-12-08（自动识别本机默认相机相册并在下载/上传时对齐）
+
+- **改动范围**：
+  - `clients/mobile/android/app/src/main/kotlin/com/example/meshimage_mobile/MainActivity.kt`
+  - `clients/mobile/lib/services/api_client.dart`
+  - `clients/mobile/lib/services/transfer_manager.dart`
+  - `clients/mobile/lib/screens/local_picker_screen.dart`
+  - `clients/mobile/test/api_client_test.dart`
+- **核心实现说明**：
+  1. **本机默认相机相册识别**：
+     - Android 原生 `meshimage/gallery` 新增 `detectCameraAlbum` 方法，优先查询本机 `MediaStore` 中的 `Camera` / `相机` / `DCIM/*`（自动排除截图目录如 `DCIM/Screenshots`），并结合文件系统目录兜底，返回当前机型实际的相机存储相对路径（如 `DCIM/Camera`、`DCIM/100ANDRO`、`DCIM`）。
+     - `TransferManager` 暴露 `detectDefaultCameraAlbumRelativePath()`（带缓存及测试钩子）。
+  2. **下载自动归位到本机相机相册**：
+     - `MediaAsset` 新增 `belongsToCameraAlbum`（识别 `DCIM/*`、`Camera` 路径及带 `make`/`model` 相机 EXIF 的非截图照片）。
+     - 下载归属于相机相册的媒体时自动调用 `detectDefaultCameraAlbumRelativePath()` 放回本机实际相机相册；微信、截图等非相机目录继续放回各自原路径或 `MyPhoto`。
+  3. **上传默认定位对齐**：
+     - `LocalPickerScreen` 打开时联动 `detectDefaultCameraAlbumRelativePath()` 识别非标准命名相机目录（如 `100ANDRO`）并默认打开。
+- **测试与验证**：
+  - 在 `api_client_test.dart` 新增相机相册识别、跨机型相机归位与截图/微信排除测试，提交后由 GitHub Actions CI 执行 `flutter test` 与 APK 编译验证。
+
+---
+
 ## 2026-12-08（Android 原生 MediaStore 与 EXIF 写入修复无 EXIF 图片下载仍显示今天的问题）
 
 - **改动范围**：

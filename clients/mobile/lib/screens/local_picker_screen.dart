@@ -25,6 +25,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
   List<AssetPathEntity> _albums = [];
   final Map<String, int> _albumCounts = {};
   final Map<String, Uint8List?> _albumCoverCache = {};
+  String _detectedCameraFolder = '';
   AssetPathEntity? _activeAlbum;
   List<AssetEntity> _items = [];
   int _totalCount = 0;
@@ -70,9 +71,10 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
     });
   }
 
-  static bool _isPrimaryCameraAlbum(AssetPathEntity p) {
+  bool _isPrimaryCameraAlbum(AssetPathEntity p) {
     if (p.isAll) return false;
     final n = p.name.trim().toLowerCase();
+    if (_detectedCameraFolder.isNotEmpty && n == _detectedCameraFolder) return true;
     return n == 'camera' ||
         n == '相机' ||
         n == 'dcim' ||
@@ -119,12 +121,28 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
       if (paths.isEmpty) {
         setState(() {
           _albums = [];
-          _albumCounts.clear();
+          try {
+        final camRel = await TransferManager.instance.detectDefaultCameraAlbumRelativePath();
+        final seg = camRel.split('/').last.trim().toLowerCase();
+        if (seg.isNotEmpty && !seg.contains('screenshot')) {
+          _detectedCameraFolder = seg;
+        }
+      } catch (_) {}
+
+      _albumCounts.clear();
           _items = [];
           _totalCount = 0;
         });
         return;
       }
+
+      try {
+        final camRel = await TransferManager.instance.detectDefaultCameraAlbumRelativePath();
+        final seg = camRel.split('/').last.trim().toLowerCase();
+        if (seg.isNotEmpty && !seg.contains('screenshot')) {
+          _detectedCameraFolder = seg;
+        }
+      } catch (_) {}
 
       _albumCounts.clear();
       _albumCoverCache.clear();

@@ -57,6 +57,60 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun detectDefaultCameraRelativePath(): String {
+        try {
+            val cr = contentResolver
+            val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                arrayOf(MediaStore.Images.Media.BUCKET_DISPLAY_NAME, MediaStore.Images.Media.RELATIVE_PATH)
+            } else {
+                arrayOf(MediaStore.Images.Media.BUCKET_DISPLAY_NAME, MediaStore.Images.Media.DATA)
+            }
+            val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC"
+            var dcimCandidate: String? = null
+            cr.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection, null, null, sortOrder)?.use { c ->
+                var checked = 0
+                while (c.moveToNext() && checked < 500) {
+                    checked++
+                    val bucket = c.getString(0)?.trim() ?: ""
+                    val rawPath = c.getString(1)?.trim() ?: ""
+                    val rel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        rawPath.trim('/')
+                    } else {
+                        val parent = File(rawPath).parentFile?.absolutePath ?: ""
+                        val root = Environment.getExternalStorageDirectory().absolutePath.trimEnd('/')
+                        if (parent.startsWith(root)) parent.removePrefix(root).trim('/') else ""
+                    }
+                    if (rel.isEmpty()) continue
+                    val lowerBucket = bucket.lowercase(Locale.ROOT)
+                    val lowerRel = rel.lowercase(Locale.ROOT)
+                    if (lowerRel.contains("screenshot") || lowerBucket.contains("screenshot")) continue
+                    if (lowerBucket == "camera" || lowerBucket == "相机" || lowerRel == "dcim/camera" || lowerRel == "pictures/camera") {
+                        return rel
+                    }
+                    if (dcimCandidate == null && (lowerRel == "dcim" || lowerRel.startsWith("dcim/"))) {
+                        dcimCandidate = rel
+                    }
+                }
+            }
+            if (!dcimCandidate.isNullOrBlank()) return dcimCandidate!!
+        } catch (_: Exception) {}
+
+        val dcim = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM)
+        val cameraDir = File(dcim, "Camera")
+        if (cameraDir.exists() && cameraDir.isDirectory) {
+            return "DCIM/Camera"
+        }
+        val knownSub = dcim.listFiles()?.firstOrNull {
+            it.isDirectory && (it.name.equals("Camera", ignoreCase = true) ||
+                it.name.equals("100ANDRO", ignoreCase = true) ||
+                it.name.equals("100MEDIA", ignoreCase = true))
+        }
+        if (knownSub != null) {
+            return "DCIM/${knownSub.name}"
+        }
+        return "DCIM/Camera"
+    }
+
     private fun saveMediaWithTimestamps(
         sourcePath: String,
         title: String,
@@ -336,6 +390,12 @@ class MainActivity : FlutterActivity() {
 
         galleryChannel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "detectCameraAlbum" -> {
+                    Thread {
+                        val detected = detectDefaultCameraRelativePath()
+                        mainHandler.post { result.success(detected) }
+                    }.start()
+                }
                 "saveToGallery" -> {
                     val filePath = call.argument<String>("path") ?: ""
                     val title = call.argument<String>("title") ?: ""

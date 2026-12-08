@@ -36,6 +36,7 @@ class TransferTask {
   String localThumbMdPath;
   String relativePath;
   String capturedAt;
+  bool belongsToCameraAlbum;
   TransferStatus status;
   double speedBytesPerSec;
   String error;
@@ -67,6 +68,7 @@ class TransferTask {
     this.localThumbMdPath = '',
     this.relativePath = '',
     this.capturedAt = '',
+    this.belongsToCameraAlbum = false,
     this.status = TransferStatus.queued,
     this.speedBytesPerSec = 0,
     this.error = '',
@@ -106,6 +108,7 @@ class TransferTask {
         'local_thumb_md_path': localThumbMdPath,
         'relative_path': relativePath,
         'captured_at': capturedAt,
+        'belongs_to_camera_album': belongsToCameraAlbum,
         'status': status.name,
         'error': error,
         'updated_at': updatedAt.toIso8601String(),
@@ -141,6 +144,7 @@ class TransferTask {
       localThumbMdPath: (json['local_thumb_md_path'] ?? '').toString(),
       relativePath: (json['relative_path'] ?? '').toString(),
       capturedAt: (json['captured_at'] ?? '').toString(),
+      belongsToCameraAlbum: (json['belongs_to_camera_album'] ?? false) == true,
       status: st,
       error: (json['error'] ?? '').toString(),
       updatedAt: DateTime.tryParse((json['updated_at'] ?? '').toString()) ?? DateTime.now(),
@@ -157,15 +161,22 @@ typedef SaveToGalleryFn = Future<bool> Function(
   DateTime? creationDate,
 });
 
+typedef DetectCameraAlbumFn = Future<String> Function();
+
 /// Persistent resumable upload & download manager backed by HTTP Range & server chunks.
 class TransferManager extends ChangeNotifier {
   TransferManager._();
   static final TransferManager instance = TransferManager._();
 
-  static TransferManager createForTest({Directory? downloadDir, SaveToGalleryFn? saveToGallery}) {
+  static TransferManager createForTest({
+    Directory? downloadDir,
+    SaveToGalleryFn? saveToGallery,
+    DetectCameraAlbumFn? detectCameraAlbum,
+  }) {
     final mgr = TransferManager._();
     mgr._overrideDownloadDir = downloadDir;
     mgr._saveToGalleryOverride = saveToGallery;
+    mgr._detectCameraAlbumOverride = detectCameraAlbum;
     return mgr;
   }
 
@@ -180,6 +191,8 @@ class TransferManager extends ChangeNotifier {
   bool _initialized = false;
   Directory? _overrideDownloadDir;
   SaveToGalleryFn? _saveToGalleryOverride;
+  DetectCameraAlbumFn? _detectCameraAlbumOverride;
+  String? _cachedCameraAlbumPath;
   MeshImageApiClient? _boundApi;
   final Map<String, bool> _pauseFlags = {};
   int _uploadRunning = 0;
@@ -544,6 +557,7 @@ class TransferManager extends ChangeNotifier {
         localPath: targetPath,
         relativePath: asset.originalRelativePath,
         capturedAt: asset.hasCapturedTime ? asset.capturedAt : '',
+        belongsToCameraAlbum: asset.belongsToCameraAlbum,
         status: TransferStatus.completed,
       );
       final saved = await _saveDownloadedToGallery(reusedTask, targetPath);
@@ -568,6 +582,7 @@ class TransferManager extends ChangeNotifier {
       localPath: targetPath,
       relativePath: asset.originalRelativePath,
       capturedAt: asset.hasCapturedTime ? asset.capturedAt : '',
+      belongsToCameraAlbum: asset.belongsToCameraAlbum,
     );
     _tasks.insert(0, task);
     notifyListeners();
@@ -1034,10 +1049,44 @@ class TransferManager extends ChangeNotifier {
     }
   }
 
+  /// Detects the current device's default camera storage album relative path
+  /// (e.g. `DCIM/Camera`, `DCIM/100ANDRO`, `DCIM`).
+  Future<String> detectDefaultCameraAlbumRelativePath({bool refresh = false}) async {
+    if (_detectCameraAlbumOverride != null) {
+      final raw = await _detectCameraAlbumOverride!();
+      return raw.trim().replaceAll('\\', '/').replaceAll(RegExp(r'^/+|/+$'), '');
+    }
+    if (!refresh && _cachedCameraAlbumPath != null && _cachedCameraAlbumPath!.isNotEmpty) {
+      return _cachedCameraAlbumPath!;
+    }
+    var detected = '';
+    if (Platform.isAndroid) {
+      try {
+        final res = await _galleryChannel.invokeMethod<String>('detectCameraAlbum');
+        if (res != null && res.trim().isNotEmpty) {
+          detected = res.trim().replaceAll('\\', '/').replaceAll(RegExp(r'^/+|/+$'), '');
+        }
+      } catch (_) {}
+    }
+    if (detected.isEmpty) {
+      detected = 'DCIM/Camera';
+    }
+    _cachedCameraAlbumPath = detected;
+    return detected;
+  }
+
   Future<bool> _saveDownloadedToGallery(TransferTask task, String filePath) async {
     final isVideo = _isVideoTransfer(task);
     final defaultPath = isVideo ? 'Movies/MyPhoto' : 'Pictures/MyPhoto';
-    final targetRelPath = resolveTargetGalleryRelativePath(task.relativePath, isVideo: isVideo);
+    String targetRelPath;
+    if (task.belongsToCameraAlbum) {
+      final detectedCamera = await detectDefaultCameraAlbumRelativePath();
+      targetRelPath = detectedCamera.isNotEmpty
+          ? resolveTargetGalleryRelativePath(detectedCamera, isVideo: isVideo)
+          : resolveTargetGalleryRelativePath(task.relativePath, isVideo: isVideo);
+    } else {
+      targetRelPath = resolveTargetGalleryRelativePath(task.relativePath, isVideo: isVideo);
+    }
     final creationDate = await _resolveCreationDate(task, filePath, isVideo: isVideo);
     if (creationDate != null) {
       try {
