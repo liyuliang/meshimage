@@ -4,6 +4,18 @@
 
 ---
 
+## 2026-12-09（Web 端标准 OIDC PKCE 静默单点登录 `prompt=none`）
+
+- **改动范围**：
+  - `server/internal/gateway/native/ui/index.html`
+  - `server/internal/gateway/native/ui/myphoto.html`
+- **核心改动**：
+  - 当页面无本地 JWT 时，在每个浏览器标签页首次访问时自动发起一次标准 OIDC Authorization Code + PKCE 静默授权（`prompt=none`），实现 `https://meshimage.kutu.ltd/` 与 `https://myphoto.kutu.ltd/` 之间的跨子域无感 SSO 登录，且不在 URL 中传递 Token；
+  - 正确处理 `login_required` / `interaction_required` / `consent_required` 回调并保留显式退出登录防循环标记。
+- **验证情况**：
+  - `make test-server`、`make test-web` 全部通过；
+  - 已重新构建并滚动部署 `meshimage-control-plane` 容器镜像至集群。
+
 ## 2026-12-09（APK 诊断日志上报与相册归位链路追踪、Web/APK 登录页折叠账密、文案全面简化）
 
 - **改动范围**：

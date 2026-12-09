@@ -386,7 +386,8 @@
     function logout() {
       authToken = '';
       localStorage.removeItem('meshimage_jwt');
-      showLoginGate('已退出登录，请重新认证');
+      sessionStorage.setItem('meshimage_sso_tried', '1');
+      showLoginGate('已退出');
     }
     async function api(url, opts={}) {
       const headers = Object.assign({}, opts.headers || {});
@@ -473,19 +474,28 @@
       }
       return sha256FallbackBytes(bytes);
     }
-    async function doLogtoLogin() {
+    async function doLogtoLogin(silent = false) {
       try {
         const cfg = await api('/app/v1/auth/oidc/config');
-        if (!cfg.enabled) { document.getElementById('loginError').textContent = '未配置 OIDC'; return; }
+        if (!cfg.enabled) {
+          if (!silent) document.getElementById('loginError').textContent = '未配置 OIDC';
+          return false;
+        }
         const arr = new Uint8Array(32); crypto.getRandomValues(arr);
         const verifier = btoa(String.fromCharCode(...arr)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
         const dig = await sha256Digest(new TextEncoder().encode(verifier));
         const challenge = btoa(String.fromCharCode(...dig)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
         sessionStorage.setItem('logto_pkce_verifier', verifier);
         const redirectUri = window.location.origin + window.location.pathname;
-        const q = new URLSearchParams({ client_id:cfg.app_id, redirect_uri:redirectUri, response_type:'code', scope:'openid profile email', code_challenge:challenge, code_challenge_method:'S256' });
+        const params = { client_id:cfg.app_id, redirect_uri:redirectUri, response_type:'code', scope:'openid profile email', code_challenge:challenge, code_challenge_method:'S256' };
+        if (silent) params.prompt = 'none';
+        const q = new URLSearchParams(params);
         window.location.href = cfg.endpoint + '/oidc/auth?' + q.toString();
-      } catch (e) { document.getElementById('loginError').textContent = e.message; }
+        return true;
+      } catch (e) {
+        if (!silent) document.getElementById('loginError').textContent = e.message;
+        return false;
+      }
     }
 
     function closeMobileMenu() { document.getElementById('sidebar')?.classList.remove('open'); document.getElementById('sidebarBackdrop')?.classList.remove('open'); }
@@ -771,6 +781,16 @@
     }
     async function initAuthAndLoad() {
       const q = new URLSearchParams(window.location.search);
+      const oidcErr = q.get('error');
+      if (oidcErr) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+        if (oidcErr === 'login_required' || oidcErr === 'interaction_required' || oidcErr === 'consent_required') {
+          showLoginGate();
+        } else {
+          showLoginGate('OIDC 登录失败: ' + (q.get('error_description') || oidcErr));
+        }
+        return;
+      }
       const code = q.get('code');
       if (code) {
         try {
@@ -779,6 +799,7 @@
           const res = await api('/app/v1/auth/oidc/callback', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ code, redirect_uri:redirectUri, code_verifier:verifier }) });
           authToken = res.token;
           localStorage.setItem('meshimage_jwt', authToken);
+          sessionStorage.removeItem('meshimage_sso_tried');
           window.history.replaceState({}, document.title, window.location.pathname);
         } catch (e) {
           showLoginGate('OIDC 登录失败: ' + e.message);
@@ -786,6 +807,11 @@
         }
       }
       if (!authToken) {
+        if (!sessionStorage.getItem('meshimage_sso_tried')) {
+          sessionStorage.setItem('meshimage_sso_tried', '1');
+          const redirected = await doLogtoLogin(true);
+          if (redirected) return;
+        }
         showLoginGate();
         return;
       }
@@ -794,12 +820,15 @@
         if (me.role !== 'admin') {
           authToken = '';
           localStorage.removeItem('meshimage_jwt');
+          sessionStorage.setItem('meshimage_sso_tried', '1');
           showLoginGate('无控制台权限，请前往 MyPhoto。');
           return;
         }
         hideLoginGate((me.username || 'admin') + ' (admin)');
         await loadOverview();
       } catch {
+        authToken = '';
+        localStorage.removeItem('meshimage_jwt');
         showLoginGate();
       }
     }

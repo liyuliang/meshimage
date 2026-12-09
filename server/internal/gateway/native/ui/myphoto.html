@@ -1194,19 +1194,28 @@
       return null;
     }
 
-    async function doLogtoLogin() {
+    async function doLogtoLogin(silent = false) {
       try {
         const cfg = await api('/app/v1/auth/oidc/config');
-        if (!cfg.enabled) { document.getElementById('loginErr').textContent = '未配置 OIDC'; return; }
+        if (!cfg.enabled) {
+          if (!silent) document.getElementById('loginErr').textContent = '未配置 OIDC';
+          return false;
+        }
         const arr = new Uint8Array(32); crypto.getRandomValues(arr);
         const verifier = btoa(String.fromCharCode(...arr)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
         const dig = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
         const challenge = btoa(String.fromCharCode(...new Uint8Array(dig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
         sessionStorage.setItem('myphoto_pkce_verifier', verifier);
         const redirectUri = window.location.origin + window.location.pathname;
-        const q = new URLSearchParams({ client_id:cfg.app_id, redirect_uri:redirectUri, response_type:'code', scope:'openid profile email', code_challenge:challenge, code_challenge_method:'S256' });
+        const params = { client_id:cfg.app_id, redirect_uri:redirectUri, response_type:'code', scope:'openid profile email', code_challenge:challenge, code_challenge_method:'S256' };
+        if (silent) params.prompt = 'none';
+        const q = new URLSearchParams(params);
         window.location.href = cfg.endpoint + '/oidc/auth?' + q.toString();
-      } catch (e) { document.getElementById('loginErr').textContent = e.message; }
+        return true;
+      } catch (e) {
+        if (!silent) document.getElementById('loginErr').textContent = e.message;
+        return false;
+      }
     }
 
     function toggleMyPhotoAccountLogin() {
@@ -1231,7 +1240,13 @@
         await enterApp();
       } catch (e) { document.getElementById('loginErr').textContent = '登录失败: ' + e.message; }
     }
-    function logout() { authToken = ''; localStorage.removeItem('myphoto_jwt'); localStorage.removeItem('meshimage_jwt'); location.reload(); }
+    function logout() {
+      authToken = '';
+      localStorage.removeItem('myphoto_jwt');
+      localStorage.removeItem('meshimage_jwt');
+      sessionStorage.setItem('myphoto_sso_tried', '1');
+      location.reload();
+    }
 
     function navigate(view, catKey = '') {
       currentView = view;
@@ -2503,7 +2518,16 @@
     })();
 
     async function init() {
-      const q = new URLSearchParams(window.location.search), code = q.get('code');
+      const q = new URLSearchParams(window.location.search);
+      const oidcErr = q.get('error');
+      if (oidcErr) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+        if (oidcErr !== 'login_required' && oidcErr !== 'interaction_required' && oidcErr !== 'consent_required') {
+          document.getElementById('loginErr').textContent = 'OIDC 登录失败: ' + (q.get('error_description') || oidcErr);
+        }
+        return;
+      }
+      const code = q.get('code');
       if (code) {
         try {
           const verifier = sessionStorage.getItem('myphoto_pkce_verifier') || '';
@@ -2512,10 +2536,17 @@
             body: JSON.stringify({ code, redirect_uri: window.location.origin + window.location.pathname, code_verifier: verifier })
           });
           authToken = res.token; localStorage.setItem('myphoto_jwt', authToken);
+          sessionStorage.removeItem('myphoto_sso_tried');
           window.history.replaceState({}, document.title, window.location.pathname);
         } catch (e) { document.getElementById('loginErr').textContent = 'OIDC 登录失败: ' + e.message; return; }
       }
-      if (!authToken) return;
+      if (!authToken) {
+        if (!sessionStorage.getItem('myphoto_sso_tried')) {
+          sessionStorage.setItem('myphoto_sso_tried', '1');
+          await doLogtoLogin(true);
+        }
+        return;
+      }
       try { await enterApp(); } catch { authToken = ''; localStorage.removeItem('myphoto_jwt'); }
     }
     init();
