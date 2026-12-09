@@ -223,7 +223,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  IOSTheme.tr('上传或下载任务将显示在此', 'Tasks appear here'),
+                                  IOSTheme.tr('暂无任务', 'No tasks'),
                                   style: TextStyle(fontSize: 12, color: IOSTheme.textFaint),
                                 ),
                               ],

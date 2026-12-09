@@ -154,8 +154,8 @@ class _BackupScreenState extends State<BackupScreen> {
       }
       if (mounted) {
         setState(() => _status = skipped > 0
-            ? IOSTheme.tr('已排队 $queued · 已跳过 $skipped 项重复', 'Queued $queued · Skipped $skipped duplicate(s)')
-            : IOSTheme.tr('已排队 $queued 项', 'Queued $queued'));
+            ? IOSTheme.tr('排队 $queued · 跳过 $skipped', 'Queued $queued · Skipped $skipped')
+            : IOSTheme.tr('已排队 $queued', 'Queued $queued'));
       }
     } catch (e) {
       if (mounted) setState(() => _status = '${IOSTheme.tr('失败', 'Failed')}: $e');

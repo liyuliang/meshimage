@@ -102,7 +102,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
       if (!perm.hasAccess) {
         setState(() {
           _permissionDenied = true;
-          _status = IOSTheme.tr('未获得相册权限，请授权访问全部图片与视频', 'Photo/video permission denied');
+          _status = IOSTheme.tr('需要相册权限', 'Permission needed');
         });
         return;
       }
@@ -360,7 +360,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
         if (queued == 0 && skipped > 0) {
           setState(() {
             _selectedIds.clear();
-            _status = IOSTheme.tr('所选 $skipped 项均已备份，无需重复上传', 'All $skipped selected already backed up');
+            _status = IOSTheme.tr('$skipped 项已备份', '$skipped already backed up');
           });
           return;
         }

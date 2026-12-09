@@ -55,7 +55,7 @@ class OidcService {
     final appId = (cfg['app_id'] ?? '') as String;
     final resource = (cfg['resource'] ?? '') as String;
     if (!enabled || endpoint.isEmpty || appId.isEmpty) {
-      throw Exception('服务端尚未配置 Logto OIDC');
+      throw Exception('未配置 OIDC');
     }
 
     final pkce = generatePkcePair();
@@ -88,7 +88,7 @@ class OidcService {
     }
     final code = cbUri.queryParameters['code'] ?? '';
     if (code.isEmpty) {
-      throw Exception('OIDC 回调缺少授权码 code');
+      throw Exception('缺少授权码');
     }
 
     final res = await api.loginWithOIDC(

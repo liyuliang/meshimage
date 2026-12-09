@@ -25,8 +25,8 @@ _ErrorPresentation _describeError(Object error) {
     return _ErrorPresentation(
       icon: CupertinoIcons.lock_shield_fill,
       color: IOSTheme.archiveAmber,
-      title: IOSTheme.tr('登录状态已过期', 'Session Expired'),
-      detail: IOSTheme.tr('当前登录凭证已失效，请重新登录以同步相册', 'Your session has expired. Sign in again to sync.'),
+      title: IOSTheme.tr('登录已过期', 'Session Expired'),
+      detail: IOSTheme.tr('请重新登录', 'Sign in again'),
       actionLabel: IOSTheme.tr('重新登录', 'Sign In'),
       isAuth: true,
     );
@@ -35,8 +35,8 @@ _ErrorPresentation _describeError(Object error) {
     return _ErrorPresentation(
       icon: CupertinoIcons.wifi_slash,
       color: IOSTheme.archiveAmber,
-      title: IOSTheme.tr('网络连接不可用', 'Network Unavailable'),
-      detail: IOSTheme.tr('无法连接服务器，请检查网络或服务器地址后重试', 'Cannot reach server. Check your network or URL and retry.'),
+      title: IOSTheme.tr('网络不可用', 'Offline'),
+      detail: IOSTheme.tr('请检查网络或地址', 'Check network or URL'),
       actionLabel: IOSTheme.tr('重试', 'Retry'),
       isAuth: false,
     );

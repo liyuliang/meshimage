@@ -82,27 +82,28 @@
     <div class="brand">
       <button id="menuToggleBtn" class="menu-toggle" aria-label="菜单">&#9776;</button>
       <span class="logo">meshimage-admin</span>
-      <span class="subtitle">存储与用户控制台</span>
+      <span class="subtitle">控制台</span>
     </div>
     <div style="display:flex;align-items:center;gap:10px">
-      <a id="myphotoNavLink" href="#" onclick="window.open(location.protocol+'//'+location.hostname+':8081/','_blank');return false;" class="btn" style="text-decoration:none">MyPhoto</a>
+      <a id="myphotoNavLink" href="https://myphoto.kutu.ltd/" onclick="window.open(resolveMyPhotoUrl(),'_blank');return false;" class="btn" style="text-decoration:none">MyPhoto</a>
       <span id="currentUserBadge" class="badge">未登录</span>
       <button id="logoutBtn" class="btn danger hidden" onclick="logout()">退出</button>
     </div>
   </header>
 
   <div id="loginOverlay" style="position:fixed;inset:0;background:rgba(15,23,42,0.88);z-index:200;display:flex;align-items:center;justify-content:center;padding:16px">
-    <div class="card" style="width:100%;max-width:380px;margin:0">
+    <div class="card" style="width:100%;max-width:360px;margin:0">
       <h3 style="margin-bottom:14px">meshimage-admin</h3>
-      <div class="form-col"><label>用户名</label><input id="loginUsername" type="text" value="admin" /></div>
-      <div class="form-col"><label>密码</label><input id="loginPassword" type="password" placeholder="密码" /></div>
-      <div id="loginError" class="status-line" style="color:#dc2626"></div>
-      <div class="form-row" style="margin-top:8px">
-        <button class="btn accent" style="flex:1" onclick="doPasswordLogin()">登录</button>
-        <button class="btn primary" onclick="doLogtoLogin()">OIDC 登录</button>
+      <button class="btn primary" style="width:100%;justify-content:center;padding:10px" onclick="doLogtoLogin()">OIDC 登录</button>
+      <button id="toggleAccountLoginBtn" class="btn" style="width:100%;justify-content:center;margin-top:10px" onclick="toggleAccountLoginBox()">账号登录</button>
+      <div id="accountLoginBox" class="hidden" style="margin-top:12px">
+        <div class="form-col"><label>用户名</label><input id="loginUsername" type="text" value="admin" /></div>
+        <div class="form-col"><label>密码</label><input id="loginPassword" type="password" placeholder="密码" onkeydown="if(event.key==='Enter')doPasswordLogin()" /></div>
+        <button class="btn accent" style="width:100%;margin-top:4px" onclick="doPasswordLogin()">登录</button>
       </div>
+      <div id="loginError" class="status-line" style="color:#dc2626"></div>
       <div class="status-line" style="margin-top:12px;text-align:center">
-        个人相册 <a href="#" onclick="location.href=location.protocol+'//'+location.hostname+':8081/';return false;" style="color:#0064c8;font-weight:600">MyPhoto</a>
+        <a href="https://myphoto.kutu.ltd/" onclick="location.href=resolveMyPhotoUrl();return false;" style="color:#0064c8;font-weight:600">前往 MyPhoto</a>
       </div>
     </div>
   </div>
@@ -133,10 +134,10 @@
           <button class="btn primary" onclick="loadOverview()">刷新</button>
         </div>
         <div class="kpi-grid">
-          <div class="kpi-card"><div class="kpi-label">在线 / 总节点数</div><div class="kpi-value" id="kpiNodes">-</div><div class="kpi-sub">含本地节点与外部云存储</div></div>
-          <div class="kpi-card"><div class="kpi-label">集群容量使用</div><div class="kpi-value" id="kpiCapacity">-</div><div class="kpi-sub">85% 水位熔断保护</div></div>
-          <div class="kpi-card"><div class="kpi-label">外部云存储实例</div><div class="kpi-value" id="kpiExternal">-</div><div class="kpi-sub">OSS / S3 / MinIO / R2</div></div>
-          <div class="kpi-card"><div class="kpi-label">全网对象数</div><div class="kpi-value" id="kpiObjects">-</div><div class="kpi-sub">CAS 内容寻址去重</div></div>
+          <div class="kpi-card"><div class="kpi-label">节点数</div><div class="kpi-value" id="kpiNodes">-</div><div class="kpi-sub">本地 + 云端</div></div>
+          <div class="kpi-card"><div class="kpi-label">集群容量</div><div class="kpi-value" id="kpiCapacity">-</div><div class="kpi-sub">85% 上限保护</div></div>
+          <div class="kpi-card"><div class="kpi-label">云存储</div><div class="kpi-value" id="kpiExternal">-</div><div class="kpi-sub">OSS / S3 / MinIO / R2</div></div>
+          <div class="kpi-card"><div class="kpi-label">对象数</div><div class="kpi-value" id="kpiObjects">-</div><div class="kpi-sub">去重对象</div></div>
         </div>
         <div class="grid-2">
           <div class="card">
@@ -206,7 +207,7 @@
           <div id="extStorageStatus" class="status-line"></div>
         </div>
 
-        <div id="cloudEmptyNotice" class="card hidden">当前类型尚未接入任何存储实例，请点击右上角“+ 接入新存储”。</div>
+        <div id="cloudEmptyNotice" class="card hidden">暂无存储实例，点击右上角添加。</div>
 
         <div id="cloudConsoleBody">
           <div class="subtabs">
@@ -330,10 +331,10 @@
           <button class="btn primary" onclick="loadUsers()">刷新用户</button>
         </div>
         <div class="kpi-grid">
-          <div class="kpi-card"><div class="kpi-label">总用户数</div><div class="kpi-value" id="kpiTotalUsers">-</div><div class="kpi-sub">管理员 + 普通用户</div></div>
-          <div class="kpi-card"><div class="kpi-label">管理员</div><div class="kpi-value" id="kpiAdminUsers">-</div><div class="kpi-sub">拥有控制台全部权限</div></div>
-          <div class="kpi-card"><div class="kpi-label">普通用户</div><div class="kpi-value" id="kpiNormalUsers">-</div><div class="kpi-sub">默认 5 GB，仅访问 MyPhoto / APK</div></div>
-          <div class="kpi-card"><div class="kpi-label">总已用空间</div><div class="kpi-value" id="kpiUsersUsed">-</div><div class="kpi-sub">跨用户备份占用总计</div></div>
+          <div class="kpi-card"><div class="kpi-label">总用户</div><div class="kpi-value" id="kpiTotalUsers">-</div><div class="kpi-sub">全员</div></div>
+          <div class="kpi-card"><div class="kpi-label">管理员</div><div class="kpi-value" id="kpiAdminUsers">-</div><div class="kpi-sub">全部权限</div></div>
+          <div class="kpi-card"><div class="kpi-label">普通用户</div><div class="kpi-value" id="kpiNormalUsers">-</div><div class="kpi-sub">默认 5 GB</div></div>
+          <div class="kpi-card"><div class="kpi-label">已用空间</div><div class="kpi-value" id="kpiUsersUsed">-</div><div class="kpi-sub">已用总计</div></div>
         </div>
         <div class="card">
           <h3>用户列表</h3>
@@ -402,6 +403,24 @@
       if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
       return d;
     }
+    function resolveMyPhotoUrl() {
+      const host = location.hostname;
+      if (!location.port) {
+        if (host === 'meshimage.kutu.ltd') return 'https://myphoto.kutu.ltd/';
+        if (host.startsWith('meshimage.') || host.startsWith('admin.')) {
+          return location.protocol + '//myphoto.' + host.split('.').slice(1).join('.') + '/';
+        }
+      }
+      return location.protocol + '//' + host + ':8081/';
+    }
+    function toggleAccountLoginBox() {
+      const box = document.getElementById('accountLoginBox');
+      const btn = document.getElementById('toggleAccountLoginBtn');
+      if (!box) return;
+      const hidden = box.classList.toggle('hidden');
+      if (btn) btn.classList.toggle('hidden', !hidden);
+      if (!hidden) document.getElementById('loginUsername')?.focus();
+    }
     async function doPasswordLogin() {
       try {
         const username = document.getElementById('loginUsername').value.trim();
@@ -457,7 +476,7 @@
     async function doLogtoLogin() {
       try {
         const cfg = await api('/app/v1/auth/oidc/config');
-        if (!cfg.enabled) { document.getElementById('loginError').textContent = '服务端尚未配置 Logto OIDC'; return; }
+        if (!cfg.enabled) { document.getElementById('loginError').textContent = '未配置 OIDC'; return; }
         const arr = new Uint8Array(32); crypto.getRandomValues(arr);
         const verifier = btoa(String.fromCharCode(...arr)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
         const dig = await sha256Digest(new TextEncoder().encode(verifier));
@@ -775,7 +794,7 @@
         if (me.role !== 'admin') {
           authToken = '';
           localStorage.removeItem('meshimage_jwt');
-          showLoginGate(`账号 ${me.username} 为普通用户（5GB），无权访问 meshimage-admin，请前往 :8081 访问 MyPhoto 个人相册。`);
+          showLoginGate('无控制台权限，请前往 MyPhoto。');
           return;
         }
         hideLoginGate((me.username || 'admin') + ' (admin)');

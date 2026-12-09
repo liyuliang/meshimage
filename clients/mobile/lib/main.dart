@@ -84,7 +84,7 @@ class _MeshImageAppState extends State<MeshImageApp> with WidgetsBindingObserver
     if (!mounted) return;
     setState(() {
       _api = null;
-      _authNotice = IOSTheme.tr('登录状态已过期，请重新登录', 'Session expired, please sign in again');
+      _authNotice = IOSTheme.tr('登录已过期', 'Session expired');
     });
   }
 

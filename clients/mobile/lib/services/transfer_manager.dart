@@ -593,7 +593,7 @@ class TransferManager extends ChangeNotifier {
       );
       final saved = await _saveDownloadedToGallery(reusedTask, targetPath);
       if (!saved) {
-        reusedTask.error = '已下载，但保存到系统相册失败（请检查相册权限）';
+        reusedTask.error = '保存相册失败';
       }
       _tasks.insert(0, reusedTask);
       notifyListeners();
@@ -867,7 +867,7 @@ class TransferManager extends ChangeNotifier {
         }
       }
       if (bytes == null) {
-        throw Exception('无法读取本地待上传文件数据，请重新选择');
+        throw Exception('无法读取文件');
       }
 
       // 1. Instant dedup check
@@ -1290,7 +1290,7 @@ class TransferManager extends ChangeNotifier {
     final actualLen = task.totalBytes > 0 ? task.totalBytes : await File(targetPath).length();
     task.transferredBytes = actualLen;
     task.status = TransferStatus.completed;
-    task.error = saved ? '' : '已下载，但保存到系统相册失败（请检查相册权限）';
+    task.error = saved ? '' : '保存相册失败';
     task.speedBytesPerSec = 0;
     task.updatedAt = DateTime.now();
     notifyListeners();

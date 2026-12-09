@@ -4,6 +4,26 @@
 
 ---
 
+## 2026-12-09（APK 诊断日志上报与相册归位链路追踪、Web/APK 登录页折叠账密、文案全面简化）
+
+- **改动范围**：
+  - 服务端与 Web：`server/internal/gateway/native/router.go`、`server/internal/gateway/native/router_test.go`、`server/internal/gateway/native/ui/index.html`、`server/internal/gateway/native/ui/myphoto.html`
+  - 客户端 APK：`clients/mobile/android/app/src/main/kotlin/com/example/meshimage_mobile/MainActivity.kt`、`clients/mobile/lib/services/app_logger.dart`、`clients/mobile/lib/services/api_client.dart`、`clients/mobile/lib/services/transfer_manager.dart`、`clients/mobile/lib/services/oidc_service.dart`、`clients/mobile/lib/screens/settings_screen.dart`、`clients/mobile/lib/screens/server_setup_screen.dart`、`clients/mobile/lib/screens/local_picker_screen.dart`、`clients/mobile/lib/screens/backup_screen.dart`、`clients/mobile/lib/screens/transfers_screen.dart`、`clients/mobile/lib/widgets/sync_error_view.dart`、`clients/mobile/lib/main.dart`、`clients/mobile/test/api_client_test.dart`
+- **核心改动**：
+  1. **APK 诊断日志采集与自动/手动上报**：
+     - 服务端新增 `POST /app/v1/logs`（接收客户端诊断日志、脱敏敏感头、输出 `[CLIENT_LOG]` 到服务端日志并保留最近 100 批内存环形缓存）与 `GET /api/v1/admin/app/logs`（管理员查询）；
+     - Android 原生层新增 `inspectDeviceMediaLayout` 与 `saveToGalleryDetailed`，采集设备型号、`MediaStore` 图像/视频桶分布、`DCIM`/`Pictures` 目录与每一步 `cr.insert`/`IS_PENDING=0`/回查校验的真实 `RELATIVE_PATH`/`BUCKET_DISPLAY_NAME`；
+     - Flutter 新增持久化环形日志服务 `AppLogger`，下载保存到相册后自动防抖上报追踪日志，并在设置页提供“上报日志 / 本地日志”入口。
+  2. **管理端 MyPhoto 跳转链接修正**：
+     - `server/internal/gateway/native/ui/index.html` 新增 `resolveMyPhotoUrl()`，在 `https://meshimage.kutu.ltd/` 等无端口域名访问时将右上角 `MyPhoto` 按钮与跳转链接正确指向 `https://myphoto.kutu.ltd/`（局域网/带端口场景仍回落 `:8081/`）。
+  3. **Web 与 APK 账号登录默认折叠**：
+     - `index.html`、`myphoto.html` 与 `server_setup_screen.dart` 均优先展示 `OIDC 登录`，点击“账号登录”按钮后再展开用户名/密码输入框。
+  4. **Web 与 APK 界面文案全面简化**：
+     - 精简各页面提示、错误文案与卡片副标题为短句。
+- **验证与发布**：
+  - `make test-server`（含新增 `TestRouterClientLogUploadAndAdminRead`）与 `make test-web` 全部通过；
+  - 已重新构建并滚动更新 `microk8s` 集群中的 `meshimage-control-plane` 镜像，准备合入 `main` 触发 GitHub Actions CI 全量构建发布。
+
 ## 2026-12-08（CI 按变更目录分情况增量测试与构建，仅改 APK 时跳过服务端/桌面/Web）
 
 - **改动范围**：

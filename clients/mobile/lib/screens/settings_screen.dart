@@ -78,7 +78,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (_uploadingLogs) return;
     setState(() {
       _uploadingLogs = true;
-      _logUploadInfo = IOSTheme.tr('正在采集相册结构并上报...', 'Collecting & uploading...');
+      _logUploadInfo = IOSTheme.tr('上报中...', 'Uploading...');
     });
     try {
       final res = await AppLogger.instance.uploadLogs(
@@ -91,7 +91,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final cnt = res['accepted_lines'] ?? 0;
       final id = res['id'] ?? '';
       setState(() {
-        _logUploadInfo = IOSTheme.tr('已上报 $cnt 条日志 (#$id)', 'Uploaded $cnt lines (#$id)');
+        _logUploadInfo = IOSTheme.tr('已上报 $cnt 条', 'Uploaded $cnt');
       });
       await _refreshLogCount();
     } catch (e) {
@@ -108,7 +108,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final lines = await AppLogger.instance.snapshotLines();
     if (!mounted) return;
     final text = lines.isEmpty
-        ? IOSTheme.tr('暂无本地诊断日志（可先点击“立即上报”采集设备相册信息）', 'No local logs yet.')
+        ? IOSTheme.tr('暂无日志', 'No logs')
         : lines.reversed.take(120).join('\n');
     await showCupertinoModalPopup<void>(
       context: context,
@@ -128,7 +128,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    IOSTheme.tr('本地诊断日志 (${lines.length})', 'Local Logs (${lines.length})'),
+                    IOSTheme.tr('日志 (${lines.length})', 'Logs (${lines.length})'),
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
                   ),
                   Row(
@@ -513,11 +513,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   CupertinoListTile(
                     backgroundColor: IOSTheme.bgPanel,
                     leading: const Icon(CupertinoIcons.arrow_up_doc, color: IOSTheme.accentBlue),
-                    title: Text(IOSTheme.tr('上报诊断日志', 'Upload Diagnostic Logs'), style: TextStyle(color: IOSTheme.textPrimary)),
+                    title: Text(IOSTheme.tr('上报日志', 'Upload Logs'), style: TextStyle(color: IOSTheme.textPrimary)),
                     subtitle: Text(
                       _logUploadInfo.isNotEmpty
                           ? _logUploadInfo
-                          : IOSTheme.tr('包含相册路径探测与下载归位记录（共 $_bufferedLogCount 条）', 'Includes album probe & download traces ($_bufferedLogCount lines)'),
+                          : IOSTheme.tr('共 $_bufferedLogCount 条', '$_bufferedLogCount lines'),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: IOSTheme.textDim, fontSize: 12),
@@ -530,7 +530,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   CupertinoListTile(
                     backgroundColor: IOSTheme.bgPanel,
                     leading: const Icon(CupertinoIcons.doc_text_search, color: IOSTheme.accentPurple),
-                    title: Text(IOSTheme.tr('查看本地日志', 'View Local Logs'), style: TextStyle(color: IOSTheme.textPrimary)),
+                    title: Text(IOSTheme.tr('本地日志', 'Local Logs'), style: TextStyle(color: IOSTheme.textPrimary)),
                     additionalInfo: Text('$_bufferedLogCount', style: TextStyle(color: IOSTheme.textDim)),
                     trailing: const CupertinoListTileChevron(),
                     onTap: _showLogViewer,

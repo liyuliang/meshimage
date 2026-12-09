@@ -188,7 +188,7 @@ class AppLogger {
       );
       final accepted = (res['accepted_lines'] ?? payloadLogs.length) as int;
       final id = res['id'] ?? '';
-      statusNotifier.value = '已上报 $accepted 条日志 (#$id)';
+      statusNotifier.value = '已上报 $accepted 条';
       return res;
     } finally {
       _uploading = false;

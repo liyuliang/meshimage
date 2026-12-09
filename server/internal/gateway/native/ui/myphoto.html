@@ -459,11 +459,13 @@
       <p style="font-size:12px;color:var(--text-dim);margin:0 0 20px">个人云相册</p>
       <div class="unlock-form">
         <button class="btn primary" style="width:100%;justify-content:center;padding:11px" onclick="doLogtoLogin()">OIDC 登录</button>
-        <div style="font-size:11px;color:var(--text-faint);margin:4px 0">账号登录</div>
-        <input id="loginUser" type="text" placeholder="用户名" />
-        <input id="loginPass" type="password" placeholder="密码" onkeydown="if(event.key==='Enter')doPasswordLogin()" />
+        <button id="accountLoginToggleBtn" class="btn" style="width:100%;justify-content:center;padding:10px" onclick="toggleMyPhotoAccountLogin()">账号登录</button>
+        <div id="accountLoginBox" style="display:none;flex-direction:column;gap:10px">
+          <input id="loginUser" type="text" placeholder="用户名" />
+          <input id="loginPass" type="password" placeholder="密码" onkeydown="if(event.key==='Enter')doPasswordLogin()" />
+          <button class="btn accent" style="width:100%;justify-content:center;padding:10px" onclick="doPasswordLogin()">登录</button>
+        </div>
         <div id="loginErr" class="unlock-err"></div>
-        <button class="btn" style="width:100%;justify-content:center;padding:10px" onclick="doPasswordLogin()">登录</button>
       </div>
     </div>
   </div>
@@ -1195,7 +1197,7 @@
     async function doLogtoLogin() {
       try {
         const cfg = await api('/app/v1/auth/oidc/config');
-        if (!cfg.enabled) { document.getElementById('loginErr').textContent = '服务端尚未配置 Logto OIDC'; return; }
+        if (!cfg.enabled) { document.getElementById('loginErr').textContent = '未配置 OIDC'; return; }
         const arr = new Uint8Array(32); crypto.getRandomValues(arr);
         const verifier = btoa(String.fromCharCode(...arr)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
         const dig = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
@@ -1207,6 +1209,15 @@
       } catch (e) { document.getElementById('loginErr').textContent = e.message; }
     }
 
+    function toggleMyPhotoAccountLogin() {
+      const box = document.getElementById('accountLoginBox');
+      const btn = document.getElementById('accountLoginToggleBtn');
+      if (!box) return;
+      const show = box.style.display === 'none' || box.style.display === '';
+      box.style.display = show ? 'flex' : 'none';
+      if (btn) btn.style.display = show ? 'none' : 'flex';
+      if (show) document.getElementById('loginUser')?.focus();
+    }
     async function doPasswordLogin() {
       const username = document.getElementById('loginUser').value.trim();
       const password = document.getElementById('loginPass').value;

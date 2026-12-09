@@ -35,10 +35,10 @@ bool isNetworkError(Object error) =>
 
 String friendlyApiErrorMessage(Object error) {
   if (isUnauthorizedError(error)) {
-    return IOSTheme.tr('登录状态已过期，请重新登录', 'Session expired, please sign in again');
+    return IOSTheme.tr('登录已过期', 'Session expired');
   }
   if (isNetworkError(error)) {
-    return IOSTheme.tr('网络连接不可用，请检查网络或服务器地址', 'Network unavailable, check connection or server URL');
+    return IOSTheme.tr('网络不可用', 'Network unavailable');
   }
   if (error is ApiException) {
     return error.message;
@@ -51,10 +51,10 @@ String friendlyApiErrorMessage(Object error) {
       lower.contains('network is unreachable') ||
       lower.contains('timed out') ||
       lower.contains('clientexception')) {
-    return IOSTheme.tr('网络连接不可用，请检查网络或服务器地址', 'Network unavailable, check connection or server URL');
+    return IOSTheme.tr('网络不可用', 'Network unavailable');
   }
   if (lower.contains('401')) {
-    return IOSTheme.tr('登录状态已过期，请重新登录', 'Session expired, please sign in again');
+    return IOSTheme.tr('登录已过期', 'Session expired');
   }
   return raw;
 }
@@ -379,17 +379,17 @@ class MeshImageApiClient {
     } on TimeoutException {
       throw ApiException(
         isNetworkError: true,
-        message: IOSTheme.tr('连接服务器超时，请检查网络后重试', 'Request timed out, please check network'),
+        message: IOSTheme.tr('连接超时', 'Timed out'),
       );
     } on SocketException {
       throw ApiException(
         isNetworkError: true,
-        message: IOSTheme.tr('网络连接不可用，请检查网络或服务器地址', 'Network unavailable, check connection or server URL'),
+        message: IOSTheme.tr('网络不可用', 'Network unavailable'),
       );
     } on http.ClientException {
       throw ApiException(
         isNetworkError: true,
-        message: IOSTheme.tr('网络连接失败，请检查网络或服务器地址', 'Connection failed, check network or server URL'),
+        message: IOSTheme.tr('连接失败', 'Connection failed'),
       );
     }
     if (res.statusCode == 401) {
@@ -399,14 +399,14 @@ class MeshImageApiClient {
       throw ApiException(
         statusCode: 401,
         isUnauthorized: true,
-        message: IOSTheme.tr('登录状态已过期，请重新登录', 'Session expired, please sign in again'),
+        message: IOSTheme.tr('登录已过期', 'Session expired'),
       );
     }
     if (res.statusCode >= 300) {
       throw ApiException(
         statusCode: res.statusCode,
         message: res.statusCode >= 500
-            ? IOSTheme.tr('服务器开小差了 (${res.statusCode})，请稍后重试', 'Server error (${res.statusCode}), please try again')
+            ? IOSTheme.tr('服务异常 (${res.statusCode})', 'Server error (${res.statusCode})')
             : '$op (${res.statusCode})',
       );
     }

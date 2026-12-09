@@ -44,6 +44,7 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
   late final TextEditingController _usernameCtrl;
   late final TextEditingController _passwordCtrl;
   bool _checking = false;
+  bool _showPasswordLogin = false;
   String? _error;
 
   @override
@@ -304,18 +305,70 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
                               ),
                             ),
                             const SizedBox(height: 16),
-                            _fieldBox(
-                              label: IOSTheme.tr('用户名', 'Username'),
-                              controller: _usernameCtrl,
-                              placeholder: IOSTheme.tr('用户名', 'Username'),
-                            ),
-                            const SizedBox(height: 14),
-                            _fieldBox(
-                              label: IOSTheme.tr('密码', 'Password'),
-                              controller: _passwordCtrl,
-                              placeholder: IOSTheme.tr('密码', 'Password'),
-                              obscureText: true,
-                            ),
+                            if (widget.onConnectedOIDC != null) ...[
+                              SizedBox(
+                                width: double.infinity,
+                                child: CupertinoButton(
+                                  color: IOSTheme.accentBlue,
+                                  borderRadius: BorderRadius.circular(8),
+                                  padding: const EdgeInsets.symmetric(vertical: 13),
+                                  onPressed: _checking ? null : _connectOIDC,
+                                  child: _checking && !_showPasswordLogin
+                                      ? const CupertinoActivityIndicator(color: CupertinoColors.white)
+                                      : Text(
+                                          IOSTheme.tr('OIDC 登录', 'OIDC Sign In'),
+                                          style: const TextStyle(color: CupertinoColors.white, fontWeight: FontWeight.w600, fontSize: 15),
+                                        ),
+                                ),
+                              ),
+                              if (!_showPasswordLogin) ...[
+                                const SizedBox(height: 10),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: CupertinoButton(
+                                    color: IOSTheme.bgHover,
+                                    borderRadius: BorderRadius.circular(8),
+                                    padding: const EdgeInsets.symmetric(vertical: 12),
+                                    onPressed: _checking ? null : () => setState(() => _showPasswordLogin = true),
+                                    child: Text(
+                                      IOSTheme.tr('账号登录', 'Account Sign In'),
+                                      style: TextStyle(color: IOSTheme.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                            if (_showPasswordLogin || widget.onConnectedOIDC == null) ...[
+                              if (widget.onConnectedOIDC != null) const SizedBox(height: 14),
+                              _fieldBox(
+                                label: IOSTheme.tr('用户名', 'Username'),
+                                controller: _usernameCtrl,
+                                placeholder: IOSTheme.tr('用户名', 'Username'),
+                              ),
+                              const SizedBox(height: 12),
+                              _fieldBox(
+                                label: IOSTheme.tr('密码', 'Password'),
+                                controller: _passwordCtrl,
+                                placeholder: IOSTheme.tr('密码', 'Password'),
+                                obscureText: true,
+                              ),
+                              const SizedBox(height: 14),
+                              SizedBox(
+                                width: double.infinity,
+                                child: CupertinoButton(
+                                  color: IOSTheme.accentBlue,
+                                  borderRadius: BorderRadius.circular(8),
+                                  padding: const EdgeInsets.symmetric(vertical: 13),
+                                  onPressed: _checking ? null : _connect,
+                                  child: _checking
+                                      ? const CupertinoActivityIndicator(color: CupertinoColors.white)
+                                      : Text(
+                                          IOSTheme.tr('登录', 'Sign In'),
+                                          style: const TextStyle(color: CupertinoColors.white, fontWeight: FontWeight.w600, fontSize: 15),
+                                        ),
+                                ),
+                              ),
+                            ],
                             if (_error != null) ...[
                               const SizedBox(height: 12),
                               Container(
@@ -329,38 +382,6 @@ class _ServerSetupScreenState extends State<ServerSetupScreen> {
                                 child: Text(
                                   _error!,
                                   style: const TextStyle(color: IOSTheme.dangerRed, fontSize: 12),
-                                ),
-                              ),
-                            ],
-                            const SizedBox(height: 20),
-                            SizedBox(
-                              width: double.infinity,
-                              child: CupertinoButton(
-                                color: IOSTheme.accentBlue,
-                                borderRadius: BorderRadius.circular(8),
-                                padding: const EdgeInsets.symmetric(vertical: 13),
-                                onPressed: _checking ? null : _connect,
-                                child: _checking
-                                    ? const CupertinoActivityIndicator(color: CupertinoColors.white)
-                                    : Text(
-                                        IOSTheme.tr('登录', 'Sign In'),
-                                        style: const TextStyle(color: CupertinoColors.white, fontWeight: FontWeight.w600, fontSize: 15),
-                                      ),
-                              ),
-                            ),
-                            if (widget.onConnectedOIDC != null) ...[
-                              const SizedBox(height: 10),
-                              SizedBox(
-                                width: double.infinity,
-                                child: CupertinoButton(
-                                  color: IOSTheme.bgHover,
-                                  borderRadius: BorderRadius.circular(8),
-                                  padding: const EdgeInsets.symmetric(vertical: 12),
-                                  onPressed: _checking ? null : _connectOIDC,
-                                  child: Text(
-                                    IOSTheme.tr('OIDC登录', 'OIDC Sign In'),
-                                    style: TextStyle(color: IOSTheme.textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
-                                  ),
                                 ),
                               ),
                             ],
