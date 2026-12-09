@@ -160,6 +160,9 @@ func main() {
 			log.Printf("registered cloud storage node %s (%s, direct_transfer=%v)", ossNodeID, yamlCfg.OSS.Endpoint, yamlCfg.OSS.DirectTransfer)
 		}
 	}
+	if nRestored := native.RestorePersistedCloudStorages(cfgMgr, nodes, svc); nRestored > 0 {
+		log.Printf("[INIT] restored %d external cloud storage node(s) from PostgreSQL", nRestored)
+	}
 
 	// Always register a built-in 1GB local storage node on the control plane by default (unless explicitly disabled).
 	if os.Getenv("MESHIMAGE_DISABLE_DEFAULT_LOCAL_NODE") != "true" {

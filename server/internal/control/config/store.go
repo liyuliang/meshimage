@@ -57,7 +57,50 @@ func NewManager(masterKey string, db *sql.DB) *Manager {
 		nextCred: 1,
 		db:       db,
 	}
+	if db != nil {
+		m.loadFromDB()
+	}
 	return m
+}
+
+func (m *Manager) loadFromDB() {
+	if m.db == nil {
+		return
+	}
+	if rows, err := m.db.Query(`SELECT config_key, config_value FROM system_configs`); err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var k, v string
+			if err := rows.Scan(&k, &v); err == nil && k != "" {
+				m.configs[k] = v
+			}
+		}
+	}
+	if cRows, err := m.db.Query(`
+		SELECT id, name, provider, COALESCE(endpoint,''), COALESCE(region,''), COALESCE(bucket,''),
+		       COALESCE(access_key_id,''), COALESCE(secret_access_key_enc,''), COALESCE(key_version,1),
+		       COALESCE(is_active,true), created_at
+		FROM storage_credentials
+		WHERE is_active = true
+		ORDER BY id ASC`); err == nil {
+		defer cRows.Close()
+		var maxID int64
+		for cRows.Next() {
+			var c Credential
+			if err := cRows.Scan(
+				&c.ID, &c.Name, &c.Provider, &c.Endpoint, &c.Region, &c.Bucket,
+				&c.AccessKeyID, &c.SecretEnc, &c.KeyVersion, &c.IsActive, &c.CreatedAt,
+			); err == nil {
+				m.creds[c.ID] = &c
+				if c.ID > maxID {
+					maxID = c.ID
+				}
+			}
+		}
+		if maxID >= m.nextCred {
+			m.nextCred = maxID + 1
+		}
+	}
 }
 
 // SetConfig updates a system configuration key.
@@ -106,8 +149,20 @@ func (m *Manager) SaveCredential(name, provider, endpoint, region, bucket, acces
 	}
 	now := time.Now().UTC()
 	m.mu.Lock()
-	id := m.nextCred
-	m.nextCred++
+	var id int64
+	var existingID int64
+	for k, existing := range m.creds {
+		if existing.Name == name {
+			existingID = k
+			break
+		}
+	}
+	if existingID > 0 {
+		id = existingID
+	} else {
+		id = m.nextCred
+		m.nextCred++
+	}
 	c := &Credential{
 		ID:          id,
 		Name:        name,
@@ -121,24 +176,34 @@ func (m *Manager) SaveCredential(name, provider, endpoint, region, bucket, acces
 		IsActive:    true,
 		CreatedAt:   now,
 	}
-	m.creds[id] = c
-	m.mu.Unlock()
-
 	if m.db != nil {
-		_ = m.db.QueryRow(`
+		var dbID int64
+		if err := m.db.QueryRow(`
 			INSERT INTO storage_credentials (name, provider, endpoint, region, bucket, access_key_id, secret_access_key_enc, key_version, is_active)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,1,true)
 			ON CONFLICT (name) DO UPDATE SET
+				provider = EXCLUDED.provider,
 				endpoint = EXCLUDED.endpoint,
 				region = EXCLUDED.region,
 				bucket = EXCLUDED.bucket,
 				access_key_id = EXCLUDED.access_key_id,
 				secret_access_key_enc = EXCLUDED.secret_access_key_enc,
+				is_active = true,
 				updated_at = NOW()
 			RETURNING id`,
 			name, provider, endpoint, region, bucket, accessKeyID, enc,
-		).Scan(&c.ID)
+		).Scan(&dbID); err == nil && dbID > 0 {
+			c.ID = dbID
+			if dbID >= m.nextCred {
+				m.nextCred = dbID + 1
+			}
+		}
 	}
+	if existingID > 0 && existingID != c.ID {
+		delete(m.creds, existingID)
+	}
+	m.creds[c.ID] = c
+	m.mu.Unlock()
 	return c, nil
 }
 

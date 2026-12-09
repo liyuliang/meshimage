@@ -1182,42 +1182,8 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 	})
 
 	// External cloud storage management (Aliyun OSS, AWS S3, MinIO, Cloudflare R2)
-	cloudNodeID := func(provider, bucket string) string {
-		switch strings.ToUpper(provider) {
-		case "AWS_S3":
-			return "s3-" + bucket
-		case "MINIO":
-			return "minio-" + bucket
-		case "CLOUDFLARE_R2":
-			return "r2-" + bucket
-		default:
-			return "oss-" + bucket
-		}
-	}
-	buildCloudDriver := func(provider, endpoint, region, bucket, key, secret, prefix string) (driver.StorageDriver, error) {
-		switch strings.ToUpper(provider) {
-		case "ALIYUN_OSS":
-			return aliyunoss.New(aliyunoss.Config{
-				Endpoint:        endpoint,
-				Region:          region,
-				Bucket:          bucket,
-				AccessKeyID:     key,
-				AccessKeySecret: secret,
-				Prefix:          prefix,
-			})
-		case "AWS_S3", "MINIO", "CLOUDFLARE_R2":
-			return awss3.New(awss3.Config{
-				Endpoint:        endpoint,
-				Region:          region,
-				Bucket:          bucket,
-				AccessKeyID:     key,
-				SecretAccessKey: secret,
-				UsePathStyle:    true,
-			}), nil
-		default:
-			return nil, errors.New("unsupported provider (expected ALIYUN_OSS, AWS_S3, MINIO, or CLOUDFLARE_R2)")
-		}
-	}
+	cloudNodeID := CloudNodeID
+	buildCloudDriver := BuildCloudDriver
 	openDriverByStorageID := func(id int64) (*config.Credential, driver.StorageDriver, error) {
 		cred, err := cfgMgr.GetCredentialRaw(id)
 		if err != nil {
@@ -1338,6 +1304,7 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			n.FreeBytes = totalBytes - n.UsedBytes
 		}
 		nodes.Register(n)
+		cfgMgr.SetConfig("external_storage.quota_bytes."+nid, strconv.FormatInt(totalBytes, 10), "int64", "External storage quota bytes")
 		writeJSON(w, http.StatusOK, map[string]any{
 			"node_id":     nid,
 			"total_bytes": n.TotalBytes,
@@ -1413,6 +1380,7 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		})
 		svc.RegisterDriver(nid, drv)
 		setDirectTransferNode(nid, req.DirectTransfer)
+		cfgMgr.SetConfig("external_storage.quota_bytes."+nid, strconv.FormatInt(totalBytes, 10), "int64", "External storage quota bytes")
 
 		writeJSON(w, http.StatusCreated, map[string]any{
 			"id":              cred.ID,
@@ -2326,4 +2294,92 @@ func splitCSV(s string) []string {
 		}
 	}
 	return out
+}
+
+// CloudNodeID returns the canonical cluster node ID for an external cloud storage bucket.
+func CloudNodeID(provider, bucket string) string {
+	switch strings.ToUpper(provider) {
+	case "AWS_S3":
+		return "s3-" + bucket
+	case "MINIO":
+		return "minio-" + bucket
+	case "CLOUDFLARE_R2":
+		return "r2-" + bucket
+	default:
+		return "oss-" + bucket
+	}
+}
+
+// BuildCloudDriver constructs a StorageDriver from cloud storage credentials.
+func BuildCloudDriver(provider, endpoint, region, bucket, key, secret, prefix string) (driver.StorageDriver, error) {
+	switch strings.ToUpper(provider) {
+	case "ALIYUN_OSS":
+		return aliyunoss.New(aliyunoss.Config{
+			Endpoint:        endpoint,
+			Region:          region,
+			Bucket:          bucket,
+			AccessKeyID:     key,
+			AccessKeySecret: secret,
+			Prefix:          prefix,
+		})
+	case "AWS_S3", "MINIO", "CLOUDFLARE_R2":
+		return awss3.New(awss3.Config{
+			Endpoint:        endpoint,
+			Region:          region,
+			Bucket:          bucket,
+			AccessKeyID:     key,
+			SecretAccessKey: secret,
+			UsePathStyle:    true,
+		}), nil
+	default:
+		return nil, errors.New("unsupported provider (expected ALIYUN_OSS, AWS_S3, MINIO, or CLOUDFLARE_R2)")
+	}
+}
+
+// RestorePersistedCloudStorages re-registers external cloud storage nodes and drivers loaded from DB.
+func RestorePersistedCloudStorages(cfgMgr *config.Manager, nodes *node.Manager, svc *migrator.Service) int {
+	if cfgMgr == nil || nodes == nil || svc == nil {
+		return 0
+	}
+	restored := 0
+	for _, c := range cfgMgr.ListCredentials() {
+		raw, err := cfgMgr.GetCredentialRaw(c.ID)
+		if err != nil {
+			continue
+		}
+		secret, err := cfgMgr.GetDecryptedSecret(c.ID)
+		if err != nil {
+			log.Printf("warn: decrypt storage credential %d (%s) failed: %v", c.ID, c.Name, err)
+			continue
+		}
+		drv, err := BuildCloudDriver(raw.Provider, raw.Endpoint, raw.Region, raw.Bucket, raw.AccessKeyID, secret, "")
+		if err != nil {
+			log.Printf("warn: build cloud driver %d (%s) failed: %v", c.ID, c.Name, err)
+			continue
+		}
+		nid := CloudNodeID(raw.Provider, raw.Bucket)
+		var totalBytes int64 = 1024 * 1024 * 1024 * 1024
+		if qRaw := strings.TrimSpace(cfgMgr.GetString("external_storage.quota_bytes." + nid)); qRaw != "" {
+			if parsed, pErr := strconv.ParseInt(qRaw, 10, 64); pErr == nil && parsed > 0 {
+				totalBytes = parsed
+			}
+		}
+		if _, existsErr := nodes.Get(nid); existsErr != nil {
+			nodes.Register(node.Node{
+				ID:         nid,
+				Name:       raw.Name,
+				RoleMode:   node.RoleStorageOnly,
+				DriverType: raw.Provider,
+				Region:     raw.Region,
+				Endpoint:   raw.Endpoint,
+				DiskType:   node.DiskCloudObject,
+				TotalBytes: totalBytes,
+				FreeBytes:  totalBytes,
+				MaxBWMbps:  1000,
+			})
+		}
+		svc.RegisterDriver(nid, drv)
+		restored++
+	}
+	return restored
 }

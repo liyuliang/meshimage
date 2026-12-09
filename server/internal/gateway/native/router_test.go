@@ -1450,3 +1450,34 @@ func TestRouterClientLogUploadAndAdminRead(t *testing.T) {
 		t.Fatalf("unexpected admin log list: %+v", listOut)
 	}
 }
+
+func TestRestorePersistedCloudStorages(t *testing.T) {
+	cfgMgr := config.NewManager("test-master-key-32-bytes-long!!", nil)
+	nodes := node.NewManager()
+	svc := migrator.NewService(nodes, scheduler.Config{DefaultMaxUsagePct: 85})
+
+	if _, err := cfgMgr.SaveCredential(
+		"my-oss",
+		"ALIYUN_OSS",
+		"oss-cn-guangzhou.aliyuncs.com",
+		"cn-guangzhou",
+		"demo-bucket",
+		"LTAI5tDemoKey",
+		"DemoSecretValue",
+	); err != nil {
+		t.Fatalf("SaveCredential failed: %v", err)
+	}
+	cfgMgr.SetConfig("external_storage.quota_bytes.oss-demo-bucket", "5368709120", "int64", "quota")
+
+	restored := RestorePersistedCloudStorages(cfgMgr, nodes, svc)
+	if restored != 1 {
+		t.Fatalf("expected 1 restored storage, got %d", restored)
+	}
+	n, err := nodes.Get("oss-demo-bucket")
+	if err != nil {
+		t.Fatalf("expected oss-demo-bucket node registered: %v", err)
+	}
+	if n.TotalBytes != 5368709120 || n.DriverType != "ALIYUN_OSS" {
+		t.Fatalf("unexpected restored node: %+v", n)
+	}
+}

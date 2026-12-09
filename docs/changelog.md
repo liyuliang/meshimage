@@ -4,6 +4,22 @@
 
 ---
 
+## 2026-12-09（修复服务重启后已接入的外部云存储/OSS 实例与系统配置未从 PostgreSQL 恢复的问题）
+
+- **改动范围**：
+  - `server/internal/control/config/store.go`
+  - `server/internal/gateway/native/router.go`
+  - `server/internal/gateway/native/router_test.go`
+  - `server/cmd/control-plane/main.go`
+- **根因定位**：
+  - `config.NewManager()` 启动时只初始化了内存 map，未从 PostgreSQL `system_configs` 与 `storage_credentials` 表加载已有数据；且 `control-plane` 启动时未将持久化在库里的云存储实例重新注册为集群节点与驱动，导致 Pod 每次重启后控制台「阿里云 OSS / 云存储」列表显示为空。
+- **核心改动**：
+  - `config.NewManager()` 新增 `loadFromDB()`，启动时自动从 `system_configs` 和 `storage_credentials` 加载所有系统配置与加密云存储凭据，并修正 `SaveCredential` 在 `ON CONFLICT (name) DO UPDATE` 时内存 ID 与数据库 ID 同步；
+  - 新增 `RestorePersistedCloudStorages()` 并在 `control-plane` 启动时调用，自动恢复所有外部云存储节点、驱动与配额配置。
+- **验证情况**：
+  - `make test-server`（含新增 `TestRestorePersistedCloudStorages`）全部通过；
+  - 已重新构建并滚动更新 `meshimage-control-plane` 镜像到集群。
+
 ## 2026-12-09（Web 端标准 OIDC PKCE 静默单点登录 `prompt=none`）
 
 - **改动范围**：
