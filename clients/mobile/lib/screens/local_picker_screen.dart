@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/cupertino.dart';
@@ -31,9 +32,12 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
   AssetPathEntity? _activeAlbum;
   List<AssetEntity> _items = [];
   int _totalCount = 0;
-  int _nextPage = 0;
+  int _loadedEndIndex = 0;
   bool _hasMore = false;
   bool _loadingMore = false;
+  bool _jumpingYear = false;
+  List<int> _yearOptions = [];
+  int? _activeJumpYear;
   bool _limitedAccess = false;
   bool _permissionDenied = false;
 
@@ -179,16 +183,92 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
 
   Future<void> _selectAlbum(AssetPathEntity path) async {
     final total = await path.assetCountAsync;
-    final firstBatch = total > 0 ? await path.getAssetListPaged(page: 0, size: _pageSize) : <AssetEntity>[];
+    final firstBatch = total > 0 ? await path.getAssetListRange(start: 0, end: math.min(total, _pageSize)) : <AssetEntity>[];
     _sortDescending(firstBatch);
+    final years = <int>[];
+    if (firstBatch.isNotEmpty && total > 0) {
+      final newestYear = firstBatch.first.createDateTime.year;
+      var oldestYear = firstBatch.last.createDateTime.year;
+      if (total > firstBatch.length) {
+        try {
+          final tail = await path.getAssetListRange(start: total - 1, end: total);
+          if (tail.isNotEmpty) oldestYear = tail.first.createDateTime.year;
+        } catch (_) {}
+      }
+      if (newestYear >= 1990 && oldestYear >= 1990 && newestYear >= oldestYear) {
+        for (var y = newestYear; y >= oldestYear && newestYear - y <= 15; y--) {
+          years.add(y);
+        }
+      }
+    }
     if (!mounted) return;
     setState(() {
       _activeAlbum = path;
       _totalCount = total;
       _items = firstBatch;
-      _nextPage = 1;
+      _loadedEndIndex = firstBatch.length;
       _hasMore = firstBatch.length < total;
+      _yearOptions = years;
+      _activeJumpYear = null;
     });
+    if (_scrollCtrl.hasClients) {
+      _scrollCtrl.jumpTo(0);
+    }
+  }
+
+  Future<void> _jumpToYear(int? targetYear) async {
+    final album = _activeAlbum;
+    if (album == null || _jumpingYear || _totalCount <= 0) return;
+    if (targetYear == null) {
+      setState(() => _jumpingYear = true);
+      try {
+        final batch = await album.getAssetListRange(start: 0, end: math.min(_totalCount, _pageSize));
+        _sortDescending(batch);
+        if (!mounted) return;
+        setState(() {
+          _items = batch;
+          _loadedEndIndex = batch.length;
+          _hasMore = batch.length < _totalCount;
+          _activeJumpYear = null;
+        });
+        if (_scrollCtrl.hasClients) _scrollCtrl.jumpTo(0);
+      } finally {
+        if (mounted) setState(() => _jumpingYear = false);
+      }
+      return;
+    }
+
+    setState(() => _jumpingYear = true);
+    try {
+      var lo = 0;
+      var hi = _totalCount - 1;
+      var ans = 0;
+      while (lo <= hi) {
+        final mid = (lo + hi) >> 1;
+        final probe = await album.getAssetListRange(start: mid, end: mid + 1);
+        if (probe.isEmpty) break;
+        final y = probe.first.createDateTime.year;
+        if (y <= targetYear) {
+          ans = mid;
+          hi = mid - 1;
+        } else {
+          lo = mid + 1;
+        }
+      }
+      final endIdx = math.min(_totalCount, ans + _pageSize);
+      final batch = await album.getAssetListRange(start: ans, end: endIdx);
+      _sortDescending(batch);
+      if (!mounted) return;
+      setState(() {
+        _items = batch;
+        _loadedEndIndex = endIdx;
+        _hasMore = endIdx < _totalCount;
+        _activeJumpYear = targetYear;
+      });
+      if (_scrollCtrl.hasClients) _scrollCtrl.jumpTo(0);
+    } finally {
+      if (mounted) setState(() => _jumpingYear = false);
+    }
   }
 
   Future<void> _loadNextPage() async {
@@ -196,13 +276,14 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
     if (album == null || _loadingMore || !_hasMore) return;
     setState(() => _loadingMore = true);
     try {
-      final batch = await album.getAssetListPaged(page: _nextPage, size: _pageSize);
+      final nextEnd = math.min(_totalCount, _loadedEndIndex + _pageSize);
+      final batch = await album.getAssetListRange(start: _loadedEndIndex, end: nextEnd);
       if (!mounted) return;
       setState(() {
         _items.addAll(batch);
         _sortDescending(_items);
-        _nextPage++;
-        _hasMore = batch.isNotEmpty && _items.length < _totalCount;
+        _loadedEndIndex = nextEnd;
+        _hasMore = batch.isNotEmpty && _loadedEndIndex < _totalCount;
       });
     } finally {
       if (mounted) setState(() => _loadingMore = false);
@@ -705,6 +786,63 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
                         minSize: 24,
                         onPressed: PhotoManager.openSetting,
                         child: Text(IOSTheme.tr('去设置', 'Settings'), style: const TextStyle(fontSize: 12)),
+                      ),
+                  ],
+                ),
+              ),
+            if (_yearOptions.length > 1)
+              Container(
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: IOSTheme.bgPanel,
+                  border: Border(bottom: BorderSide(color: IOSTheme.border, width: 0.4)),
+                ),
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: GestureDetector(
+                        onTap: _jumpingYear ? null : () => _jumpToYear(null),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: _activeJumpYear == null ? IOSTheme.accentBlue : IOSTheme.bgElev,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            IOSTheme.tr('最新', 'Latest'),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: _activeJumpYear == null ? CupertinoColors.white : IOSTheme.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    for (final y in _yearOptions)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: GestureDetector(
+                          onTap: _jumpingYear ? null : () => _jumpToYear(y),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: _activeJumpYear == y ? IOSTheme.accentBlue : IOSTheme.bgElev,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '$y',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: _activeJumpYear == y ? CupertinoColors.white : IOSTheme.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                   ],
                 ),

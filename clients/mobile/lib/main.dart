@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/albums_screen.dart';
 import 'screens/backup_screen.dart';
@@ -38,6 +39,7 @@ class _MeshImageAppState extends State<MeshImageApp> with WidgetsBindingObserver
   bool _refreshingSession = false;
   MeshImageApiClient? _api;
   final CupertinoTabController _tabCtrl = CupertinoTabController();
+  final List<GlobalKey<NavigatorState>> _tabNavKeys = List.generate(5, (_) => GlobalKey<NavigatorState>());
 
   @override
   void initState() {
@@ -212,13 +214,23 @@ class _MeshImageAppState extends State<MeshImageApp> with WidgetsBindingObserver
           return CupertinoApp(
             title: 'MyPhoto',
             theme: IOSTheme.buildTheme(),
-            home: ServerSetupScreen(
-              initialUrl: _serverUrl ?? '',
-              initialUsername: _username,
-              initialNotice: _authNotice,
-              onConnected: _saveAndConnect,
-              onConnectedOIDC: _saveAndConnectOIDC,
-              onServerUrlSaved: _saveServerUrlOnly,
+            home: Builder(
+              builder: (appCtx) => PopScope(
+                canPop: false,
+                onPopInvokedWithResult: (didPop, _) async {
+                  if (didPop) return;
+                  final exit = await _confirmExitApp(appCtx);
+                  if (exit) await SystemNavigator.pop();
+                },
+                child: ServerSetupScreen(
+                  initialUrl: _serverUrl ?? '',
+                  initialUsername: _username,
+                  initialNotice: _authNotice,
+                  onConnected: _saveAndConnect,
+                  onConnectedOIDC: _saveAndConnectOIDC,
+                  onServerUrlSaved: _saveServerUrlOnly,
+                ),
+              ),
             ),
           );
         }
@@ -226,11 +238,24 @@ class _MeshImageAppState extends State<MeshImageApp> with WidgetsBindingObserver
         return CupertinoApp(
           title: 'MyPhoto',
           theme: IOSTheme.buildTheme(),
-          home: ListenableBuilder(
-            listenable: TransferManager.instance,
-            builder: (context, _) {
-              final activeTransfers = TransferManager.instance.activeCount;
-              return CupertinoTabScaffold(
+          home: Builder(
+            builder: (appCtx) => PopScope(
+              canPop: false,
+              onPopInvokedWithResult: (didPop, _) async {
+                if (didPop) return;
+                final activeNav = _tabNavKeys[_tabCtrl.index].currentState;
+                if (activeNav != null && activeNav.canPop()) {
+                  await activeNav.maybePop();
+                  return;
+                }
+                final exit = await _confirmExitApp(appCtx);
+                if (exit) await SystemNavigator.pop();
+              },
+              child: ListenableBuilder(
+                listenable: TransferManager.instance,
+                builder: (context, _) {
+                  final activeTransfers = TransferManager.instance.activeCount;
+                  return CupertinoTabScaffold(
                 controller: _tabCtrl,
                 tabBar: CupertinoTabBar(
                   backgroundColor: IOSTheme.barBackground,
@@ -284,15 +309,16 @@ class _MeshImageAppState extends State<MeshImageApp> with WidgetsBindingObserver
                 tabBuilder: (context, index) {
                   switch (index) {
                     case 0:
-                      return CupertinoTabView(builder: (_) => GalleryScreen(api: _api!, userId: _userId));
+                      return CupertinoTabView(navigatorKey: _tabNavKeys[0], builder: (_) => GalleryScreen(api: _api!, userId: _userId));
                     case 1:
-                      return CupertinoTabView(builder: (_) => AlbumsScreen(api: _api!, userId: _userId));
+                      return CupertinoTabView(navigatorKey: _tabNavKeys[1], builder: (_) => AlbumsScreen(api: _api!, userId: _userId));
                     case 2:
-                      return CupertinoTabView(builder: (_) => TransfersScreen(api: _api!));
+                      return CupertinoTabView(navigatorKey: _tabNavKeys[2], builder: (_) => TransfersScreen(api: _api!));
                     case 3:
-                      return CupertinoTabView(builder: (_) => BackupScreen(api: _api!, userId: _userId));
+                      return CupertinoTabView(navigatorKey: _tabNavKeys[3], builder: (_) => BackupScreen(api: _api!, userId: _userId));
                     default:
                       return CupertinoTabView(
+                        navigatorKey: _tabNavKeys[4],
                         builder: (_) => SettingsScreen(
                           api: _api!,
                           onChangeServer: _resetServer,
@@ -303,8 +329,32 @@ class _MeshImageAppState extends State<MeshImageApp> with WidgetsBindingObserver
               );
             },
           ),
+            ),
+          ),
         );
       },
     );
+  }
+
+  Future<bool> _confirmExitApp(BuildContext ctx) async {
+    final res = await showCupertinoDialog<bool>(
+      context: ctx,
+      builder: (dlgCtx) => CupertinoAlertDialog(
+        title: Text(IOSTheme.tr('退出应用', 'Exit App')),
+        content: Text(IOSTheme.tr('确定要退出 MyPhoto 吗？', 'Are you sure you want to exit MyPhoto?')),
+        actions: [
+          CupertinoDialogAction(
+            child: Text(IOSTheme.tr('取消', 'Cancel')),
+            onPressed: () => Navigator.of(dlgCtx).pop(false),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            child: Text(IOSTheme.tr('退出', 'Exit')),
+            onPressed: () => Navigator.of(dlgCtx).pop(true),
+          ),
+        ],
+      ),
+    );
+    return res == true;
   }
 }

@@ -116,10 +116,27 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
   }
 
   Future<void> _sync() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    if (_assets.isEmpty) {
+      final cached = await widget.api.getCachedAlbums(widget.userId);
+      if (cached.isNotEmpty && mounted) {
+        cached.sort((a, b) {
+          final cmp = b.displayTime.compareTo(a.displayTime);
+          return cmp != 0 ? cmp : b.id.compareTo(a.id);
+        });
+        setState(() {
+          _assets = cached;
+          _loading = false;
+          _error = null;
+        });
+      } else if (mounted) {
+        setState(() {
+          _loading = true;
+          _error = null;
+        });
+      }
+    } else {
+      setState(() => _error = null);
+    }
     try {
       final list = await widget.api.syncAlbums(userId: widget.userId);
       if (!mounted) return;

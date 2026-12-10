@@ -4,6 +4,28 @@
 
 ---
 
+## 2026-12-10（离线城市定位库扩容、全量备份断点续传、选图年份快跳、人物防建筑误判、边缘手势退出确认与列表缓存）
+
+- **改动范围**：
+  - `clients/mobile/lib/services/media_metadata.dart`
+  - `clients/mobile/android/app/src/main/kotlin/com/example/meshimage_mobile/MainActivity.kt`
+  - `clients/mobile/lib/services/backup_sync_service.dart`
+  - `clients/mobile/lib/screens/backup_screen.dart`
+  - `clients/mobile/lib/screens/local_picker_screen.dart`
+  - `clients/mobile/lib/main.dart`
+  - `clients/mobile/lib/services/api_client.dart`
+  - `clients/mobile/lib/screens/gallery_screen.dart`
+  - `clients/mobile/lib/screens/albums_screen.dart`
+- **核心改动**：
+  - **离线城市库扩容**：`_offlineCities` 扩充国内主要地级市（含廊坊、保定、唐山、石家庄、佛山、惠州等）并将匹配半径放宽至 `1.25°`，减少偏离主城中心时回退为 `116.6453°E` 原始经纬度；
+  - **全量备份断点续传**：`BackupSyncService` 持久化扫描进度断点（`total/processed/queued/skipped/paused`），支持中途暂停或退出后在 `BackupScreen` 查看进度并点击「继续备份」或「重新开始」；
+  - **选图快速跳转年份**：`LocalPickerScreen` 新增年份快跳栏（「最新 / 2025 / 2024 / ...」），通过二分查找直接定位到指定年份媒体区间；
+  - **人物识别防建筑误判**：`MainActivity.detectFacesInImage` 将置信度阈值提至 `0.50f`、限制最小眼距 `minEyeDist`，并增加 YCbCr 肤色比例校验（灰度图提高置信度门槛至 `0.56f`），过滤建筑对称窗户/立面误检；
+  - **边缘手势退出确认**：`main.dart` 根视图接入 `PopScope` 与各 Tab `navigatorKey`，子页面正常右滑返回，处于根页面时边缘左滑/右滑弹出「退出应用」二次确认；
+  - **相册与照片列表缓存**：`MeshImageApiClient` 缓存 `syncAlbums` 列表到内存与 `SharedPreferences`，`GalleryScreen` 与 `AlbumsScreen` 优先秒开本地缓存并在后台静默刷新。
+- **验证情况**：
+  - 已推送至 `main` 触发 CI 执行 Flutter 测试与 APK 构建发布。
+
 ## 2026-12-10（修复 Android 10+ 媒体位置权限与 MediaStore.setRequireOriginal GPS 读取）
 
 - **改动范围**：

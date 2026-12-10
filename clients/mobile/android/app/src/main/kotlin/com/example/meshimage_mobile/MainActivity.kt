@@ -155,6 +155,51 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun isPlausibleFaceRegion(bmp: Bitmap, face: FaceDetector.Face): Boolean {
+        return try {
+            val mid = android.graphics.PointF()
+            face.getMidPoint(mid)
+            val r = (face.eyesDistance() * 0.7f).toInt().coerceAtLeast(6)
+            val x0 = (mid.x.toInt() - r).coerceIn(0, bmp.width - 1)
+            val y0 = (mid.y.toInt() - r).coerceIn(0, bmp.height - 1)
+            val x1 = (mid.x.toInt() + r).coerceIn(x0 + 1, bmp.width)
+            val y1 = (mid.y.toInt() + r).coerceIn(y0 + 1, bmp.height)
+            var total = 0
+            var skin = 0
+            var gray = 0
+            val step = maxOf(1, (x1 - x0) / 16)
+            var y = y0
+            while (y < y1) {
+                var x = x0
+                while (x < x1) {
+                    val p = bmp.getPixel(x, y)
+                    val red = (p shr 16) and 0xFF
+                    val green = (p shr 8) and 0xFF
+                    val blue = p and 0xFF
+                    if (maxOf(red, maxOf(green, blue)) - minOf(red, minOf(green, blue)) <= 10) {
+                        gray++
+                    }
+                    val cb = 128 - 0.168736 * red - 0.331264 * green + 0.5 * blue
+                    val cr = 128 + 0.5 * red - 0.418688 * green - 0.081312 * blue
+                    if (cb in 74.0..132.0 && cr in 131.0..178.0) {
+                        skin++
+                    }
+                    total++
+                    x += step
+                }
+                y += step
+            }
+            if (total == 0) return false
+            val skinRatio = skin.toDouble() / total.toDouble()
+            val grayRatio = gray.toDouble() / total.toDouble()
+            // Grayscale photos bypass skin-tone check but require higher confidence.
+            if (grayRatio > 0.85) return face.confidence() >= 0.56f
+            skinRatio >= 0.22
+        } catch (_: Exception) {
+            true
+        }
+    }
+
     private fun detectFacesInImage(path: String, bytes: ByteArray?): Int {
         var decoded: Bitmap? = null
         var rgb565: Bitmap? = null
@@ -203,10 +248,12 @@ class MainActivity : FlutterActivity() {
             val faces = arrayOfNulls<FaceDetector.Face>(maxFaces)
             val detector = FaceDetector(rgb565.width, rgb565.height, maxFaces)
             val found = detector.findFaces(rgb565, faces)
+            val minEyeDist = maxOf(14f, minOf(rgb565.width, rgb565.height) * 0.024f)
             var confident = 0
             for (i in 0 until found) {
-                val f = faces[i]
-                if (f != null && f.confidence() >= 0.40f) {
+                val f = faces[i] ?: continue
+                if (f.confidence() < 0.50f || f.eyesDistance() < minEyeDist) continue
+                if (isPlausibleFaceRegion(rgb565, f)) {
                     confident++
                 }
             }

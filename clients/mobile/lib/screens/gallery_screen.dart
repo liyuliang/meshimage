@@ -265,10 +265,23 @@ class _GalleryScreenState extends State<GalleryScreen> {
   }
 
   Future<void> _sync() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    if (_assets.isEmpty) {
+      final cached = await widget.api.getCachedAlbums(widget.userId);
+      if (cached.isNotEmpty && mounted) {
+        setState(() {
+          _assets = cached;
+          _loading = false;
+          _error = null;
+        });
+      } else if (mounted) {
+        setState(() {
+          _loading = true;
+          _error = null;
+        });
+      }
+    } else {
+      setState(() => _error = null);
+    }
     try {
       final assets = await widget.api.syncAlbums(userId: widget.userId);
       UserProfile? me = MeshImageApiClient.sharedProfile.value;

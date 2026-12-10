@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../theme/ios_theme.dart';
 import 'media_metadata.dart';
 
@@ -504,6 +505,25 @@ class MeshImageApiClient {
     }
   }
 
+  static final Map<int, List<MediaAsset>> _albumsMemCache = {};
+
+  Future<List<MediaAsset>> getCachedAlbums(int userId) async {
+    final mem = _albumsMemCache[userId];
+    if (mem != null && mem.isNotEmpty) return List<MediaAsset>.from(mem);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('meshimage_albums_cache_v1_$userId');
+      if (raw != null && raw.isNotEmpty) {
+        final data = jsonDecode(raw) as Map<String, dynamic>;
+        final list = (data['assets'] as List<dynamic>? ?? []);
+        final parsed = list.map((e) => MediaAsset.fromJson(e as Map<String, dynamic>)).toList();
+        _albumsMemCache[userId] = parsed;
+        return List<MediaAsset>.from(parsed);
+      }
+    } catch (_) {}
+    return const [];
+  }
+
   Future<List<MediaAsset>> syncAlbums({
     required int userId,
     int groupId = 0,
@@ -519,7 +539,15 @@ class MeshImageApiClient {
     final res = await _send(() => _http.get(uri, headers: _headers(json: false)), 'Sync failed');
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     final list = (data['assets'] as List<dynamic>? ?? []);
-    return list.map((e) => MediaAsset.fromJson(e as Map<String, dynamic>)).toList();
+    final parsed = list.map((e) => MediaAsset.fromJson(e as Map<String, dynamic>)).toList();
+    if (groupId == 0 && cursor == 0 && !excludeScreenshots) {
+      _albumsMemCache[userId] = parsed;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('meshimage_albums_cache_v1_$userId', res.body);
+      } catch (_) {}
+    }
+    return parsed;
   }
 
   Future<Set<String>> batchCheck(List<String> hashes) async {

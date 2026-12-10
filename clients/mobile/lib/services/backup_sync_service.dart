@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
@@ -42,6 +43,50 @@ class BackupSyncSettings {
   }
 }
 
+class BackupProgress {
+  final int total;
+  final int processed;
+  final int queued;
+  final int skipped;
+  final bool paused;
+  final bool running;
+  final String message;
+
+  const BackupProgress({
+    required this.total,
+    required this.processed,
+    required this.queued,
+    required this.skipped,
+    required this.paused,
+    required this.running,
+    this.message = '',
+  });
+
+  double get fraction => total > 0 ? (processed / total).clamp(0.0, 1.0) : 0.0;
+  bool get canResume => paused && !running && total > 0 && processed < total;
+
+  Map<String, dynamic> toJson() => {
+        'total': total,
+        'processed': processed,
+        'queued': queued,
+        'skipped': skipped,
+        'paused': paused,
+        'message': message,
+      };
+
+  factory BackupProgress.fromJson(Map<String, dynamic> json) {
+    return BackupProgress(
+      total: (json['total'] ?? 0) as int,
+      processed: (json['processed'] ?? 0) as int,
+      queued: (json['queued'] ?? 0) as int,
+      skipped: (json['skipped'] ?? 0) as int,
+      paused: (json['paused'] ?? false) == true,
+      running: false,
+      message: (json['message'] ?? '').toString(),
+    );
+  }
+}
+
 /// Manages persisted backup filter/auto-sync preferences and incremental sync execution.
 class BackupSyncService {
   BackupSyncService._();
@@ -52,6 +97,9 @@ class BackupSyncService {
   static const _kSyncDocuments = 'meshimage_backup_sync_documents';
   static const _kSyncIdCards = 'meshimage_backup_sync_idcards';
   static const MethodChannel _galleryChannel = MethodChannel('meshimage/gallery');
+
+  final ValueNotifier<BackupProgress?> progressNotifier = ValueNotifier<BackupProgress?>(null);
+  bool _pauseRequested = false;
 
   Future<bool> Function()? wifiCheckOverride;
 
@@ -176,14 +224,57 @@ class BackupSyncService {
     });
   }
 
+  String _checkpointKey(int userId) => 'meshimage_backup_checkpoint_v1_$userId';
+
+  Future<BackupProgress?> loadSavedProgress(int userId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_checkpointKey(userId));
+      if (raw != null && raw.isNotEmpty) {
+        final p = BackupProgress.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+        if (!_running) {
+          progressNotifier.value = p;
+        }
+        return p;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _saveCheckpoint(int userId, BackupProgress progress) async {
+    progressNotifier.value = progress;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_checkpointKey(userId), jsonEncode(progress.toJson()));
+    } catch (_) {}
+  }
+
+  Future<void> clearCheckpoint(int userId) async {
+    if (!_running) {
+      progressNotifier.value = null;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_checkpointKey(userId));
+    } catch (_) {}
+  }
+
+  void requestPauseBackup() {
+    if (_running) {
+      _pauseRequested = true;
+    }
+  }
+
   Future<void> runIncrementalBackup({
     required MeshImageApiClient api,
     required int userId,
     bool silent = false,
+    bool resumeFromCheckpoint = false,
     void Function(String status)? onStatus,
   }) async {
     if (_running) return;
     _running = true;
+    _pauseRequested = false;
     await loadSettings();
     void report(String msg) => onStatus?.call(msg);
 
@@ -233,16 +324,51 @@ class BackupSyncService {
       const pageSize = 200;
       var queued = 0;
       var skipped = 0;
-      for (var page = 0; page * pageSize < totalCount; page++) {
+      var processed = 0;
+      if (resumeFromCheckpoint) {
+        final saved = await loadSavedProgress(userId);
+        if (saved != null && saved.processed > 0 && saved.processed < totalCount) {
+          processed = saved.processed;
+          queued = saved.queued;
+          skipped = saved.skipped;
+        }
+      }
+      final startPage = processed ~/ pageSize;
+      var skipInFirstPage = processed % pageSize;
+      await _saveCheckpoint(
+        userId,
+        BackupProgress(
+          total: totalCount,
+          processed: processed,
+          queued: queued,
+          skipped: skipped,
+          paused: true,
+          running: true,
+          message: IOSTheme.tr('备份中 $processed / $totalCount', 'Backing up $processed / $totalCount'),
+        ),
+      );
+
+      for (var page = startPage; page * pageSize < totalCount; page++) {
+        if (_pauseRequested) break;
         final batch = await allAlbum.getAssetListPaged(page: page, size: pageSize);
         if (batch.isEmpty) break;
-        for (final entity in batch) {
+        for (var idx = 0; idx < batch.length; idx++) {
+          if (_pauseRequested) break;
+          if (page == startPage && skipInFirstPage > 0) {
+            skipInFirstPage--;
+            continue;
+          }
+          final entity = batch[idx];
           final filename = entity.title ?? (entity.type == AssetType.video ? 'video_${entity.id}.mp4' : 'asset_${entity.id}.jpg');
           final quickShot = filename.toLowerCase().contains('screenshot') ||
               (entity.relativePath?.toLowerCase().contains('screenshot') ?? false);
           if (!_settings.syncScreenshots && quickShot) {
             skipped++;
-            report('${IOSTheme.tr('排队', 'Queued')} $queued · ${IOSTheme.tr('跳过', 'Skip')} $skipped / $totalCount');
+            processed++;
+            report('${IOSTheme.tr('排队', 'Queued')} $queued · ${IOSTheme.tr('跳过', 'Skip')} $skipped ($processed/$totalCount)');
+            if (processed % 10 == 0) {
+              await _saveCheckpoint(userId, BackupProgress(total: totalCount, processed: processed, queued: queued, skipped: skipped, paused: true, running: true));
+            }
             continue;
           }
 
@@ -251,11 +377,19 @@ class BackupSyncService {
           if (bytes == null && origFile != null) {
             bytes = await origFile.readAsBytes();
           }
-          if (bytes == null) continue;
+          if (bytes == null) {
+            skipped++;
+            processed++;
+            continue;
+          }
           final hash = sha256.convert(bytes).toString();
           if (cloudHashes.contains(hash) || TransferManager.instance.hasQueuedOrRunningUpload(hash)) {
             skipped++;
-            report('${IOSTheme.tr('排队', 'Queued')} $queued · ${IOSTheme.tr('跳过', 'Skip')} $skipped / $totalCount');
+            processed++;
+            report('${IOSTheme.tr('排队', 'Queued')} $queued · ${IOSTheme.tr('跳过', 'Skip')} $skipped ($processed/$totalCount)');
+            if (processed % 10 == 0) {
+              await _saveCheckpoint(userId, BackupProgress(total: totalCount, processed: processed, queued: queued, skipped: skipped, paused: true, running: true));
+            }
             continue;
           }
           cloudHashes.add(hash);
@@ -270,7 +404,11 @@ class BackupSyncService {
             syncIdCards: _settings.syncIdCards,
           )) {
             skipped++;
-            report('${IOSTheme.tr('排队', 'Queued')} $queued · ${IOSTheme.tr('跳过', 'Skip')} $skipped / $totalCount');
+            processed++;
+            report('${IOSTheme.tr('排队', 'Queued')} $queued · ${IOSTheme.tr('跳过', 'Skip')} $skipped ($processed/$totalCount)');
+            if (processed % 10 == 0) {
+              await _saveCheckpoint(userId, BackupProgress(total: totalCount, processed: processed, queued: queued, skipped: skipped, paused: true, running: true));
+            }
             continue;
           }
 
@@ -296,7 +434,11 @@ class BackupSyncService {
                   syncIdCards: _settings.syncIdCards,
                 )) {
                   skipped++;
-                  report('${IOSTheme.tr('排队', 'Queued')} $queued · ${IOSTheme.tr('跳过', 'Skip')} $skipped / $totalCount');
+                  processed++;
+                  report('${IOSTheme.tr('排队', 'Queued')} $queued · ${IOSTheme.tr('跳过', 'Skip')} $skipped ($processed/$totalCount)');
+                  if (processed % 10 == 0) {
+                    await _saveCheckpoint(userId, BackupProgress(total: totalCount, processed: processed, queued: queued, skipped: skipped, paused: true, running: true));
+                  }
                   continue;
                 }
               }
@@ -336,12 +478,46 @@ class BackupSyncService {
             motionVideoBytes: motionVideo,
           );
           queued++;
-          report('${IOSTheme.tr('排队', 'Queued')} $queued · ${IOSTheme.tr('跳过', 'Skip')} $skipped / $totalCount');
+          processed++;
+          final statusLine = '${IOSTheme.tr('排队', 'Queued')} $queued · ${IOSTheme.tr('跳过', 'Skip')} $skipped ($processed/$totalCount)';
+          report(statusLine);
+          if (processed % 10 == 0) {
+            await _saveCheckpoint(
+              userId,
+              BackupProgress(
+                total: totalCount,
+                processed: processed,
+                queued: queued,
+                skipped: skipped,
+                paused: true,
+                running: true,
+                message: statusLine,
+              ),
+            );
+          }
         }
       }
-      report(skipped > 0
-          ? IOSTheme.tr('排队 $queued · 跳过 $skipped', 'Queued $queued · Skip $skipped')
-          : IOSTheme.tr('已排队 $queued', 'Queued $queued'));
+      if (_pauseRequested) {
+        final pauseMsg = IOSTheme.tr('已暂停：$processed / $totalCount（排队 $queued · 跳过 $skipped）', 'Paused: $processed / $totalCount');
+        await _saveCheckpoint(
+          userId,
+          BackupProgress(
+            total: totalCount,
+            processed: processed,
+            queued: queued,
+            skipped: skipped,
+            paused: true,
+            running: false,
+            message: pauseMsg,
+          ),
+        );
+        report(pauseMsg);
+      } else {
+        await clearCheckpoint(userId);
+        report(skipped > 0
+            ? IOSTheme.tr('排队 $queued · 跳过 $skipped', 'Queued $queued · Skip $skipped')
+            : IOSTheme.tr('已排队 $queued', 'Queued $queued'));
+      }
     } catch (e) {
       if (!silent) {
         report('${IOSTheme.tr('失败', 'Failed')}: $e');
@@ -350,6 +526,19 @@ class BackupSyncService {
       }
     } finally {
       _running = false;
+      _pauseRequested = false;
+      final cur = progressNotifier.value;
+      if (cur != null && cur.running) {
+        progressNotifier.value = BackupProgress(
+          total: cur.total,
+          processed: cur.processed,
+          queued: cur.queued,
+          skipped: cur.skipped,
+          paused: cur.paused,
+          running: false,
+          message: cur.message,
+        );
+      }
     }
   }
 }
