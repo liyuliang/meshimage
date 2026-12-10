@@ -178,7 +178,6 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
         child: CustomScrollView(
           physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
           slivers: [
-            CupertinoSliverRefreshControl(onRefresh: _sync),
             if (_error != null && _assets.isNotEmpty)
               SliverToBoxAdapter(
                 child: SyncErrorBanner(

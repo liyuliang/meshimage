@@ -683,6 +683,17 @@ class TransferManager extends ChangeNotifier {
     }
   }
 
+  Future<void> resumeAllPaused([MeshImageApiClient? api, TransferDirection? direction]) async {
+    final client = api ?? _boundApi;
+    if (client == null) return;
+    final paused = _tasks
+        .where((t) => t.status == TransferStatus.paused && (direction == null || t.direction == direction))
+        .toList();
+    for (final t in paused) {
+      unawaited(resumeTask(t.id, client));
+    }
+  }
+
   Future<Uint8List?> _loadThumbBytes(Uint8List? memBytes, String localThumbPath) async {
     if (memBytes != null && memBytes.isNotEmpty) return memBytes;
     if (localThumbPath.isNotEmpty) {

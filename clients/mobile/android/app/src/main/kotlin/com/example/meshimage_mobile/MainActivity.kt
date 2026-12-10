@@ -96,7 +96,7 @@ class MainActivity : FlutterActivity() {
 
             val maxDim = maxOf(opts.outWidth, opts.outHeight)
             var sample = 1
-            while (maxDim / sample > 640) {
+            while (maxDim / sample > 1080) {
                 sample *= 2
             }
             val decodeOpts = BitmapFactory.Options().apply {
@@ -133,7 +133,7 @@ class MainActivity : FlutterActivity() {
             var confident = 0
             for (i in 0 until found) {
                 val f = faces[i]
-                if (f != null && f.confidence() >= 0.45f) {
+                if (f != null && f.confidence() >= 0.40f) {
                     confident++
                 }
             }
@@ -144,6 +144,116 @@ class MainActivity : FlutterActivity() {
             if (rgb565 != null && rgb565 !== decoded && !rgb565.isRecycled) {
                 rgb565.recycle()
             }
+            if (decoded != null && !decoded.isRecycled) {
+                decoded.recycle()
+            }
+        }
+    }
+
+    private fun analyzeImageContent(path: String, bytes: ByteArray?): Map<String, Any> {
+        var decoded: Bitmap? = null
+        try {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            if (path.isNotEmpty() && File(path).exists()) {
+                BitmapFactory.decodeFile(path, opts)
+            } else if (bytes != null && bytes.isNotEmpty()) {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            }
+            if (opts.outWidth <= 0 || opts.outHeight <= 0) {
+                return mapOf("suggested_group" to "")
+            }
+
+            val aspect = opts.outWidth.toDouble() / opts.outHeight.toDouble()
+            val maxDim = maxOf(opts.outWidth, opts.outHeight)
+            var sample = 1
+            while (maxDim / sample > 320) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            decoded = if (path.isNotEmpty() && File(path).exists()) {
+                BitmapFactory.decodeFile(path, decodeOpts)
+            } else if (bytes != null && bytes.isNotEmpty()) {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+            } else {
+                null
+            } ?: return mapOf("suggested_group" to "")
+
+            val w = decoded.width
+            val h = decoded.height
+            if (w < 16 || h < 16) return mapOf("suggested_group" to "")
+
+            val pixels = IntArray(w * h)
+            decoded.getPixels(pixels, 0, w, 0, 0, w, h)
+
+            var total = 0
+            var brightNeutral = 0
+            var textEdge = 0
+            var satSum = 0.0
+
+            val luma = IntArray(w * h)
+            for (i in pixels.indices) {
+                val c = pixels[i]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                val y = (r * 299 + g * 587 + b * 114) / 1000
+                luma[i] = y
+                val maxC = maxOf(r, maxOf(g, b))
+                val minC = minOf(r, minOf(g, b))
+                val chroma = maxC - minC
+                val sat = if (maxC > 0) chroma.toDouble() / maxC.toDouble() else 0.0
+                satSum += sat
+                total++
+                if (y >= 175 && chroma <= 42) {
+                    brightNeutral++
+                }
+            }
+
+            for (row in 0 until h - 2) {
+                val rowOff = row * w
+                val row2Off = (row + 2) * w
+                for (col in 0 until w - 2) {
+                    val idx = rowOff + col
+                    val y0 = luma[idx]
+                    val yx = luma[idx + 2]
+                    val yy = luma[row2Off + col]
+                    val dx = kotlin.math.abs(y0 - yx)
+                    val dy = kotlin.math.abs(y0 - yy)
+                    if (dx + dy >= 75) {
+                        val minY = minOf(y0, minOf(yx, yy))
+                        val maxY = maxOf(y0, maxOf(yx, yy))
+                        if (minY < 135 && maxY >= 165) {
+                            textEdge++
+                        }
+                    }
+                }
+            }
+
+            val brightNeutralRatio = if (total > 0) brightNeutral.toDouble() / total.toDouble() else 0.0
+            val textEdgeRatio = if (total > 0) textEdge.toDouble() / total.toDouble() else 0.0
+            val avgSat = if (total > 0) satSum / total.toDouble() else 1.0
+
+            val isCardAspect = (aspect in 1.48..1.72) || (aspect in 0.58..0.68)
+            var suggested = ""
+            if (brightNeutralRatio >= 0.45 && textEdgeRatio >= 0.028 && avgSat < 0.23) {
+                suggested = if (isCardAspect) "idcard" else "document"
+            } else if (isCardAspect && brightNeutralRatio >= 0.36 && textEdgeRatio >= 0.020 && avgSat < 0.28) {
+                suggested = "idcard"
+            }
+
+            return mapOf(
+                "suggested_group" to suggested,
+                "bright_neutral" to brightNeutralRatio,
+                "text_edge" to textEdgeRatio,
+                "avg_sat" to avgSat,
+                "aspect" to aspect
+            )
+        } catch (_: Exception) {
+            return mapOf("suggested_group" to "")
+        } finally {
             if (decoded != null && !decoded.isRecycled) {
                 decoded.recycle()
             }
@@ -739,6 +849,14 @@ class MainActivity : FlutterActivity() {
                     Thread {
                         val count = detectFacesInImage(path, bytes)
                         mainHandler.post { result.success(count) }
+                    }.start()
+                }
+                "analyzeImageContent" -> {
+                    val path = call.argument<String>("path") ?: ""
+                    val bytes = call.argument<ByteArray>("bytes")
+                    Thread {
+                        val analysis = analyzeImageContent(path, bytes)
+                        mainHandler.post { result.success(analysis) }
                     }.start()
                 }
                 "isWifiConnected" -> {

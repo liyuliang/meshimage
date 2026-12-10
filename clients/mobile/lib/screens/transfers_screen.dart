@@ -78,6 +78,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
 
         final activeCnt = TransferManager.instance.activeCount;
         final completedCnt = all.where((t) => t.status == TransferStatus.completed).length;
+        final pausedCnt = filtered.where((t) => t.status == TransferStatus.paused).length;
         final failedCnt = filtered.where((t) => t.status == TransferStatus.failed).length;
         final tabDir = _tab == 'upload'
             ? TransferDirection.upload
@@ -166,6 +167,38 @@ class _TransfersScreenState extends State<TransfersScreen> {
                     },
                   ),
                 ),
+                if (pausedCnt > 0)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: IOSTheme.accentBlue.withOpacity(0.10),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: IOSTheme.accentBlue.withOpacity(0.35), width: 0.8),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            IOSTheme.tr('$pausedCnt 项已暂停', '$pausedCnt paused'),
+                            style: const TextStyle(fontSize: 12, color: IOSTheme.accentBlue, fontWeight: FontWeight.w600),
+                          ),
+                          CupertinoButton(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                            minSize: 28,
+                            color: IOSTheme.accentBlue,
+                            borderRadius: BorderRadius.circular(14),
+                            onPressed: () => TransferManager.instance.resumeAllPaused(widget.api, tabDir),
+                            child: Text(
+                              IOSTheme.tr('全部续传 ($pausedCnt)', 'Resume All ($pausedCnt)'),
+                              style: const TextStyle(fontSize: 12, color: CupertinoColors.white, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 if (failedCnt > 0)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),

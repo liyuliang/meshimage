@@ -338,12 +338,19 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
             (item.relativePath?.toLowerCase().contains('screenshot') ?? false);
         var effectiveGroup = meta.albumGroup;
         final effectiveExif = Map<String, dynamic>.from(meta.exif);
-        if (item.type == AssetType.image && effectiveGroup == 'camera') {
+        if (item.type == AssetType.image && (effectiveGroup == 'camera' || effectiveGroup == 'screenshot')) {
           final faces = await detectOsFaces(localPath: origFile?.path ?? '', bytes: bytes);
           if (faces > 0) {
             effectiveExif['face_count'] = faces;
             effectiveExif['has_person'] = true;
-            effectiveGroup = 'people';
+            if (effectiveGroup == 'camera') {
+              effectiveGroup = 'people';
+            }
+          } else if (effectiveGroup == 'camera') {
+            final visualGroup = await analyzeOsImageContent(localPath: origFile?.path ?? '', bytes: bytes);
+            if (visualGroup == 'idcard' || visualGroup == 'document') {
+              effectiveGroup = visualGroup;
+            }
           }
         }
         await TransferManager.instance.enqueueUpload(

@@ -1265,6 +1265,46 @@ func inferMediaFormat(mimeType, filename string) string {
 	}
 }
 
+func containsToken(text string, tokens []string) bool {
+	isAlphaNum := func(b byte) bool {
+		return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+	}
+	for _, tok := range tokens {
+		start := 0
+		for {
+			idx := strings.Index(text[start:], tok)
+			if idx < 0 {
+				break
+			}
+			pos := start + idx
+			end := pos + len(tok)
+			leftOK := pos == 0 || !isAlphaNum(text[pos-1])
+			rightOK := end == len(text) || !isAlphaNum(text[end])
+			if leftOK && rightOK {
+				return true
+			}
+			start = pos + 1
+		}
+	}
+	return false
+}
+
+func exifHasPerson(exifJSON string) bool {
+	if strings.TrimSpace(exifJSON) == "" {
+		return false
+	}
+	compact := strings.ReplaceAll(strings.ToLower(exifJSON), " ", "")
+	if strings.Contains(compact, `"has_person":true`) {
+		return true
+	}
+	if strings.Contains(compact, `"face_count":`) &&
+		!strings.Contains(compact, `"face_count":0,`) &&
+		!strings.Contains(compact, `"face_count":0}`) {
+		return true
+	}
+	return false
+}
+
 func classifySmartAlbumGroup(req CommitRequest) string {
 	g := strings.ToLower(strings.TrimSpace(req.AlbumGroup))
 	switch g {
@@ -1279,15 +1319,21 @@ func classifySmartAlbumGroup(req CommitRequest) string {
 	if req.MediaType == MediaVideo {
 		return AlbumGroupVideo
 	}
-	for _, kw := range []string{"idcard", "passport", "license", "cert", "bankcard", "身份证", "护照", "驾驶证", "行驶证", "卡证", "证件"} {
+	for _, kw := range []string{"idcard", "id_card", "id-card", "passport", "license", "bankcard", "bank_card", "credit_card", "certificate", "身份证", "护照", "驾驶证", "行驶证", "社保卡", "银行卡", "营业执照", "户口本", "卡证", "证件", "名片"} {
 		if strings.Contains(lowerName, kw) {
 			return AlbumGroupIDCard
 		}
 	}
-	for _, kw := range []string{"doc", "scan", "receipt", "invoice", "contract", "whiteboard", "文档", "扫描", "发票", "合同"} {
+	if containsToken(lowerName, []string{"cert", "id"}) {
+		return AlbumGroupIDCard
+	}
+	for _, kw := range []string{"document", "camscanner", "scanner", "receipt", "invoice", "contract", "whiteboard", "文档", "扫描", "全能扫描王", "发票", "合同", "票据", "白板", "笔记", "资料", "试卷", "表格"} {
 		if strings.Contains(lowerName, kw) {
 			return AlbumGroupDocument
 		}
+	}
+	if containsToken(lowerName, []string{"doc", "docs", "scan", "pdf", "ppt", "slide", "note", "notes"}) {
+		return AlbumGroupDocument
 	}
 	for _, kw := range []string{"selfie", "front", "自拍"} {
 		if strings.Contains(lowerName, kw) || strings.Contains(lowerExif, kw) {
@@ -1298,6 +1344,9 @@ func classifySmartAlbumGroup(req CommitRequest) string {
 		if strings.Contains(lowerName, kw) || strings.Contains(lowerExif, kw) {
 			return AlbumGroupPeople
 		}
+	}
+	if exifHasPerson(req.ExifJSON) {
+		return AlbumGroupPeople
 	}
 	return AlbumGroupCamera
 }
@@ -1314,7 +1363,7 @@ func assetBelongsToCategory(a *MediaAsset, category string) bool {
 	case AlbumGroupScreenshot:
 		return a.IsScreenshot || a.AssetCategory == CategoryScreenshot || group == AlbumGroupScreenshot
 	case AlbumGroupPeople:
-		return group == AlbumGroupPeople || group == AlbumGroupSelfie
+		return group == AlbumGroupPeople || group == AlbumGroupSelfie || exifHasPerson(a.ExifJSON)
 	case AlbumGroupLocation:
 		return (a.Latitude != nil && a.Longitude != nil) || strings.TrimSpace(a.Location) != "" || group == AlbumGroupLocation
 	case AlbumGroupDocument:

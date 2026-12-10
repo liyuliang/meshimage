@@ -587,7 +587,7 @@ class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
 
   final Map<int, ui.Image> _tierImages = {};
   final Set<int> _rasterizingTiers = {};
-  int _activeTier = 0;
+  int _activeTier = 2;
 
   @override
   void initState() {
@@ -756,7 +756,10 @@ class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
       _clearImages();
       if (!_initialTransformApplied || countryChanged) {
         _initialTransformApplied = true;
-        _applyFocusMatrix(size, b);
+        _suppressTransformNotify = true;
+        _transformCtrl.value = Matrix4.identity();
+        _activeTier = 2;
+        _suppressTransformNotify = false;
         tier = _activeTier;
       }
     }

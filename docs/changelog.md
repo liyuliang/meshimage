@@ -4,6 +4,29 @@
 
 ---
 
+## 2026-12-10（仅图片视频列表保留下拉刷新、足迹默认全览、传输一键续传、截屏人物与文档卡证识别增强）
+
+- **改动范围**：
+  - `clients/mobile/lib/screens/settings_screen.dart`
+  - `clients/mobile/lib/screens/albums_screen.dart`
+  - `clients/mobile/lib/screens/city_footprints_screen.dart`
+  - `clients/mobile/lib/screens/transfers_screen.dart`
+  - `clients/mobile/lib/services/transfer_manager.dart`
+  - `clients/mobile/lib/screens/local_picker_screen.dart`
+  - `clients/mobile/lib/services/backup_sync_service.dart`
+  - `clients/mobile/lib/services/media_metadata.dart`
+  - `clients/mobile/android/app/src/main/kotlin/com/example/meshimage_mobile/MainActivity.kt`
+  - `server/internal/app/album/service.go`
+- **核心改动**：
+  - **下拉刷新收敛**：移除设置页与相册概览页的 `CupertinoSliverRefreshControl`，仅在图库照片视频列表（`GalleryScreen`）与相册内照片视频列表（`_AlbumDetailScreen`）保留下拉刷新；
+  - **足迹默认全览**：`CityFootprintsScreen` 默认以全览模式（`Matrix4.identity()`，Tier 2）打开，不再默认聚焦当前城市（仍保留右上角「当前 / 全览」快捷切换）；
+  - **批量续传**：`TransferManager` 新增 `resumeAllPaused`，`TransfersScreen` 存在已暂停任务时展示「全部续传」横幅按钮，支持按全部/上传/下载标签页一键续传；
+  - **截屏人物识别**：`BackupSyncService` 与 `LocalPickerScreen` 对截屏图片同样执行 `detectOsFaces`（`MainActivity.detectFacesInImage` 最大边长提至 `1080px`、阈值 `0.40f`），命中人脸后保留 `is_screenshot` 并写入 `face_count` / `has_person`；服务端 `assetBelongsToCategory` 对 `people` 分类同步匹配 `ExifJSON` 中的人脸标记，使含人物截屏同时归入截屏与人物相册；
+  - **文档与卡证识别增强**：优化中英文关键词边界匹配（避免 `concert`/`landscape`/`doctor` 误判），并在 Android 原生新增 `analyzeImageContent` 轻量像素启发式分析（亮白低饱和纸张比例 + 文字锐利边缘密度 + 证件长宽比），对无关键词的拍照文档与卡证进行端侧自动归类。
+- **验证情况**：
+  - 服务端 `make test-server` 全部通过（仅 `TestDriver_LiveOSSConnectivity` 因无 `config.yaml` 跳过）；
+  - 已推送至 `main` 触发 CI 执行全量测试与多端构建发布。
+
 ## 2026-12-10（城市足迹增加本地缓存，修复双指缩放误触页面滚动）
 
 - **改动范围**：

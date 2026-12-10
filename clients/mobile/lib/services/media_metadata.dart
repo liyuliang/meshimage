@@ -267,6 +267,15 @@ Future<DateTime?> resolveAssetCreationTime(AssetEntity entity, Uint8List bytes) 
   return (await resolveAssetMetadata(entity, bytes)).capturedAt;
 }
 
+bool _containsToken(String text, List<String> tokens) {
+  for (final tok in tokens) {
+    if (RegExp('(^|[^a-z0-9])${RegExp.escape(tok)}([^a-z0-9]|\$)').hasMatch(text)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 String classifySmartAlbumGroup({
   required String filename,
   String relativePath = '',
@@ -277,18 +286,64 @@ String classifySmartAlbumGroup({
   final lowerName = filename.toLowerCase();
   final lowerRel = relativePath.toLowerCase();
   final lowerLens = '${exif['lens_model'] ?? ''} ${exif['model'] ?? ''}'.toLowerCase();
-  if (isScreenshot || lowerName.contains('screenshot') || lowerRel.contains('screenshot')) {
+  if (isScreenshot || lowerName.contains('screenshot') || lowerRel.contains('screenshot') || lowerRel.contains('截屏')) {
     return 'screenshot';
   }
   if (mediaType.toLowerCase() == 'video') {
     return 'video';
   }
-  const idcardKeys = ['idcard', 'passport', 'license', 'cert', 'bankcard', '身份证', '护照', '驾驶证', '行驶证', '卡证', '证件'];
-  if (idcardKeys.any((k) => lowerName.contains(k) || lowerRel.contains(k))) {
+  const idcardLongKeys = [
+    'idcard',
+    'id_card',
+    'id-card',
+    'passport',
+    'license',
+    'bankcard',
+    'bank_card',
+    'credit_card',
+    'certificate',
+    '身份证',
+    '护照',
+    '驾驶证',
+    '行驶证',
+    '社保卡',
+    '银行卡',
+    '营业执照',
+    '户口本',
+    '卡证',
+    '证件',
+    '名片',
+  ];
+  const idcardShortTokens = ['cert', 'id'];
+  if (idcardLongKeys.any((k) => lowerName.contains(k) || lowerRel.contains(k)) ||
+      _containsToken(lowerName, idcardShortTokens) ||
+      _containsToken(lowerRel, idcardShortTokens)) {
     return 'idcard';
   }
-  const docKeys = ['doc', 'scan', 'receipt', 'invoice', 'contract', 'whiteboard', '文档', '扫描', '发票', '合同'];
-  if (docKeys.any((k) => lowerName.contains(k) || lowerRel.contains(k))) {
+  const docLongKeys = [
+    'document',
+    'camscanner',
+    'scanner',
+    'receipt',
+    'invoice',
+    'contract',
+    'whiteboard',
+    '文档',
+    '扫描',
+    '全能扫描王',
+    '发票',
+    '合同',
+    '票据',
+    '白板',
+    '笔记',
+    '资料',
+    '试卷',
+    '表格',
+  ];
+  const docShortTokens = ['doc', 'docs', 'scan', 'pdf', 'ppt', 'slide', 'note', 'notes'];
+  if (docLongKeys.any((k) => lowerName.contains(k) || lowerRel.contains(k)) ||
+      _containsToken(lowerName, docShortTokens) ||
+      _containsToken(lowerRel, docShortTokens)) {
     return 'document';
   }
   const selfieKeys = ['selfie', 'front', '自拍'];
@@ -316,6 +371,22 @@ Future<int> detectOsFaces({String localPath = '', Uint8List? bytes}) async {
     return res ?? 0;
   } catch (_) {
     return 0;
+  }
+}
+
+/// Uses lightweight on-device visual heuristics (bright neutral paper ratio, crisp text-stroke
+/// edge density, low saturation, and card aspect ratio) on Android to classify photographed
+/// documents (`document`) and ID/bank cards (`idcard`) that lack filename keywords.
+Future<String> analyzeOsImageContent({String localPath = '', Uint8List? bytes}) async {
+  if (!Platform.isAndroid) return '';
+  try {
+    final res = await _osFaceChannel.invokeMapMethod<String, dynamic>('analyzeImageContent', {
+      'path': localPath,
+      if (localPath.isEmpty && bytes != null) 'bytes': bytes,
+    });
+    return (res?['suggested_group'] ?? '').toString();
+  } catch (_) {
+    return '';
   }
 }
 

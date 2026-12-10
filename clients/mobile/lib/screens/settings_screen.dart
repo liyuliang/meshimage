@@ -398,7 +398,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       child: SafeArea(
         child: CustomScrollView(
           slivers: [
-            CupertinoSliverRefreshControl(onRefresh: _refreshAll),
             SliverToBoxAdapter(child: _buildAccountCard()),
             SliverToBoxAdapter(
               child: CupertinoListSection.insetGrouped(
