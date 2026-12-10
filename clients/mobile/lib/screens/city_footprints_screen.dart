@@ -3,7 +3,9 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
+import 'package:photo_manager/photo_manager.dart';
 import '../services/api_client.dart';
+import '../services/media_metadata.dart';
 import '../theme/ios_theme.dart';
 import '../widgets/sync_error_view.dart';
 
@@ -45,6 +47,9 @@ class _CityFootprintsScreenState extends State<CityFootprintsScreen> {
   String _selectedCountry = 'CN';
   FootprintsSummary? _summary;
   List<_CityPolygonFeature> _chinaFeatures = const [];
+  double? _deviceLat;
+  double? _deviceLng;
+  String _deviceCityLabel = '';
   bool _loading = true;
   Object? _error;
 
@@ -111,9 +116,49 @@ class _CityFootprintsScreenState extends State<CityFootprintsScreen> {
     }
   }
 
+  Future<void> _detectDeviceCity() async {
+    try {
+      final perm = await PhotoManager.getPermissionState(
+        requestOption: const PermissionRequestOption(
+          androidPermission: AndroidPermission(type: RequestType.image, mediaLocation: true),
+        ),
+      );
+      if (!perm.hasAccess) return;
+      final paths = await PhotoManager.getAssetPathList(
+        type: RequestType.image,
+        onlyAll: true,
+        filterOption: FilterOptionGroup(
+          orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)],
+        ),
+      );
+      if (paths.isEmpty) return;
+      final recent = await paths.first.getAssetListPaged(page: 0, size: 12);
+      for (final asset in recent) {
+        final ll = await asset.latlngAsync();
+        final lat = ll.latitude;
+        final lng = ll.longitude;
+        if (lat != null && lng != null && (lat.abs() > 0.01 || lng.abs() > 0.01)) {
+          final loc = lookupOfflineCityLocation(lat, lng);
+          final clean = loc.replaceAll(RegExp(r'\s*\([^)]*\)$'), '').trim();
+          final city = clean.contains('·') ? clean.split('·').last.trim() : clean;
+          if (!mounted) return;
+          setState(() {
+            _deviceLat = lat;
+            _deviceLng = lng;
+            _deviceCityLabel = city.contains('°') ? '' : city;
+          });
+          return;
+        }
+      }
+    } catch (_) {}
+  }
+
   Future<void> _initAndLoad() async {
-    await _ensureChinaMapLoaded();
-    await _load();
+    await Future.wait([
+      _ensureChinaMapLoaded(),
+      _detectDeviceCity(),
+      _load(),
+    ]);
   }
 
   Future<void> _load([String? country]) async {
@@ -179,9 +224,8 @@ class _CityFootprintsScreenState extends State<CityFootprintsScreen> {
                     onRelogin: widget.api.onUnauthorized,
                   )
                 : CustomScrollView(
-                    physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+                    physics: const BouncingScrollPhysics(),
                     slivers: [
-                      CupertinoSliverRefreshControl(onRefresh: () => _load()),
                       if (summary != null) ...[
                         // Country selector
                         SliverToBoxAdapter(
@@ -279,7 +323,10 @@ class _CityFootprintsScreenState extends State<CityFootprintsScreen> {
                                   ),
                                   const SizedBox(height: 6),
                                   Text(
-                                    IOSTheme.tr('${summary.totalPhotos} 张照片', '${summary.totalPhotos} photos'),
+                                    IOSTheme.tr(
+                                      '${summary.totalPhotos} 张照片${_deviceCityLabel.isNotEmpty ? ' · 当前 $_deviceCityLabel' : ''}',
+                                      '${summary.totalPhotos} photos${_deviceCityLabel.isNotEmpty ? ' · $_deviceCityLabel' : ''}',
+                                    ),
                                     style: TextStyle(fontSize: 11, color: IOSTheme.textDim),
                                   ),
                                 ],
@@ -305,6 +352,8 @@ class _CityFootprintsScreenState extends State<CityFootprintsScreen> {
                                         child: _FootprintMapCanvas(
                                           summary: summary,
                                           chinaFeatures: _chinaFeatures,
+                                          focusLat: _deviceLat,
+                                          focusLng: _deviceLng,
                                         ),
                                       ),
                                     ),
@@ -435,10 +484,14 @@ class _CityFootprintsScreenState extends State<CityFootprintsScreen> {
 class _FootprintMapCanvas extends StatefulWidget {
   final FootprintsSummary summary;
   final List<_CityPolygonFeature> chinaFeatures;
+  final double? focusLat;
+  final double? focusLng;
 
   const _FootprintMapCanvas({
     required this.summary,
     required this.chinaFeatures,
+    this.focusLat,
+    this.focusLng,
   });
 
   @override
@@ -446,19 +499,95 @@ class _FootprintMapCanvas extends StatefulWidget {
 }
 
 class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
-  static const double _rasterScale = 2.5;
+  static const double _rasterScale = 3.5;
+  static const double _defaultFocusScale = 4.0;
 
+  final TransformationController _transformCtrl = TransformationController();
   Size? _cachedSize;
   String? _cachedCountry;
   bool? _cachedDark;
   FootprintsSummary? _cachedSummary;
-  ui.Image? _cachedImage;
-  bool _rasterizing = false;
+  double? _cachedFocusLat;
+  double? _cachedFocusLng;
+  bool _initialTransformApplied = false;
+
+  final Map<int, ui.Image> _tierImages = {};
+  final Set<int> _rasterizingTiers = {};
+  int _activeTier = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _transformCtrl.addListener(_onTransformChanged);
+  }
 
   @override
   void dispose() {
-    _cachedImage?.dispose();
+    _transformCtrl.removeListener(_onTransformChanged);
+    _transformCtrl.dispose();
+    _clearImages();
     super.dispose();
+  }
+
+  void _clearImages() {
+    for (final img in _tierImages.values) {
+      img.dispose();
+    }
+    _tierImages.clear();
+    _rasterizingTiers.clear();
+  }
+
+  int _tierForScale(double scale) {
+    if (scale >= 2.8) return 0; // Local focus around current city
+    if (scale >= 1.6) return 1; // Regional expansion
+    return 2; // Full country / global
+  }
+
+  void _onTransformChanged() {
+    final nextTier = _tierForScale(_transformCtrl.value.getMaxScaleOnAxis());
+    if (nextTier != _activeTier) {
+      setState(() => _activeTier = nextTier);
+    }
+  }
+
+  (double, double) _resolvedFocusCoords() {
+    if (widget.summary.country == 'CN') {
+      if (widget.focusLat != null &&
+          widget.focusLng != null &&
+          widget.focusLat! >= 17.0 &&
+          widget.focusLat! <= 55.0 &&
+          widget.focusLng! >= 72.0 &&
+          widget.focusLng! <= 136.0) {
+        return (widget.focusLat!, widget.focusLng!);
+      }
+      if (widget.summary.cities.isNotEmpty) {
+        final top = widget.summary.cities.first;
+        if (top.lat != 0 || top.lng != 0) return (top.lat, top.lng);
+      }
+      return (39.9042, 116.4074); // Beijing fallback
+    }
+    if (widget.summary.cities.isNotEmpty) {
+      final top = widget.summary.cities.first;
+      if (top.lat != 0 || top.lng != 0) return (top.lat, top.lng);
+    }
+    if (widget.summary.baseline.isNotEmpty) {
+      final first = widget.summary.baseline.first;
+      if (first.lat != 0 || first.lng != 0) return (first.lat, first.lng);
+    }
+    return (35.0, 105.0);
+  }
+
+  void _applyFocusMatrix(Size size, (double, double, double, double) b, {double scale = _defaultFocusScale}) {
+    final focus = _resolvedFocusCoords();
+    final p = _project(focus.$1, focus.$2, size, b);
+    var tx = size.width / 2 - p.dx * scale;
+    var ty = size.height / 2 - p.dy * scale;
+    tx = tx.clamp(-size.width * (scale - 1.0), 0.0);
+    ty = ty.clamp(-size.height * (scale - 1.0), 0.0);
+    _transformCtrl.value = Matrix4.identity()
+      ..translate(tx, ty)
+      ..scale(scale);
+    _activeTier = _tierForScale(scale);
   }
 
   (double minLat, double maxLat, double minLng, double maxLng) _bounds() {
@@ -519,23 +648,48 @@ class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
     return map;
   }
 
-  void _ensureRasterized(Size size, (double, double, double, double) b, Map<String, CityFootprint> visitedMap) {
+  bool _inTierRange(double lat, double lng, (double, double) focus, int tier) {
+    if (tier >= 2) return true;
+    final maxDeg = tier == 0 ? 5.5 : 13.5;
+    return (lat - focus.$1).abs() <= maxDeg && (lng - focus.$2).abs() <= maxDeg * 1.25;
+  }
+
+  void _ensureTierRasterized(
+    int tier,
+    Size size,
+    (double, double, double, double) b,
+    Map<String, CityFootprint> visitedMap,
+  ) {
     final isDark = IOSTheme.isDark;
-    if (_cachedSize == size &&
-        _cachedCountry == widget.summary.country &&
-        _cachedDark == isDark &&
-        _cachedSummary == widget.summary &&
-        _cachedImage != null) {
+    final contextChanged = _cachedSize != size ||
+        _cachedCountry != widget.summary.country ||
+        _cachedDark != isDark ||
+        _cachedSummary != widget.summary ||
+        _cachedFocusLat != widget.focusLat ||
+        _cachedFocusLng != widget.focusLng;
+
+    if (contextChanged) {
+      final countryChanged = _cachedCountry != widget.summary.country;
+      _cachedSize = size;
+      _cachedCountry = widget.summary.country;
+      _cachedDark = isDark;
+      _cachedSummary = widget.summary;
+      _cachedFocusLat = widget.focusLat;
+      _cachedFocusLng = widget.focusLng;
+      _clearImages();
+      if (!_initialTransformApplied || countryChanged) {
+        _initialTransformApplied = true;
+        _applyFocusMatrix(size, b);
+        tier = _activeTier;
+      }
+    }
+
+    if (_tierImages.containsKey(tier) || _rasterizingTiers.contains(tier)) {
       return;
     }
-    if (_rasterizing) return;
+    _rasterizingTiers.add(tier);
 
-    _cachedSize = size;
-    _cachedCountry = widget.summary.country;
-    _cachedDark = isDark;
-    _cachedSummary = widget.summary;
-    _rasterizing = true;
-
+    final focus = _resolvedFocusCoords();
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     canvas.scale(_rasterScale, _rasterScale);
@@ -551,6 +705,7 @@ class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
 
       final visitedItems = <(CityFootprint, Path)>[];
       for (final f in widget.chinaFeatures) {
+        if (!_inTierRange(f.centerLat, f.centerLng, focus, tier)) continue;
         final path = Path();
         for (final ring in f.rings) {
           for (var i = 0; i < ring.length; i++) {
@@ -591,9 +746,9 @@ class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
         );
       }
     } else {
-      // Non-China / Global: rounded city blocks only (no text labels)
       for (final c in widget.summary.baseline) {
         if (c.count > 0 || (c.lat == 0 && c.lng == 0)) continue;
+        if (!_inTierRange(c.lat, c.lng, focus, tier)) continue;
         final p = _project(c.lat, c.lng, size, b);
         canvas.drawRRect(
           RRect.fromRectAndRadius(Rect.fromCenter(center: p, width: 9, height: 9), const Radius.circular(2.5)),
@@ -604,6 +759,7 @@ class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
       final visited = List<CityFootprint>.from(widget.summary.cities)..sort((a, b) => a.count.compareTo(b.count));
       for (final c in visited) {
         if (c.lat == 0 && c.lng == 0) continue;
+        if (!_inTierRange(c.lat, c.lng, focus, tier)) continue;
         final p = _project(c.lat, c.lng, size, b);
         final color = _CityFootprintsScreenState._heatColor(c.level);
         final side = 16.0 + c.level * 4.0;
@@ -625,21 +781,30 @@ class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
     final pic = recorder.endRecording();
     final pxW = math.max(1, (size.width * _rasterScale).round());
     final pxH = math.max(1, (size.height * _rasterScale).round());
+    final targetTier = tier;
     pic.toImage(pxW, pxH).then((img) {
       pic.dispose();
+      _rasterizingTiers.remove(targetTier);
       if (!mounted) {
         img.dispose();
         return;
       }
       setState(() {
-        _cachedImage?.dispose();
-        _cachedImage = img;
-        _rasterizing = false;
+        _tierImages[targetTier]?.dispose();
+        _tierImages[targetTier] = img;
       });
     }).catchError((_) {
       pic.dispose();
-      _rasterizing = false;
+      _rasterizingTiers.remove(targetTier);
     });
+  }
+
+  ui.Image? _bestAvailableImage(int desiredTier) {
+    if (_tierImages.containsKey(desiredTier)) return _tierImages[desiredTier];
+    if (_tierImages.containsKey(2)) return _tierImages[2];
+    if (_tierImages.containsKey(1)) return _tierImages[1];
+    if (_tierImages.containsKey(0)) return _tierImages[0];
+    return null;
   }
 
   @override
@@ -649,20 +814,69 @@ class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
       builder: (ctx, constraints) {
         final size = Size(constraints.maxWidth, constraints.maxHeight);
         final b = _bounds();
-        _ensureRasterized(size, b, visitedMap);
-        return RepaintBoundary(
-          child: InteractiveViewer(
-            minScale: 1.0,
-            maxScale: 8.0,
-            panEnabled: true,
-            scaleEnabled: true,
-            child: _cachedImage == null
-                ? const Center(child: CupertinoActivityIndicator())
-                : CustomPaint(
-                    size: size,
-                    painter: _FootprintImagePainter(image: _cachedImage!),
+        _ensureTierRasterized(_activeTier, size, b, visitedMap);
+        final img = _bestAvailableImage(_activeTier);
+        return Stack(
+          children: [
+            RepaintBoundary(
+              child: InteractiveViewer(
+                transformationController: _transformCtrl,
+                minScale: 1.0,
+                maxScale: 8.0,
+                panEnabled: true,
+                scaleEnabled: true,
+                child: img == null
+                    ? const Center(child: CupertinoActivityIndicator())
+                    : CustomPaint(
+                        size: size,
+                        painter: _FootprintImagePainter(image: img),
+                      ),
+              ),
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GestureDetector(
+                    onTap: () => setState(() => _applyFocusMatrix(size, b, scale: _defaultFocusScale)),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: IOSTheme.bgPanel.withOpacity(0.9),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: IOSTheme.border, width: 0.6),
+                      ),
+                      child: Text(
+                        IOSTheme.tr('当前', 'Here'),
+                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: IOSTheme.textPrimary),
+                      ),
+                    ),
                   ),
-          ),
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: () => setState(() {
+                      _transformCtrl.value = Matrix4.identity();
+                      _activeTier = 2;
+                    }),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: IOSTheme.bgPanel.withOpacity(0.9),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: IOSTheme.border, width: 0.6),
+                      ),
+                      child: Text(
+                        IOSTheme.tr('全览', 'All'),
+                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: IOSTheme.textPrimary),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         );
       },
     );
