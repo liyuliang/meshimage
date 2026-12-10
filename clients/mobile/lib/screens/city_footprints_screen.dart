@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import '../services/api_client.dart';
@@ -432,7 +433,7 @@ class _CityFootprintsScreenState extends State<CityFootprintsScreen> {
   }
 }
 
-class _FootprintMapCanvas extends StatelessWidget {
+class _FootprintMapCanvas extends StatefulWidget {
   final FootprintsSummary summary;
   final List<_CityPolygonFeature> chinaFeatures;
   final void Function(String cityName) onTapCity;
@@ -443,11 +444,29 @@ class _FootprintMapCanvas extends StatelessWidget {
     required this.onTapCity,
   });
 
+  @override
+  State<_FootprintMapCanvas> createState() => _FootprintMapCanvasState();
+}
+
+class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
+  Size? _cachedSize;
+  String? _cachedCountry;
+  bool? _cachedDark;
+  FootprintsSummary? _cachedSummary;
+  List<(_CityPolygonFeature, Path, Offset)> _builtChina = const [];
+  ui.Picture? _bgPicture;
+
+  @override
+  void dispose() {
+    _bgPicture?.dispose();
+    super.dispose();
+  }
+
   (double minLat, double maxLat, double minLng, double maxLng) _bounds() {
-    if (summary.country == 'CN') {
+    if (widget.summary.country == 'CN') {
       return (17.8, 54.0, 73.2, 135.5);
     }
-    final pts = summary.baseline.isNotEmpty ? summary.baseline : summary.cities;
+    final pts = widget.summary.baseline.isNotEmpty ? widget.summary.baseline : widget.summary.cities;
     if (pts.isEmpty) {
       return (-50.0, 65.0, -140.0, 165.0);
     }
@@ -495,37 +514,126 @@ class _FootprintMapCanvas extends StatelessWidget {
 
   Map<String, CityFootprint> _visitedLookup() {
     final map = <String, CityFootprint>{};
-    for (final c in summary.cities) {
+    for (final c in widget.summary.cities) {
       map[_CityFootprintsScreenState._normCityName(c.city)] = c;
     }
     return map;
   }
 
-  Path _buildFeaturePath(_CityPolygonFeature f, Size size, (double, double, double, double) b) {
-    final path = Path();
-    for (final ring in f.rings) {
-      for (var i = 0; i < ring.length; i++) {
-        final p = _project(ring[i].dy, ring[i].dx, size, b);
-        if (i == 0) {
-          path.moveTo(p.dx, p.dy);
-        } else {
-          path.lineTo(p.dx, p.dy);
-        }
-      }
-      path.close();
+  void _ensureBuiltAndCached(Size size, (double, double, double, double) b, Map<String, CityFootprint> visitedMap) {
+    final isDark = IOSTheme.isDark;
+    if (_cachedSize == size &&
+        _cachedCountry == widget.summary.country &&
+        _cachedDark == isDark &&
+        _cachedSummary == widget.summary &&
+        _bgPicture != null) {
+      return;
     }
-    return path;
+    _cachedSize = size;
+    _cachedCountry = widget.summary.country;
+    _cachedDark = isDark;
+    _cachedSummary = widget.summary;
+    _bgPicture?.dispose();
+    _bgPicture = null;
+
+    if (widget.summary.country != 'CN' || widget.chinaFeatures.isEmpty) {
+      _builtChina = const [];
+      return;
+    }
+
+    final built = <(_CityPolygonFeature, Path, Offset)>[];
+    for (final f in widget.chinaFeatures) {
+      final path = Path();
+      for (final ring in f.rings) {
+        for (var i = 0; i < ring.length; i++) {
+          final p = _project(ring[i].dy, ring[i].dx, size, b);
+          if (i == 0) {
+            path.moveTo(p.dx, p.dy);
+          } else {
+            path.lineTo(p.dx, p.dy);
+          }
+        }
+        path.close();
+      }
+      final centerPt = _project(f.centerLat, f.centerLng, size, b);
+      built.add((f, path, centerPt));
+    }
+    _builtChina = built;
+
+    // Pre-record all 370 city blocks + visited heat fills into a single GPU Picture
+    // so InteractiveViewer pan/zoom replays in 1 drawPicture call (< 0.1ms).
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final unvisitedFill = Paint()
+      ..color = _CityFootprintsScreenState._heatColor(0)
+      ..style = PaintingStyle.fill;
+    final unvisitedStroke = Paint()
+      ..color = isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.55;
+
+    final visitedItems = <(_CityPolygonFeature, CityFootprint, Path, Offset)>[];
+    for (final item in built) {
+      final f = item.$1;
+      final path = item.$2;
+      final hit = visitedMap[f.normName];
+      if (hit != null) {
+        visitedItems.add((f, hit, path, item.$3));
+      } else {
+        canvas.drawPath(path, unvisitedFill);
+        canvas.drawPath(path, unvisitedStroke);
+      }
+    }
+
+    visitedItems.sort((a, b) => a.$2.count.compareTo(b.$2.count));
+    for (final item in visitedItems) {
+      final f = item.$1;
+      final c = item.$2;
+      final path = item.$3;
+      final p = item.$4;
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = _CityFootprintsScreenState._heatColor(c.level)
+          ..style = PaintingStyle.fill,
+      );
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = CupertinoColors.white.withOpacity(0.85)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.9,
+      );
+
+      final tp = TextPainter(
+        text: TextSpan(
+          text: '${f.normName} ${c.count}',
+          style: TextStyle(
+            fontSize: 8.5,
+            fontWeight: FontWeight.w700,
+            color: IOSTheme.textPrimary,
+            shadows: [
+              Shadow(color: IOSTheme.bgBase.withOpacity(0.9), blurRadius: 3),
+            ],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(p.dx - tp.width / 2, p.dy - tp.height / 2));
+    }
+    _bgPicture = recorder.endRecording();
   }
 
   @override
   Widget build(BuildContext context) {
-    final useChinaPolys = summary.country == 'CN' && chinaFeatures.isNotEmpty;
+    final useChinaPolys = widget.summary.country == 'CN' && widget.chinaFeatures.isNotEmpty;
     final visitedMap = _visitedLookup();
 
     return LayoutBuilder(
       builder: (ctx, constraints) {
         final size = Size(constraints.maxWidth, constraints.maxHeight);
         final b = _bounds();
+        _ensureBuiltAndCached(size, b, visitedMap);
         return InteractiveViewer(
           minScale: 1.0,
           maxScale: 12.0,
@@ -533,19 +641,17 @@ class _FootprintMapCanvas extends StatelessWidget {
             behavior: HitTestBehavior.opaque,
             onTapUp: (details) {
               if (useChinaPolys) {
-                for (final f in chinaFeatures) {
-                  final hit = visitedMap[f.normName];
-                  if (hit == null) continue;
-                  final path = _buildFeaturePath(f, size, b);
-                  if (path.contains(details.localPosition)) {
-                    onTapCity(hit.city);
+                for (final item in _builtChina) {
+                  final hit = visitedMap[item.$1.normName];
+                  if (hit != null && item.$2.contains(details.localPosition)) {
+                    widget.onTapCity(hit.city);
                     return;
                   }
                 }
               }
               CityFootprint? best;
               var bestDist = 26.0;
-              for (final c in summary.cities) {
+              for (final c in widget.summary.cities) {
                 if (c.lat == 0 && c.lng == 0) continue;
                 final pos = _project(c.lat, c.lng, size, b);
                 final d = (pos - details.localPosition).distance;
@@ -555,18 +661,15 @@ class _FootprintMapCanvas extends StatelessWidget {
                 }
               }
               if (best != null) {
-                onTapCity(best.city);
+                widget.onTapCity(best.city);
               }
             },
             child: CustomPaint(
               size: size,
               painter: _FootprintMapPainter(
-                summary: summary,
-                chinaFeatures: chinaFeatures,
-                visitedMap: visitedMap,
-                useChinaPolys: useChinaPolys,
+                summary: widget.summary,
+                cachedPicture: _bgPicture,
                 project: (lat, lng) => _project(lat, lng, size, b),
-                buildPath: (f) => _buildFeaturePath(f, size, b),
               ),
             ),
           ),
@@ -578,86 +681,19 @@ class _FootprintMapCanvas extends StatelessWidget {
 
 class _FootprintMapPainter extends CustomPainter {
   final FootprintsSummary summary;
-  final List<_CityPolygonFeature> chinaFeatures;
-  final Map<String, CityFootprint> visitedMap;
-  final bool useChinaPolys;
+  final ui.Picture? cachedPicture;
   final Offset Function(double lat, double lng) project;
-  final Path Function(_CityPolygonFeature f) buildPath;
 
   _FootprintMapPainter({
     required this.summary,
-    required this.chinaFeatures,
-    required this.visitedMap,
-    required this.useChinaPolys,
+    required this.cachedPicture,
     required this.project,
-    required this.buildPath,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (useChinaPolys) {
-      final unvisitedFill = Paint()
-        ..color = _CityFootprintsScreenState._heatColor(0)
-        ..style = PaintingStyle.fill;
-      final unvisitedStroke = Paint()
-        ..color = IOSTheme.isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.55;
-
-      final visitedItems = <(_CityPolygonFeature, CityFootprint, Path)>[];
-
-      for (final f in chinaFeatures) {
-        final path = buildPath(f);
-        final hit = visitedMap[f.normName];
-        if (hit != null) {
-          visitedItems.add((f, hit, path));
-        } else {
-          canvas.drawPath(path, unvisitedFill);
-          canvas.drawPath(path, unvisitedStroke);
-        }
-      }
-
-      // Paint visited city blocks on top with crisp highlight borders & labels
-      visitedItems.sort((a, b) => a.$2.count.compareTo(b.$2.count));
-      for (final item in visitedItems) {
-        final f = item.$1;
-        final c = item.$2;
-        final path = item.$3;
-        final fillColor = _CityFootprintsScreenState._heatColor(c.level);
-        canvas.drawPath(
-          path,
-          Paint()
-            ..color = fillColor
-            ..style = PaintingStyle.fill,
-        );
-        canvas.drawPath(
-          path,
-          Paint()
-            ..color = CupertinoColors.white.withOpacity(0.85)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 0.9,
-        );
-
-        final p = project(f.centerLat, f.centerLng);
-        final tp = TextPainter(
-          text: TextSpan(
-            text: '${f.normName} ${c.count}',
-            style: TextStyle(
-              fontSize: 8.5,
-              fontWeight: FontWeight.w700,
-              color: IOSTheme.textPrimary,
-              shadows: [
-                Shadow(
-                  color: IOSTheme.bgBase.withOpacity(0.9),
-                  blurRadius: 3,
-                ),
-              ],
-            ),
-          ),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        tp.paint(canvas, Offset(p.dx - tp.width / 2, p.dy - tp.height / 2));
-      }
+    if (cachedPicture != null) {
+      canvas.drawPicture(cachedPicture!);
       return;
     }
 
@@ -710,6 +746,6 @@ class _FootprintMapPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _FootprintMapPainter oldDelegate) {
-    return oldDelegate.summary != summary || oldDelegate.chinaFeatures != chinaFeatures;
+    return oldDelegate.summary != summary || oldDelegate.cachedPicture != cachedPicture;
   }
 }

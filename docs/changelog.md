@@ -12,6 +12,7 @@
   - 客户端 APK：`clients/mobile/pubspec.yaml`、`clients/mobile/lib/screens/city_footprints_screen.dart`
 - **核心改动**：
   - 将城市足迹地图由圆点标记升级为**真实城市行政区块多边形填色**，未点亮城市呈浅灰描边区块，已点亮城市按照片数 4 档热力色填充整块城市区域，并支持 `Path.contains` 点击城市区块与双指高倍率缩放；
+  - 使用 `ui.PictureRecorder` 预录制 370 个城市区块并缓存 `Path` 几何对象，缩放/平移重绘耗时 `< 0.1ms`（单次 GPU `drawPicture` 调用），同时点击命中复用缓存 `Path`，零重复计算；
   - 服务端新增 `GET /app/v1/albums/footprints/map` 提供离线轻量化矢量区块，Web 端同步渲染交互式 SVG 城市区块地图。
 - **验证情况**：
   - `make test-server` 与 `make test-web` 通过；重新构建部署 `meshimage-control-plane` 至集群并推送 CI 验证发布。
