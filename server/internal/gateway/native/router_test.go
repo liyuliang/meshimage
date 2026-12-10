@@ -1481,3 +1481,77 @@ func TestRestorePersistedCloudStorages(t *testing.T) {
 		t.Fatalf("unexpected restored node: %+v", n)
 	}
 }
+
+func TestRouterCityFootprintsEndpoint(t *testing.T) {
+	appSvc := album.NewService()
+	nodes := node.NewManager()
+	invites := node.NewInviteManager()
+	mig := migrator.NewService(nodes, scheduler.Config{DefaultMaxUsagePct: 85})
+	_, alice, err := appSvc.EnsureInitialAdmin("alice-fp", "pass1234", album.DefaultUserQuotaBytes)
+	if err != nil {
+		t.Fatalf("EnsureInitialAdmin: %v", err)
+	}
+
+	commitLoc := func(name, loc string, lat, lng float64) {
+		if _, err := appSvc.CommitAsset(album.CommitRequest{
+			OwnerID:           alice.ID,
+			MediaType:         album.MediaPhoto,
+			MimeType:          "image/jpeg",
+			OriginalFilename:  name,
+			PrimaryObjectHash: "hash-" + name,
+			SizeBytes:         1024,
+			Location:          loc,
+			Latitude:          &lat,
+			Longitude:         &lng,
+		}); err != nil {
+			t.Fatalf("CommitAsset %s: %v", name, err)
+		}
+	}
+
+	// 2 photos in Guangzhou (with coord suffix), 1 in Beijing, 1 in Tokyo
+	commitLoc("gz1.jpg", "中国 · 广州市 (23.1291°N, 113.2644°E)", 23.1291, 113.2644)
+	commitLoc("gz2.jpg", "中国 · 广州市", 23.13, 113.26)
+	commitLoc("bj1.jpg", "中国 · 北京市", 39.9042, 116.4074)
+	commitLoc("jp1.jpg", "日本 · 东京", 35.6762, 139.6503)
+
+	handler := NewRouterWithOptions(RouterOptions{
+		Nodes:       nodes,
+		Invites:     invites,
+		Migrator:    mig,
+		App:         appSvc,
+		RequireAuth: false,
+	})
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	// Default country -> CN
+	resp, err := http.Get(fmt.Sprintf("%s/app/v1/albums/footprints?user_id=%d", srv.URL, alice.ID))
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("footprints CN failed: err=%v resp=%v", err, resp)
+	}
+	var cnOut footprintResponse
+	_ = json.NewDecoder(resp.Body).Decode(&cnOut)
+	_ = resp.Body.Close()
+
+	if cnOut.Country != "CN" || cnOut.VisitedCities != 2 || cnOut.TotalPhotos != 3 {
+		t.Fatalf("unexpected CN summary: %+v", cnOut)
+	}
+	if len(cnOut.Cities) != 2 || cnOut.Cities[0].City != "广州市" || cnOut.Cities[0].Count != 2 {
+		t.Fatalf("expected 广州市 first with 2 photos, got %+v", cnOut.Cities)
+	}
+	if cnOut.VisitedPct <= 0 || cnOut.TotalCities < 30 {
+		t.Fatalf("unexpected percentage/total: pct=%v total=%d", cnOut.VisitedPct, cnOut.TotalCities)
+	}
+
+	// Switch country -> JP
+	jpResp, err := http.Get(fmt.Sprintf("%s/app/v1/albums/footprints?user_id=%d&country=JP", srv.URL, alice.ID))
+	if err != nil || jpResp.StatusCode != http.StatusOK {
+		t.Fatalf("footprints JP failed: err=%v resp=%v", err, jpResp)
+	}
+	var jpOut footprintResponse
+	_ = json.NewDecoder(jpResp.Body).Decode(&jpOut)
+	_ = jpResp.Body.Close()
+	if jpOut.Country != "JP" || jpOut.VisitedCities != 1 || jpOut.TotalPhotos != 1 || jpOut.Cities[0].City != "东京" {
+		t.Fatalf("unexpected JP footprints: %+v", jpOut)
+	}
+}

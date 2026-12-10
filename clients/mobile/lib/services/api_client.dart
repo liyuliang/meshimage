@@ -835,6 +835,15 @@ class MeshImageApiClient {
     return raw.map((e) => SimilarGroup.fromJson(e as Map<String, dynamic>)).toList();
   }
 
+  Future<FootprintsSummary> getCityFootprints({required int userId, String country = 'CN'}) async {
+    final uri = Uri.parse('$_cleanBase/app/v1/albums/footprints').replace(queryParameters: {
+      'user_id': '$userId',
+      'country': country,
+    });
+    final res = await _send(() => _http.get(uri, headers: _headers(json: false)), 'getCityFootprints failed');
+    return FootprintsSummary.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
   Future<Map<String, dynamic>> uploadDiagnosticLogs({
     required String appVersion,
     required String platform,
@@ -875,6 +884,108 @@ class SimilarGroup {
     return SimilarGroup(
       recommendedKeepId: (json['recommended_keep_id'] ?? 0) as int,
       assets: rawAssets.map((e) => MediaAsset.fromJson(e as Map<String, dynamic>)).toList(),
+    );
+  }
+}
+
+class CountryFootprintStat {
+  final String code;
+  final String name;
+  final int totalCities;
+  final int visitedCities;
+  final double visitedPct;
+
+  const CountryFootprintStat({
+    required this.code,
+    required this.name,
+    required this.totalCities,
+    required this.visitedCities,
+    required this.visitedPct,
+  });
+
+  factory CountryFootprintStat.fromJson(Map<String, dynamic> json) {
+    return CountryFootprintStat(
+      code: (json['code'] ?? '').toString(),
+      name: (json['name'] ?? '').toString(),
+      totalCities: (json['total_cities'] ?? 0) as int,
+      visitedCities: (json['visited_cities'] ?? 0) as int,
+      visitedPct: ((json['visited_pct'] ?? 0) as num).toDouble(),
+    );
+  }
+}
+
+class CityFootprint {
+  final String city;
+  final String country;
+  final double lat;
+  final double lng;
+  final int count;
+  final int level;
+  final int coverAssetId;
+
+  const CityFootprint({
+    required this.city,
+    required this.country,
+    required this.lat,
+    required this.lng,
+    required this.count,
+    required this.level,
+    this.coverAssetId = 0,
+  });
+
+  factory CityFootprint.fromJson(Map<String, dynamic> json) {
+    return CityFootprint(
+      city: (json['city'] ?? '').toString(),
+      country: (json['country'] ?? '').toString(),
+      lat: ((json['lat'] ?? 0) as num).toDouble(),
+      lng: ((json['lng'] ?? 0) as num).toDouble(),
+      count: (json['count'] ?? 0) as int,
+      level: (json['level'] ?? 0) as int,
+      coverAssetId: (json['cover_asset_id'] ?? 0) as int,
+    );
+  }
+}
+
+class FootprintsSummary {
+  final String country;
+  final String countryName;
+  final int totalCities;
+  final int visitedCities;
+  final double visitedPct;
+  final int totalPhotos;
+  final List<CountryFootprintStat> countries;
+  final List<CityFootprint> cities;
+  final List<CityFootprint> baseline;
+
+  const FootprintsSummary({
+    required this.country,
+    required this.countryName,
+    required this.totalCities,
+    required this.visitedCities,
+    required this.visitedPct,
+    required this.totalPhotos,
+    required this.countries,
+    required this.cities,
+    required this.baseline,
+  });
+
+  factory FootprintsSummary.fromJson(Map<String, dynamic> json) {
+    return FootprintsSummary(
+      country: (json['country'] ?? 'CN').toString(),
+      countryName: (json['country_name'] ?? '中国').toString(),
+      totalCities: (json['total_cities'] ?? 0) as int,
+      visitedCities: (json['visited_cities'] ?? 0) as int,
+      visitedPct: ((json['visited_pct'] ?? 0) as num).toDouble(),
+      totalPhotos: (json['total_photos'] ?? 0) as int,
+      countries: ((json['countries'] as List<dynamic>?) ?? [])
+          .map((e) => CountryFootprintStat.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      cities: ((json['cities'] as List<dynamic>?) ?? [])
+          .map((e) => CityFootprint.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      baseline: ((json['baseline'] as List<dynamic>?) ?? [])
+          .map((e) => CityFootprint.fromJson(e as Map<String, dynamic>))
+          .toList(),
     );
   }
 }

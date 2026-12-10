@@ -745,6 +745,18 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"groups": appSvc.FindSimilarGroups(uid)})
 	})
 
+	mux.HandleFunc("GET /app/v1/albums/footprints", func(w http.ResponseWriter, r *http.Request) {
+		uid, _ := strconv.ParseInt(r.URL.Query().Get("user_id"), 10, 64)
+		uid = resolveActorID(r, uid)
+		country := strings.TrimSpace(r.URL.Query().Get("country"))
+		assets, err := appSvc.SyncChanges(uid, 0, 0, false)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, buildFootprintsResponse(assets, country))
+	})
+
 	// Upper-layer MyPhoto smart albums, architecture boundary & resumable chunked transfers
 	registerMyPhotoAppExtensions(mux, appSvc, resolveActorID)
 	registerChunkedTransferRoutes(

@@ -8,6 +8,7 @@ import '../widgets/asset_metadata_sheet.dart';
 import '../widgets/cached_media_image.dart';
 import '../widgets/sync_error_view.dart';
 import 'asset_viewer_screen.dart';
+import 'city_footprints_screen.dart';
 import 'groups_screen.dart';
 
 class _AlbumCategoryDef {
@@ -725,15 +726,15 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
   }
 
   static String _cityGroupName(MediaAsset a) {
-    final loc = a.location.trim();
-    if (loc.isNotEmpty) {
-      final parts = loc
+    final rawLoc = a.location.trim().replaceAll(RegExp(r'\s*\([^)]*\)$'), '').trim();
+    if (rawLoc.isNotEmpty) {
+      final parts = rawLoc
           .split(RegExp(r'[\s·/,]+'))
           .map((s) => s.trim())
           .where((s) => s.isNotEmpty)
           .toList();
       if (parts.isNotEmpty) return parts.last;
-      return loc;
+      return rawLoc;
     }
     if (a.hasCoordinates) {
       return a.displayLocation;
@@ -741,10 +742,17 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
     return IOSTheme.tr('未知地点', 'Unknown');
   }
 
+  static bool _cityMatches(String aCity, String targetCity) {
+    if (aCity == targetCity) return true;
+    final normA = aCity.replaceAll('市', '').trim();
+    final normB = targetCity.replaceAll('市', '').trim();
+    return normA.isNotEmpty && normA == normB;
+  }
+
   List<MediaAsset> _filterForScreen(List<MediaAsset> all) {
     final matched = all.where((a) => a.matchesAlbumCategory(widget.category.key));
     if (widget.locationGroup != null) {
-      return matched.where((a) => _cityGroupName(a) == widget.locationGroup).toList();
+      return matched.where((a) => _cityMatches(_cityGroupName(a), widget.locationGroup!)).toList();
     }
     return matched.toList();
   }
@@ -964,7 +972,72 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
                               onRelogin: widget.api.onUnauthorized,
                             ),
                           ),
-                        if (isLocationHub)
+                        if (isLocationHub) ...[
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(14, 12, 14, 2),
+                              child: GestureDetector(
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    CupertinoPageRoute(
+                                      builder: (_) => CityFootprintsScreen(
+                                        api: widget.api,
+                                        userId: widget.userId,
+                                        onOpenCity: (cityName) {
+                                          final cityAssets = _items
+                                              .where((a) => _cityMatches(_cityGroupName(a), cityName))
+                                              .toList();
+                                          Navigator.of(context).push(
+                                            CupertinoPageRoute(
+                                              builder: (_) => _AlbumCategoryDetailScreen(
+                                                api: widget.api,
+                                                userId: widget.userId,
+                                                category: widget.category,
+                                                initialAssets: cityAssets,
+                                                onMutated: widget.onMutated,
+                                                locationGroup: cityName,
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  );
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                  decoration: BoxDecoration(
+                                    gradient: const LinearGradient(
+                                      colors: [Color(0xFF1D4ED8), Color(0xFF3B82F6)],
+                                    ),
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(CupertinoIcons.map_fill, color: CupertinoColors.white, size: 22),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              IOSTheme.tr('城市足迹', 'City Footprints'),
+                                              style: const TextStyle(color: CupertinoColors.white, fontSize: 15, fontWeight: FontWeight.w700),
+                                            ),
+                                            Text(
+                                              IOSTheme.tr('查看点亮城市与分布', 'Map & percentage'),
+                                              style: const TextStyle(color: Color(0xDDFFFFFF), fontSize: 11),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const Icon(CupertinoIcons.chevron_right, color: CupertinoColors.white, size: 16),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                           SliverPadding(
                             padding: const EdgeInsets.all(14),
                             sliver: SliverGrid(
@@ -1057,7 +1130,8 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
                                 childCount: locationEntries.length,
                               ),
                             ),
-                          )
+                          ),
+                        ]
                         else
                           for (final entry in groups.entries) ...[
                             SliverToBoxAdapter(

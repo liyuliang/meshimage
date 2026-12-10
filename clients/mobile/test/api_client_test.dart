@@ -1102,4 +1102,41 @@ void main() {
     expect(await BackupSyncService.instance.isWifiConnected(), true);
     BackupSyncService.instance.wifiCheckOverride = null;
   });
+
+  test('MeshImageApiClient.getCityFootprints parses country percentage and city levels', () async {
+    final mock = MockClient((req) async {
+      if (req.url.path == '/app/v1/albums/footprints') {
+        expect(req.url.queryParameters['country'], 'CN');
+        return http.Response(
+          jsonEncode({
+            'country': 'CN',
+            'country_name': '中国',
+            'total_cities': 40,
+            'visited_cities': 2,
+            'visited_pct': 5.0,
+            'total_photos': 30,
+            'countries': [
+              {'code': 'CN', 'name': '中国', 'total_cities': 40, 'visited_cities': 2, 'visited_pct': 5.0},
+            ],
+            'cities': [
+              {'city': '广州市', 'country': 'CN', 'lat': 23.1291, 'lng': 113.2644, 'count': 25, 'level': 3, 'cover_asset_id': 11},
+              {'city': '北京市', 'country': 'CN', 'lat': 39.9042, 'lng': 116.4074, 'count': 5, 'level': 1, 'cover_asset_id': 12},
+            ],
+            'baseline': [],
+          }),
+          200,
+        );
+      }
+      return http.Response('not found', 404);
+    });
+
+    final api = MeshImageApiClient(baseUrl: 'http://127.0.0.1:8080', token: 'jwt', client: mock);
+    final fp = await api.getCityFootprints(userId: 1, country: 'CN');
+    expect(fp.country, 'CN');
+    expect(fp.visitedCities, 2);
+    expect(fp.totalCities, 40);
+    expect(fp.visitedPct, 5.0);
+    expect(fp.cities.first.city, '广州市');
+    expect(fp.cities.first.level, 3);
+  });
 }

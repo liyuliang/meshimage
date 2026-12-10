@@ -4,6 +4,21 @@
 
 ---
 
+## 2026-12-10（城市足迹设计文档、服务端足迹聚合接口与 APK/Web 矢量热力地图实现）
+
+- **改动范围**：
+  - 设计文档：`docs/city-footprint-design.md`
+  - 服务端与 Web：`server/internal/gateway/native/footprints.go`、`server/internal/gateway/native/router.go`、`server/internal/gateway/native/router_test.go`、`server/internal/gateway/native/ui/myphoto.html`
+  - 客户端 APK：`clients/mobile/lib/services/api_client.dart`、`clients/mobile/lib/screens/city_footprints_screen.dart`、`clients/mobile/lib/screens/albums_screen.dart`、`clients/mobile/test/api_client_test.dart`
+- **核心改动**：
+  - 先产出 `docs/city-footprint-design.md` 完成性能与架构设计；
+  - 服务端新增 `GET /app/v1/albums/footprints?country=CN`，归一化中英文城市与坐标后缀，计算国家去过城市占比与 5 档热力分级；
+  - APK 端在「相册 → 地点」顶部新增「城市足迹」入口，使用零依赖 `CustomPainter` + `InteractiveViewer` 绘制轻量矢量底图与城市热力区块（照片越多颜色越深），支持切换国家（默认中国）、查看点亮百分比与点击城市下钻照片，同时修正 `_cityGroupName` 对带坐标后缀地点的提取；
+  - Web 端 `MyPhoto` 地点视图同步增加国家切换与城市足迹看板。
+- **验证情况**：
+  - `make test-server`（含新增 `TestRouterCityFootprintsEndpoint`）与 `make test-web` 通过；
+  - 准备部署 `meshimage-control-plane` 至集群并合入 `main` 触发 CI 验证与发布。
+
 ## 2026-12-10（APK 同步前检测非 Wi-Fi 网络并弹窗确认）
 
 - **改动范围**：

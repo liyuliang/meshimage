@@ -1705,7 +1705,8 @@
         grpMap.get(gKey).items.push(a);
       }
       albumSections = Array.from(grpMap.values());
-      content.innerHTML = albumSections.map(s => {
+      const fpBanner = key === 'location' ? `<div id="webFootprintBox" style="background:var(--bg-elev);border:1px solid var(--border);border-radius:14px;padding:14px;margin-bottom:16px"><div style="font-size:13px;color:var(--text-dim)">城市足迹加载中...</div></div>` : '';
+      content.innerHTML = fpBanner + albumSections.map(s => {
         const allInSec = selectMode && s.items.length > 0 && s.items.every(a => selectedIds.has(a.id));
         const selInSec = selectMode ? s.items.filter(a => selectedIds.has(a.id)).length : 0;
         const safeKey = s.key.replace(/'/g, "\\'");
@@ -1714,11 +1715,42 @@
             <span class="section-title">
               ${selectMode ? `<span class="date-check ${allInSec ? 'checked' : ''}">${allInSec ? '✓' : ''}</span>` : ''}${key === 'location' ? '📍 ' : ''}${s.label}
             </span>
-            <span class="section-count">${selectMode ? `${selInSec}/${s.items.length} (点击全选)` : `${s.items.length} 项`}</span>
+            <span class="section-count">${selectMode ? `${selInSec}/${s.items.length}` : `${s.items.length}`}</span>
           </div>
           <div class="gallery-grid">${s.items.map(renderCardHtml).join('')}</div>
         `;
       }).join('');
+      if (key === 'location') loadWebFootprints('CN');
+    }
+
+    async function loadWebFootprints(country = 'CN') {
+      const box = document.getElementById('webFootprintBox');
+      if (!box) return;
+      try {
+        const uid = currentUser ? currentUser.id : 1;
+        const fp = await api(`/app/v1/albums/footprints?user_id=${uid}&country=${encodeURIComponent(country)}`);
+        const heatColors = ['rgba(142,150,168,0.2)', '#7dd3fc', '#3b82f6', '#1d4ed8', '#1e3a8a'];
+        const pills = (fp.countries || []).map(c =>
+          `<button class="btn ${c.code === fp.country ? 'primary' : 'ghost'}" style="padding:4px 10px;font-size:12px" onclick="loadWebFootprints('${c.code}')">${c.name}${c.visited_cities > 0 ? ` (${c.visited_cities})` : ''}</button>`
+        ).join('');
+        const chips = (fp.cities || []).map(c => {
+          const bg = heatColors[c.level] || heatColors[1];
+          const fg = c.level >= 2 ? '#fff' : '#0f172a';
+          return `<span style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;background:${bg};color:${fg};font-size:12px;font-weight:600">${c.city} · ${c.count}</span>`;
+        }).join('') || `<span style="font-size:12px;color:var(--text-faint)">暂无足迹</span>`;
+        box.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+            <div style="font-size:15px;font-weight:700">🗺 城市足迹 · ${fp.country_name} ${fp.visited_cities}/${fp.total_cities} (${Number(fp.visited_pct||0).toFixed(1)}%)</div>
+            <div style="font-size:12px;color:var(--text-dim)">${fp.total_photos} 张照片</div>
+          </div>
+          <div style="height:6px;background:var(--bg-base);border-radius:4px;overflow:hidden;margin-bottom:10px">
+            <div style="height:100%;width:${Math.min(100, fp.visited_pct || 0)}%;background:linear-gradient(90deg,#60a5fa,#1d4ed8)"></div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">${pills}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px">${chips}</div>`;
+      } catch (e) {
+        box.innerHTML = `<div style="font-size:12px;color:var(--text-faint)">足迹加载失败</div>`;
+      }
     }
     function closeAlbumDetail() {
       activeAlbumKey = '';
