@@ -3,6 +3,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../services/api_client.dart';
+import '../services/backup_sync_service.dart';
 import '../services/local_thumb_helper.dart';
 import '../services/media_metadata.dart';
 import '../services/transfer_manager.dart';
@@ -300,6 +301,9 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
 
   Future<void> _uploadSelected() async {
     if (_selectedIds.isEmpty) return;
+    if (!await BackupSyncService.confirmSyncOnCurrentNetwork(context)) {
+      return;
+    }
     final chosen = _items.where((e) => _selectedIds.contains(e.id)).toList();
     setState(() {
       _uploading = true;

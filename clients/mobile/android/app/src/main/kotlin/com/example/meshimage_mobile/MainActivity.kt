@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Dialog
 import android.content.ContentUris
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -11,6 +12,8 @@ import android.graphics.Color
 import android.media.FaceDetector
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -57,6 +60,25 @@ class MainActivity : FlutterActivity() {
         val data = intent.data
         if (data != null && data.scheme == "ltd.kutu.meshimage" && data.host == "callback") {
             completeOidcCallback(data.toString())
+        }
+    }
+
+    private fun isWifiConnected(): Boolean {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val net = cm.activeNetwork ?: return false
+                val caps = cm.getNetworkCapabilities(net) ?: return false
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            } else {
+                @Suppress("DEPRECATION")
+                val info = cm.activeNetworkInfo ?: return false
+                @Suppress("DEPRECATION")
+                info.isConnected && info.type == ConnectivityManager.TYPE_WIFI
+            }
+        } catch (_: Exception) {
+            true
         }
     }
 
@@ -718,6 +740,9 @@ class MainActivity : FlutterActivity() {
                         val count = detectFacesInImage(path, bytes)
                         mainHandler.post { result.success(count) }
                     }.start()
+                }
+                "isWifiConnected" -> {
+                    result.success(isWifiConnected())
                 }
                 "inspectDeviceMediaLayout" -> {
                     Thread {

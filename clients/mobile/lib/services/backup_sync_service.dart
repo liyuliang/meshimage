@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../theme/ios_theme.dart';
@@ -48,6 +51,9 @@ class BackupSyncService {
   static const _kSyncScreenshots = 'meshimage_backup_sync_screenshots';
   static const _kSyncDocuments = 'meshimage_backup_sync_documents';
   static const _kSyncIdCards = 'meshimage_backup_sync_idcards';
+  static const MethodChannel _galleryChannel = MethodChannel('meshimage/gallery');
+
+  Future<bool> Function()? wifiCheckOverride;
 
   BackupSyncSettings _settings = const BackupSyncSettings();
   bool _loaded = false;
@@ -57,8 +63,47 @@ class BackupSyncService {
   MeshImageApiClient? _boundApi;
   int _boundUserId = 0;
 
+  /// Returns true immediately on Wi-Fi/Ethernet, or prompts the user to confirm cellular sync.
+  static Future<bool> confirmSyncOnCurrentNetwork(BuildContext context) async {
+    if (await instance.isWifiConnected()) return true;
+    if (!context.mounted) return false;
+    final confirmed = await showCupertinoDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => CupertinoAlertDialog(
+        title: Text(IOSTheme.tr('非 Wi-Fi 网络', 'Not on Wi-Fi')),
+        content: Text(IOSTheme.tr('当前为移动网络，是否继续同步？', 'Sync over mobile data?')),
+        actions: [
+          CupertinoDialogAction(
+            child: Text(IOSTheme.tr('取消', 'Cancel')),
+            onPressed: () => Navigator.of(dlgCtx).pop(false),
+          ),
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            child: Text(IOSTheme.tr('继续', 'Continue')),
+            onPressed: () => Navigator.of(dlgCtx).pop(true),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
   BackupSyncSettings get settings => _settings;
   bool get isRunning => _running;
+
+  /// Returns true when the device is on Wi-Fi (or Ethernet). Defaults to true on unsupported platforms.
+  Future<bool> isWifiConnected() async {
+    if (wifiCheckOverride != null) {
+      return wifiCheckOverride!();
+    }
+    if (!Platform.isAndroid) return true;
+    try {
+      final res = await _galleryChannel.invokeMethod<bool>('isWifiConnected');
+      return res ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
 
   Future<BackupSyncSettings> loadSettings() async {
     if (_loaded) return _settings;
@@ -119,11 +164,15 @@ class BackupSyncService {
 
   void _scheduleAutoSync() {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(seconds: 3), () {
+    _debounce = Timer(const Duration(seconds: 3), () async {
       final api = _boundApi;
       final uid = _boundUserId;
       if (api == null || uid <= 0 || api.token.isEmpty || !_settings.autoSyncNewMedia) return;
-      runIncrementalBackup(api: api, userId: uid, silent: true);
+      if (!await isWifiConnected()) {
+        debugPrint('Auto sync skipped: not on Wi-Fi');
+        return;
+      }
+      await runIncrementalBackup(api: api, userId: uid, silent: true);
     });
   }
 

@@ -4,6 +4,21 @@
 
 ---
 
+## 2026-12-10（APK 同步前检测非 Wi-Fi 网络并弹窗确认）
+
+- **改动范围**：
+  - `clients/mobile/android/app/src/main/AndroidManifest.xml`
+  - `clients/mobile/android/app/src/main/kotlin/com/example/meshimage_mobile/MainActivity.kt`
+  - `clients/mobile/lib/services/backup_sync_service.dart`
+  - `clients/mobile/lib/screens/backup_screen.dart`
+  - `clients/mobile/lib/screens/local_picker_screen.dart`
+  - `clients/mobile/test/api_client_test.dart`
+- **核心改动**：
+  - 声明 `ACCESS_NETWORK_STATE` 权限并在 `MainActivity.kt` 新增 `isWifiConnected` 原生检测（基于 `ConnectivityManager` / `NetworkCapabilities.TRANSPORT_WIFI`）；
+  - 点击「全部备份」或「自选上传」前检测非 Wi-Fi 时弹窗提示「当前为移动网络，是否继续同步？」；后台自动同步在非 Wi-Fi 下自动跳过以节省流量。
+- **验证情况**：
+  - 已在 `clients/mobile/test/api_client_test.dart` 补充 `isWifiConnected` 单元测试；改动已保存至 `dev`。
+
 ## 2026-12-10（APK 新增「新照片自动同步」持久化开关并继续精简全局按钮与提示文案）
 
 - **改动范围**：

@@ -42,6 +42,9 @@ class _BackupScreenState extends State<BackupScreen> {
   }
 
   Future<void> _runIncrementalBackup() async {
+    if (!await BackupSyncService.confirmSyncOnCurrentNetwork(context)) {
+      return;
+    }
     setState(() {
       _running = true;
       _status = IOSTheme.tr('检查中...', 'Checking...');

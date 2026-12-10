@@ -1095,5 +1095,11 @@ void main() {
     );
     expect(BackupSyncService.instance.settings.autoSyncNewMedia, true);
     expect(BackupSyncService.instance.settings.syncScreenshots, false);
+
+    BackupSyncService.instance.wifiCheckOverride = () async => false;
+    expect(await BackupSyncService.instance.isWifiConnected(), false);
+    BackupSyncService.instance.wifiCheckOverride = () async => true;
+    expect(await BackupSyncService.instance.isWifiConnected(), true);
+    BackupSyncService.instance.wifiCheckOverride = null;
   });
 }
