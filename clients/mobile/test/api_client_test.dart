@@ -1125,6 +1125,7 @@ void main() {
             'baseline': [],
           }),
           200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
         );
       }
       return http.Response('not found', 404);
