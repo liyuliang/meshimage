@@ -4,6 +4,18 @@
 
 ---
 
+## 2026-12-10（城市足迹地图升级为真实地级市行政区块填色）
+
+- **改动范围**：
+  - 离线边界资源：`clients/mobile/assets/maps/china_cities.json`、`server/internal/gateway/native/ui/china_cities.json`（370 个中国地级市/直辖市/港澳台简化多边形区块，约 222KB）
+  - 服务端与 Web：`server/internal/gateway/native/router.go`、`server/internal/gateway/native/ui/myphoto.html`
+  - 客户端 APK：`clients/mobile/pubspec.yaml`、`clients/mobile/lib/screens/city_footprints_screen.dart`
+- **核心改动**：
+  - 将城市足迹地图由圆点标记升级为**真实城市行政区块多边形填色**，未点亮城市呈浅灰描边区块，已点亮城市按照片数 4 档热力色填充整块城市区域，并支持 `Path.contains` 点击城市区块与双指高倍率缩放；
+  - 服务端新增 `GET /app/v1/albums/footprints/map` 提供离线轻量化矢量区块，Web 端同步渲染交互式 SVG 城市区块地图。
+- **验证情况**：
+  - `make test-server` 与 `make test-web` 通过；重新构建部署 `meshimage-control-plane` 至集群并推送 CI 验证发布。
+
 ## 2026-12-10（城市足迹设计文档、服务端足迹聚合接口与 APK/Web 矢量热力地图实现）
 
 - **改动范围**：

@@ -31,7 +31,7 @@ import (
 	"github.com/liyuliang/meshimage/server/internal/gateway/s3adapter"
 )
 
-//go:embed ui/*.html
+//go:embed ui/*.html ui/china_cities.json
 var uiFS embed.FS
 
 // RouterOptions configures the native HTTP gateway.
@@ -755,6 +755,17 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, buildFootprintsResponse(assets, country))
+	})
+
+	mux.HandleFunc("GET /app/v1/albums/footprints/map", func(w http.ResponseWriter, r *http.Request) {
+		data, err := uiFS.ReadFile("ui/china_cities.json")
+		if err != nil {
+			http.Error(w, "map not found", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		_, _ = w.Write(data)
 	})
 
 	// Upper-layer MyPhoto smart albums, architecture boundary & resumable chunked transfers
