@@ -4,6 +4,24 @@
 
 ---
 
+## 2026-12-10（APK 全量同步增加截图/文档/证件照开关，并调用系统原生人脸识别标记人物）
+
+- **改动范围**：
+  - `clients/mobile/android/app/src/main/kotlin/com/example/meshimage_mobile/MainActivity.kt`
+  - `clients/mobile/lib/services/media_metadata.dart`
+  - `clients/mobile/lib/services/api_client.dart`
+  - `clients/mobile/lib/screens/backup_screen.dart`
+  - `clients/mobile/lib/screens/local_picker_screen.dart`
+  - `clients/mobile/test/api_client_test.dart`
+- **核心改动**：
+  1. **全量同步分类过滤开关（默认全部勾选）**：
+     - 在「备份 → 自动备份」卡片新增「同步截图」「同步文档类图片」「同步证件照」三个开关，默认均为开启；关闭某一项后全量同步会自动跳过对应类型。
+  2. **系统原生离线人脸识别（`android.media.FaceDetector`）**：
+     - 在 `MainActivity.kt` 新增 `detectFaces`，利用 Android 系统内置 `android.media.FaceDetector`（降采样 `RGB_565`、零第三方模型体积、完全离线）在上传同步照片时识别人脸；
+     - 识别到人脸后写入 `exif_json`（`face_count` / `has_person`）并归入 `people`（人物）相册，同时 `MediaAsset.matchesAlbumCategory('people')` 也兼容读取 `hasPersonExif`。
+- **验证情况**：
+  - 已在 `clients/mobile/test/api_client_test.dart` 补充分类过滤与人物 EXIF 单元测试；改动已保存至 `dev`，待触发 CI 验证与打包。
+
 ## 2026-12-10（APK 相册「地点」按城市二级分组，图库「年/月」分类支持整组下载）
 
 - **改动范围**：

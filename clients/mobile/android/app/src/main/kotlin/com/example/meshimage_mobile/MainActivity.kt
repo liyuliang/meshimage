@@ -6,7 +6,9 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.FaceDetector
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -55,6 +57,74 @@ class MainActivity : FlutterActivity() {
         val data = intent.data
         if (data != null && data.scheme == "ltd.kutu.meshimage" && data.host == "callback") {
             completeOidcCallback(data.toString())
+        }
+    }
+
+    private fun detectFacesInImage(path: String, bytes: ByteArray?): Int {
+        var decoded: Bitmap? = null
+        var rgb565: Bitmap? = null
+        try {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            if (path.isNotEmpty() && File(path).exists()) {
+                BitmapFactory.decodeFile(path, opts)
+            } else if (bytes != null && bytes.isNotEmpty()) {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            }
+            if (opts.outWidth <= 0 || opts.outHeight <= 0) return 0
+
+            val maxDim = maxOf(opts.outWidth, opts.outHeight)
+            var sample = 1
+            while (maxDim / sample > 640) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            decoded = if (path.isNotEmpty() && File(path).exists()) {
+                BitmapFactory.decodeFile(path, decodeOpts)
+            } else if (bytes != null && bytes.isNotEmpty()) {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+            } else {
+                null
+            } ?: return 0
+
+            val srcW = decoded.width
+            val srcH = decoded.height
+            val evenW = if (srcW % 2 == 0) srcW else srcW - 1
+            if (evenW < 2 || srcH < 2) return 0
+
+            rgb565 = if (decoded.config == Bitmap.Config.RGB_565 && evenW == srcW) {
+                decoded
+            } else {
+                val cropped = Bitmap.createBitmap(decoded, 0, 0, evenW, srcH)
+                val converted = cropped.copy(Bitmap.Config.RGB_565, false)
+                if (cropped !== decoded) cropped.recycle()
+                converted
+            }
+            if (rgb565 == null) return 0
+
+            val maxFaces = 5
+            val faces = arrayOfNulls<FaceDetector.Face>(maxFaces)
+            val detector = FaceDetector(rgb565.width, rgb565.height, maxFaces)
+            val found = detector.findFaces(rgb565, faces)
+            var confident = 0
+            for (i in 0 until found) {
+                val f = faces[i]
+                if (f != null && f.confidence() >= 0.45f) {
+                    confident++
+                }
+            }
+            return confident
+        } catch (_: Exception) {
+            return 0
+        } finally {
+            if (rgb565 != null && rgb565 !== decoded && !rgb565.isRecycled) {
+                rgb565.recycle()
+            }
+            if (decoded != null && !decoded.isRecycled) {
+                decoded.recycle()
+            }
         }
     }
 
@@ -639,6 +709,14 @@ class MainActivity : FlutterActivity() {
                     Thread {
                         val detected = detectDefaultCameraRelativePath()
                         mainHandler.post { result.success(detected) }
+                    }.start()
+                }
+                "detectFaces" -> {
+                    val path = call.argument<String>("path") ?: ""
+                    val bytes = call.argument<ByteArray>("bytes")
+                    Thread {
+                        val count = detectFacesInImage(path, bytes)
+                        mainHandler.post { result.success(count) }
                     }.start()
                 }
                 "inspectDeviceMediaLayout" -> {

@@ -266,7 +266,7 @@ class MediaAsset {
       case 'screenshot':
         return isScreenshot || assetCategory.toLowerCase() == 'screenshot' || grp == 'screenshot';
       case 'people':
-        return grp == 'people' || grp == 'selfie';
+        return grp == 'people' || grp == 'selfie' || hasPersonExif;
       case 'location':
         return hasLocation || grp == 'location';
       case 'document':
@@ -295,6 +295,20 @@ class MediaAsset {
       } catch (_) {}
     }
     return '';
+  }
+
+  bool get hasPersonExif {
+    if (exifJson.isNotEmpty && exifJson != '{}') {
+      try {
+        final decoded = jsonDecode(exifJson);
+        if (decoded is Map) {
+          if (decoded['has_person'] == true) return true;
+          final fc = decoded['face_count'];
+          if (fc is num && fc > 0) return true;
+        }
+      } catch (_) {}
+    }
+    return false;
   }
 
   bool get hasCameraExif {

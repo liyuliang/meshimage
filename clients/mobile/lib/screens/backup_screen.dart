@@ -27,6 +27,9 @@ class BackupScreen extends StatefulWidget {
 class _BackupScreenState extends State<BackupScreen> {
   String _status = '';
   bool _running = false;
+  bool _syncScreenshots = true;
+  bool _syncDocuments = true;
+  bool _syncIdCards = true;
 
   @override
   void initState() {
@@ -104,25 +107,51 @@ class _BackupScreenState extends State<BackupScreen> {
           cloudHashes.add(hash);
           final filename = entity.title ?? (entity.type == AssetType.video ? 'video_${entity.id}.mp4' : 'asset_${entity.id}.jpg');
           final meta = await resolveAssetMetadata(entity, bytes);
+          final isScreenshot = meta.albumGroup == 'screenshot' ||
+              filename.toLowerCase().contains('screenshot') ||
+              (entity.relativePath?.toLowerCase().contains('screenshot') ?? false);
+          if (!shouldIncludeInFullSync(
+            albumGroup: meta.albumGroup,
+            isScreenshot: isScreenshot,
+            syncScreenshots: _syncScreenshots,
+            syncDocuments: _syncDocuments,
+            syncIdCards: _syncIdCards,
+          )) {
+            skipped++;
+            if (mounted) {
+              setState(() => _status = '${IOSTheme.tr('已排队', 'Queued')} $queued · ${IOSTheme.tr('跳过', 'Skipped')} $skipped / $totalCount');
+            }
+            continue;
+          }
+
+          var effectiveGroup = meta.albumGroup;
+          final effectiveExif = Map<String, dynamic>.from(meta.exif);
+          if (entity.type == AssetType.image && effectiveGroup == 'camera') {
+            final faces = await detectOsFaces(localPath: origFile?.path ?? '', bytes: bytes);
+            if (faces > 0) {
+              effectiveExif['face_count'] = faces;
+              effectiveExif['has_person'] = true;
+              effectiveGroup = 'people';
+            }
+          }
+
           final motionVideo = meta.isLivePhoto ? extractMotionVideoBytes(bytes) : null;
           DiagnosticLogger.instance.debug('backup.asset', 'Resolved asset metadata', extra: {
             'filename': filename,
             'media_type': entity.type == AssetType.video ? 'VIDEO' : 'IMAGE',
-            'album_group': meta.albumGroup,
+            'album_group': effectiveGroup,
             'format': meta.format,
             'mime_type': meta.mimeType,
             'is_live_photo': meta.isLivePhoto,
             'width': meta.width,
             'height': meta.height,
+            if (effectiveExif['face_count'] != null) 'face_count': effectiveExif['face_count'],
             if (meta.capturedAt != null) 'captured_at': meta.capturedAt!.toIso8601String(),
             if (meta.latitude != null) 'lat': meta.latitude,
             if (meta.longitude != null) 'lng': meta.longitude,
             'relative_path': entity.relativePath ?? '',
           });
           final thumbs = await extractLocalThumbnails(entity);
-          final isScreenshot = meta.albumGroup == 'screenshot' ||
-              filename.toLowerCase().contains('screenshot') ||
-              (entity.relativePath?.toLowerCase().contains('screenshot') ?? false);
           await TransferManager.instance.enqueueUpload(
             api: widget.api,
             userId: widget.userId,
@@ -139,8 +168,8 @@ class _BackupScreenState extends State<BackupScreen> {
             latitude: meta.latitude,
             longitude: meta.longitude,
             location: meta.location,
-            exif: meta.exif,
-            albumGroup: meta.albumGroup,
+            exif: effectiveExif,
+            albumGroup: effectiveGroup,
             localPath: origFile?.path ?? '',
             thumbBytes: thumbs.thumbSm,
             thumbMdBytes: thumbs.thumbMd,
@@ -162,6 +191,27 @@ class _BackupScreenState extends State<BackupScreen> {
     } finally {
       if (mounted) setState(() => _running = false);
     }
+  }
+
+  Widget _buildSyncOptionRow({
+    required String label,
+    required bool value,
+    required ValueChanged<bool>? onChanged,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: TextStyle(fontSize: 13, color: IOSTheme.textPrimary)),
+          CupertinoSwitch(
+            value: value,
+            activeColor: IOSTheme.accentBlue,
+            onChanged: onChanged,
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -217,7 +267,23 @@ class _BackupScreenState extends State<BackupScreen> {
                     ),
                     child: Text(_status, style: TextStyle(fontSize: 12, color: IOSTheme.textDim)),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
+                  _buildSyncOptionRow(
+                    label: IOSTheme.tr('同步截图', 'Sync Screenshots'),
+                    value: _syncScreenshots,
+                    onChanged: _running ? null : (v) => setState(() => _syncScreenshots = v),
+                  ),
+                  _buildSyncOptionRow(
+                    label: IOSTheme.tr('同步文档类图片', 'Sync Documents'),
+                    value: _syncDocuments,
+                    onChanged: _running ? null : (v) => setState(() => _syncDocuments = v),
+                  ),
+                  _buildSyncOptionRow(
+                    label: IOSTheme.tr('同步证件照', 'Sync ID Cards'),
+                    value: _syncIdCards,
+                    onChanged: _running ? null : (v) => setState(() => _syncIdCards = v),
+                  ),
+                  const SizedBox(height: 12),
                   IOSTheme.primaryGradientButton(
                     label: IOSTheme.tr('全部备份', 'Back Up All'),
                     icon: CupertinoIcons.cloud_upload,

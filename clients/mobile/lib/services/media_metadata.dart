@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 /// Rich MyPhoto application-layer metadata extracted from media bytes & device library
@@ -298,6 +300,44 @@ String classifySmartAlbumGroup({
     return 'people';
   }
   return 'camera';
+}
+
+const MethodChannel _osFaceChannel = MethodChannel('meshimage/gallery');
+
+/// Uses Android's built-in `android.media.FaceDetector` OS API to detect human faces
+/// in an image without third-party ML SDKs. Returns 0 on unsupported platforms or errors.
+Future<int> detectOsFaces({String localPath = '', Uint8List? bytes}) async {
+  if (!Platform.isAndroid) return 0;
+  try {
+    final res = await _osFaceChannel.invokeMethod<int>('detectFaces', {
+      'path': localPath,
+      if (localPath.isEmpty && bytes != null) 'bytes': bytes,
+    });
+    return res ?? 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
+/// Evaluates whether an asset should be included during full-sync given user toggles.
+bool shouldIncludeInFullSync({
+  required String albumGroup,
+  required bool isScreenshot,
+  required bool syncScreenshots,
+  required bool syncDocuments,
+  required bool syncIdCards,
+}) {
+  final grp = albumGroup.toLowerCase();
+  if (!syncScreenshots && (isScreenshot || grp == 'screenshot')) {
+    return false;
+  }
+  if (!syncDocuments && grp == 'document') {
+    return false;
+  }
+  if (!syncIdCards && grp == 'idcard') {
+    return false;
+  }
+  return true;
 }
 
 String formatCoordinates(double lat, double lng) {

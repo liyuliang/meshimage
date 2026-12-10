@@ -332,6 +332,16 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
         final isShot = meta.albumGroup == 'screenshot' ||
             fname.toLowerCase().contains('screenshot') ||
             (item.relativePath?.toLowerCase().contains('screenshot') ?? false);
+        var effectiveGroup = meta.albumGroup;
+        final effectiveExif = Map<String, dynamic>.from(meta.exif);
+        if (item.type == AssetType.image && effectiveGroup == 'camera') {
+          final faces = await detectOsFaces(localPath: origFile?.path ?? '', bytes: bytes);
+          if (faces > 0) {
+            effectiveExif['face_count'] = faces;
+            effectiveExif['has_person'] = true;
+            effectiveGroup = 'people';
+          }
+        }
         await TransferManager.instance.enqueueUpload(
           api: widget.api,
           userId: widget.userId,
@@ -348,8 +358,8 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
           latitude: meta.latitude,
           longitude: meta.longitude,
           location: meta.location,
-          exif: meta.exif,
-          albumGroup: meta.albumGroup,
+          exif: effectiveExif,
+          albumGroup: effectiveGroup,
           localPath: origFile?.path ?? '',
           thumbBytes: thumbs.thumbSm,
           thumbMdBytes: thumbs.thumbMd,

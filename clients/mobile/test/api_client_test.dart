@@ -1026,4 +1026,58 @@ void main() {
     expect(sentLogs.any((l) => l.contains('[DL_TEST] resolved DCIM/Camera')), true);
     expect(sentLogs.any((l) => l.contains('[DL_TEST] fallback trigger')), true);
   });
+
+  test('shouldIncludeInFullSync and MediaAsset.hasPersonExif handle filters and face metadata', () {
+    expect(
+      shouldIncludeInFullSync(
+        albumGroup: 'screenshot',
+        isScreenshot: true,
+        syncScreenshots: false,
+        syncDocuments: true,
+        syncIdCards: true,
+      ),
+      false,
+    );
+    expect(
+      shouldIncludeInFullSync(
+        albumGroup: 'document',
+        isScreenshot: false,
+        syncScreenshots: true,
+        syncDocuments: false,
+        syncIdCards: true,
+      ),
+      false,
+    );
+    expect(
+      shouldIncludeInFullSync(
+        albumGroup: 'idcard',
+        isScreenshot: false,
+        syncScreenshots: true,
+        syncDocuments: true,
+        syncIdCards: false,
+      ),
+      false,
+    );
+    expect(
+      shouldIncludeInFullSync(
+        albumGroup: 'camera',
+        isScreenshot: false,
+        syncScreenshots: false,
+        syncDocuments: false,
+        syncIdCards: false,
+      ),
+      true,
+    );
+
+    final personAsset = MediaAsset.fromJson({
+      'id': 701,
+      'original_filename': 'IMG_20261210_100000.jpg',
+      'media_type': 'photo',
+      'album_group': 'camera',
+      'exif_json': jsonEncode({'face_count': 2, 'has_person': true}),
+    });
+    expect(personAsset.hasPersonExif, true);
+    expect(personAsset.matchesAlbumCategory('people'), true);
+    expect(personAsset.matchesAlbumCategory('camera'), true);
+  });
 }
