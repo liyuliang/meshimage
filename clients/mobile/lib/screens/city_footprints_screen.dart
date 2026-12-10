@@ -279,7 +279,7 @@ class _CityFootprintsScreenState extends State<CityFootprintsScreen> {
                                   ),
                                   const SizedBox(height: 6),
                                   Text(
-                                    IOSTheme.tr('${summary.totalPhotos} 张照片 · 双指缩放查看城市块', '${summary.totalPhotos} photos · Pinch to zoom'),
+                                    IOSTheme.tr('${summary.totalPhotos} 张照片', '${summary.totalPhotos} photos'),
                                     style: TextStyle(fontSize: 11, color: IOSTheme.textDim),
                                   ),
                                 ],
@@ -305,7 +305,6 @@ class _CityFootprintsScreenState extends State<CityFootprintsScreen> {
                                         child: _FootprintMapCanvas(
                                           summary: summary,
                                           chinaFeatures: _chinaFeatures,
-                                          onTapCity: widget.onOpenCity,
                                         ),
                                       ),
                                     ),
@@ -436,12 +435,10 @@ class _CityFootprintsScreenState extends State<CityFootprintsScreen> {
 class _FootprintMapCanvas extends StatefulWidget {
   final FootprintsSummary summary;
   final List<_CityPolygonFeature> chinaFeatures;
-  final void Function(String cityName) onTapCity;
 
   const _FootprintMapCanvas({
     required this.summary,
     required this.chinaFeatures,
-    required this.onTapCity,
   });
 
   @override
@@ -449,16 +446,18 @@ class _FootprintMapCanvas extends StatefulWidget {
 }
 
 class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
+  static const double _rasterScale = 2.5;
+
   Size? _cachedSize;
   String? _cachedCountry;
   bool? _cachedDark;
   FootprintsSummary? _cachedSummary;
-  List<(_CityPolygonFeature, Path, Offset)> _builtChina = const [];
-  ui.Picture? _bgPicture;
+  ui.Image? _cachedImage;
+  bool _rasterizing = false;
 
   @override
   void dispose() {
-    _bgPicture?.dispose();
+    _cachedImage?.dispose();
     super.dispose();
   }
 
@@ -520,158 +519,149 @@ class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
     return map;
   }
 
-  void _ensureBuiltAndCached(Size size, (double, double, double, double) b, Map<String, CityFootprint> visitedMap) {
+  void _ensureRasterized(Size size, (double, double, double, double) b, Map<String, CityFootprint> visitedMap) {
     final isDark = IOSTheme.isDark;
     if (_cachedSize == size &&
         _cachedCountry == widget.summary.country &&
         _cachedDark == isDark &&
         _cachedSummary == widget.summary &&
-        _bgPicture != null) {
+        _cachedImage != null) {
       return;
     }
+    if (_rasterizing) return;
+
     _cachedSize = size;
     _cachedCountry = widget.summary.country;
     _cachedDark = isDark;
     _cachedSummary = widget.summary;
-    _bgPicture?.dispose();
-    _bgPicture = null;
+    _rasterizing = true;
 
-    if (widget.summary.country != 'CN' || widget.chinaFeatures.isEmpty) {
-      _builtChina = const [];
-      return;
-    }
-
-    final built = <(_CityPolygonFeature, Path, Offset)>[];
-    for (final f in widget.chinaFeatures) {
-      final path = Path();
-      for (final ring in f.rings) {
-        for (var i = 0; i < ring.length; i++) {
-          final p = _project(ring[i].dy, ring[i].dx, size, b);
-          if (i == 0) {
-            path.moveTo(p.dx, p.dy);
-          } else {
-            path.lineTo(p.dx, p.dy);
-          }
-        }
-        path.close();
-      }
-      final centerPt = _project(f.centerLat, f.centerLng, size, b);
-      built.add((f, path, centerPt));
-    }
-    _builtChina = built;
-
-    // Pre-record all 370 city blocks + visited heat fills into a single GPU Picture
-    // so InteractiveViewer pan/zoom replays in 1 drawPicture call (< 0.1ms).
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
-    final unvisitedFill = Paint()
-      ..color = _CityFootprintsScreenState._heatColor(0)
-      ..style = PaintingStyle.fill;
-    final unvisitedStroke = Paint()
-      ..color = isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.55;
+    canvas.scale(_rasterScale, _rasterScale);
 
-    final visitedItems = <(_CityPolygonFeature, CityFootprint, Path, Offset)>[];
-    for (final item in built) {
-      final f = item.$1;
-      final path = item.$2;
-      final hit = visitedMap[f.normName];
-      if (hit != null) {
-        visitedItems.add((f, hit, path, item.$3));
-      } else {
-        canvas.drawPath(path, unvisitedFill);
-        canvas.drawPath(path, unvisitedStroke);
+    if (widget.summary.country == 'CN' && widget.chinaFeatures.isNotEmpty) {
+      final unvisitedFill = Paint()
+        ..color = _CityFootprintsScreenState._heatColor(0)
+        ..style = PaintingStyle.fill;
+      final unvisitedStroke = Paint()
+        ..color = isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.55;
+
+      final visitedItems = <(CityFootprint, Path)>[];
+      for (final f in widget.chinaFeatures) {
+        final path = Path();
+        for (final ring in f.rings) {
+          for (var i = 0; i < ring.length; i++) {
+            final p = _project(ring[i].dy, ring[i].dx, size, b);
+            if (i == 0) {
+              path.moveTo(p.dx, p.dy);
+            } else {
+              path.lineTo(p.dx, p.dy);
+            }
+          }
+          path.close();
+        }
+        final hit = visitedMap[f.normName];
+        if (hit != null) {
+          visitedItems.add((hit, path));
+        } else {
+          canvas.drawPath(path, unvisitedFill);
+          canvas.drawPath(path, unvisitedStroke);
+        }
+      }
+
+      visitedItems.sort((a, b) => a.$1.count.compareTo(b.$1.count));
+      for (final item in visitedItems) {
+        final c = item.$1;
+        final path = item.$2;
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = _CityFootprintsScreenState._heatColor(c.level)
+            ..style = PaintingStyle.fill,
+        );
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = CupertinoColors.white.withOpacity(0.85)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.85,
+        );
+      }
+    } else {
+      // Non-China / Global: rounded city blocks only (no text labels)
+      for (final c in widget.summary.baseline) {
+        if (c.count > 0 || (c.lat == 0 && c.lng == 0)) continue;
+        final p = _project(c.lat, c.lng, size, b);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromCenter(center: p, width: 9, height: 9), const Radius.circular(2.5)),
+          Paint()..color = _CityFootprintsScreenState._heatColor(0),
+        );
+      }
+
+      final visited = List<CityFootprint>.from(widget.summary.cities)..sort((a, b) => a.count.compareTo(b.count));
+      for (final c in visited) {
+        if (c.lat == 0 && c.lng == 0) continue;
+        final p = _project(c.lat, c.lng, size, b);
+        final color = _CityFootprintsScreenState._heatColor(c.level);
+        final side = 16.0 + c.level * 4.0;
+        final rect = RRect.fromRectAndRadius(
+          Rect.fromCenter(center: p, width: side, height: side),
+          const Radius.circular(4),
+        );
+        canvas.drawRRect(rect, Paint()..color = color);
+        canvas.drawRRect(
+          rect,
+          Paint()
+            ..color = CupertinoColors.white.withOpacity(0.8)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.9,
+        );
       }
     }
 
-    visitedItems.sort((a, b) => a.$2.count.compareTo(b.$2.count));
-    for (final item in visitedItems) {
-      final f = item.$1;
-      final c = item.$2;
-      final path = item.$3;
-      final p = item.$4;
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = _CityFootprintsScreenState._heatColor(c.level)
-          ..style = PaintingStyle.fill,
-      );
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = CupertinoColors.white.withOpacity(0.85)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.9,
-      );
-
-      final tp = TextPainter(
-        text: TextSpan(
-          text: '${f.normName} ${c.count}',
-          style: TextStyle(
-            fontSize: 8.5,
-            fontWeight: FontWeight.w700,
-            color: IOSTheme.textPrimary,
-            shadows: [
-              Shadow(color: IOSTheme.bgBase.withOpacity(0.9), blurRadius: 3),
-            ],
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, Offset(p.dx - tp.width / 2, p.dy - tp.height / 2));
-    }
-    _bgPicture = recorder.endRecording();
+    final pic = recorder.endRecording();
+    final pxW = math.max(1, (size.width * _rasterScale).round());
+    final pxH = math.max(1, (size.height * _rasterScale).round());
+    pic.toImage(pxW, pxH).then((img) {
+      pic.dispose();
+      if (!mounted) {
+        img.dispose();
+        return;
+      }
+      setState(() {
+        _cachedImage?.dispose();
+        _cachedImage = img;
+        _rasterizing = false;
+      });
+    }).catchError((_) {
+      pic.dispose();
+      _rasterizing = false;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final useChinaPolys = widget.summary.country == 'CN' && widget.chinaFeatures.isNotEmpty;
     final visitedMap = _visitedLookup();
-
     return LayoutBuilder(
       builder: (ctx, constraints) {
         final size = Size(constraints.maxWidth, constraints.maxHeight);
         final b = _bounds();
-        _ensureBuiltAndCached(size, b, visitedMap);
-        return InteractiveViewer(
-          minScale: 1.0,
-          maxScale: 12.0,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapUp: (details) {
-              if (useChinaPolys) {
-                for (final item in _builtChina) {
-                  final hit = visitedMap[item.$1.normName];
-                  if (hit != null && item.$2.contains(details.localPosition)) {
-                    widget.onTapCity(hit.city);
-                    return;
-                  }
-                }
-              }
-              CityFootprint? best;
-              var bestDist = 26.0;
-              for (final c in widget.summary.cities) {
-                if (c.lat == 0 && c.lng == 0) continue;
-                final pos = _project(c.lat, c.lng, size, b);
-                final d = (pos - details.localPosition).distance;
-                if (d <= bestDist) {
-                  bestDist = d;
-                  best = c;
-                }
-              }
-              if (best != null) {
-                widget.onTapCity(best.city);
-              }
-            },
-            child: CustomPaint(
-              size: size,
-              painter: _FootprintMapPainter(
-                summary: widget.summary,
-                cachedPicture: _bgPicture,
-                project: (lat, lng) => _project(lat, lng, size, b),
-              ),
-            ),
+        _ensureRasterized(size, b, visitedMap);
+        return RepaintBoundary(
+          child: InteractiveViewer(
+            minScale: 1.0,
+            maxScale: 8.0,
+            panEnabled: true,
+            scaleEnabled: true,
+            child: _cachedImage == null
+                ? const Center(child: CupertinoActivityIndicator())
+                : CustomPaint(
+                    size: size,
+                    painter: _FootprintImagePainter(image: _cachedImage!),
+                  ),
           ),
         );
       },
@@ -679,73 +669,25 @@ class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
   }
 }
 
-class _FootprintMapPainter extends CustomPainter {
-  final FootprintsSummary summary;
-  final ui.Picture? cachedPicture;
-  final Offset Function(double lat, double lng) project;
+class _FootprintImagePainter extends CustomPainter {
+  final ui.Image image;
 
-  _FootprintMapPainter({
-    required this.summary,
-    required this.cachedPicture,
-    required this.project,
-  });
+  const _FootprintImagePainter({required this.image});
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (cachedPicture != null) {
-      canvas.drawPicture(cachedPicture!);
-      return;
-    }
-
-    // Non-China / Global fallback: render rounded city blocks (squares, not dots)
-    final gridPaint = Paint()
-      ..color = IOSTheme.border.withOpacity(0.3)
-      ..strokeWidth = 0.6;
-    for (var i = 1; i < 4; i++) {
-      canvas.drawLine(Offset(size.width * i / 4, 0), Offset(size.width * i / 4, size.height), gridPaint);
-      canvas.drawLine(Offset(0, size.height * i / 4), Offset(size.width, size.height * i / 4), gridPaint);
-    }
-
-    for (final c in summary.baseline) {
-      if (c.count > 0 || (c.lat == 0 && c.lng == 0)) continue;
-      final p = project(c.lat, c.lng);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(Rect.fromCenter(center: p, width: 8, height: 8), const Radius.circular(2)),
-        Paint()..color = _CityFootprintsScreenState._heatColor(0),
-      );
-    }
-
-    final visited = List<CityFootprint>.from(summary.cities)..sort((a, b) => a.count.compareTo(b.count));
-    for (final c in visited) {
-      if (c.lat == 0 && c.lng == 0) continue;
-      final p = project(c.lat, c.lng);
-      final color = _CityFootprintsScreenState._heatColor(c.level);
-      final side = 16.0 + c.level * 4.0;
-      final rect = RRect.fromRectAndRadius(
-        Rect.fromCenter(center: p, width: side, height: side),
-        const Radius.circular(4),
-      );
-      canvas.drawRRect(rect, Paint()..color = color);
-      canvas.drawRRect(
-        rect,
-        Paint()
-          ..color = CupertinoColors.white.withOpacity(0.8)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.0,
-      );
-      final tp = TextPainter(
-        text: TextSpan(
-          text: '${_CityFootprintsScreenState._normCityName(c.city)} ${c.count}',
-          style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: IOSTheme.textPrimary),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, Offset(p.dx - tp.width / 2, p.dy + side / 2 + 2));
-    }
+    final src = Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble());
+    final dst = Offset.zero & size;
+    canvas.drawImageRect(
+      image,
+      src,
+      dst,
+      Paint()..filterQuality = FilterQuality.medium,
+    );
   }
 
   @override
-  bool shouldRepaint(covariant _FootprintMapPainter oldDelegate) {
-    return oldDelegate.summary != summary || oldDelegate.cachedPicture != cachedPicture;
+  bool shouldRepaint(covariant _FootprintImagePainter oldDelegate) {
+    return oldDelegate.image != image;
   }
 }
