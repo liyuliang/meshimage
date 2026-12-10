@@ -912,6 +912,14 @@ class CountryFootprintStat {
       visitedPct: ((json['visited_pct'] ?? 0) as num).toDouble(),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'code': code,
+        'name': name,
+        'total_cities': totalCities,
+        'visited_cities': visitedCities,
+        'visited_pct': visitedPct,
+      };
 }
 
 class CityFootprint {
@@ -944,6 +952,16 @@ class CityFootprint {
       coverAssetId: (json['cover_asset_id'] ?? 0) as int,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'city': city,
+        'country': country,
+        'lat': lat,
+        'lng': lng,
+        'count': count,
+        'level': level,
+        'cover_asset_id': coverAssetId,
+      };
 }
 
 class FootprintsSummary {
@@ -988,4 +1006,16 @@ class FootprintsSummary {
           .toList(),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'country': country,
+        'country_name': countryName,
+        'total_cities': totalCities,
+        'visited_cities': visitedCities,
+        'visited_pct': visitedPct,
+        'total_photos': totalPhotos,
+        'countries': countries.map((e) => e.toJson()).toList(),
+        'cities': cities.map((e) => e.toJson()).toList(),
+        'baseline': baseline.map((e) => e.toJson()).toList(),
+      };
 }

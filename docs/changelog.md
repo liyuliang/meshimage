@@ -4,6 +4,17 @@
 
 ---
 
+## 2026-12-10（城市足迹增加本地缓存，修复双指缩放误触页面滚动）
+
+- **改动范围**：
+  - `clients/mobile/lib/services/api_client.dart`
+  - `clients/mobile/lib/screens/city_footprints_screen.dart`
+- **核心改动**：
+  - `FootprintsSummary`、`CountryFootprintStat`、`CityFootprint` 新增 `toJson()`，`CityFootprintsScreen` 使用 `SharedPreferences` 本地缓存各国家足迹数据与当前终端定位城市坐标，再次进入秒开并在弱网/离线时保留缓存展示，后台静默对比刷新；
+  - 在地图画布外层通过 `Listener` 追踪多指触控状态，触控地图期间将外层 `CustomScrollView` 切换为 `NeverScrollableScrollPhysics()`，彻底隔离外层垂直滚动对单指平移与双指缩放的抢占误触，同时避免程序化矩阵聚焦重入 `setState`。
+- **验证情况**：
+  - 已推送至 `main` 触发 CI 执行 Flutter 测试与 APK 发布。
+
 ## 2026-12-10（城市足迹默认聚焦当前终端城市，缩小地图时按三级 LOD 逐步渲染并移除下拉刷新）
 
 - **改动范围**：

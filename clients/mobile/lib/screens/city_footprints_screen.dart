@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../services/api_client.dart';
 import '../services/media_metadata.dart';
 import '../theme/ios_theme.dart';
@@ -51,6 +52,7 @@ class _CityFootprintsScreenState extends State<CityFootprintsScreen> {
   double? _deviceLng;
   String _deviceCityLabel = '';
   bool _loading = true;
+  bool _mapTouchActive = false;
   Object? _error;
 
   @override
@@ -116,7 +118,31 @@ class _CityFootprintsScreenState extends State<CityFootprintsScreen> {
     }
   }
 
+  static const String _deviceCityCacheKey = 'footprints_device_city_v1';
+
+  String _summaryCacheKey(String country) => 'footprints_summary_v1_${widget.userId}_$country';
+
   Future<void> _detectDeviceCity() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cachedRaw = prefs.getString(_deviceCityCacheKey);
+      if (cachedRaw != null && cachedRaw.isNotEmpty) {
+        final decoded = jsonDecode(cachedRaw);
+        if (decoded is Map<String, dynamic>) {
+          final lat = (decoded['lat'] as num?)?.toDouble();
+          final lng = (decoded['lng'] as num?)?.toDouble();
+          final label = (decoded['label'] ?? '').toString();
+          if (lat != null && lng != null && mounted && _deviceLat == null) {
+            setState(() {
+              _deviceLat = lat;
+              _deviceLng = lng;
+              _deviceCityLabel = label;
+            });
+          }
+        }
+      }
+    } catch (_) {}
+
     try {
       final perm = await PhotoManager.getPermissionState(
         requestOption: const PermissionRequestOption(
@@ -141,11 +167,19 @@ class _CityFootprintsScreenState extends State<CityFootprintsScreen> {
           final loc = lookupOfflineCityLocation(lat, lng);
           final clean = loc.replaceAll(RegExp(r'\s*\([^)]*\)$'), '').trim();
           final city = clean.contains('·') ? clean.split('·').last.trim() : clean;
+          final label = city.contains('°') ? '' : city;
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString(
+              _deviceCityCacheKey,
+              jsonEncode({'lat': lat, 'lng': lng, 'label': label}),
+            );
+          } catch (_) {}
           if (!mounted) return;
           setState(() {
             _deviceLat = lat;
             _deviceLng = lng;
-            _deviceCityLabel = city.contains('°') ? '' : city;
+            _deviceCityLabel = label;
           });
           return;
         }
@@ -163,17 +197,46 @@ class _CityFootprintsScreenState extends State<CityFootprintsScreen> {
 
   Future<void> _load([String? country]) async {
     final target = country ?? _selectedCountry;
+    String? cachedRaw;
+    FootprintsSummary? cachedSummary;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      cachedRaw = prefs.getString(_summaryCacheKey(target));
+      if (cachedRaw != null && cachedRaw.isNotEmpty) {
+        final decoded = jsonDecode(cachedRaw);
+        if (decoded is Map<String, dynamic>) {
+          cachedSummary = FootprintsSummary.fromJson(decoded);
+        }
+      }
+    } catch (_) {}
+
+    if (!mounted) return;
     setState(() {
       _selectedCountry = target;
-      _loading = true;
       _error = null;
+      if (cachedSummary != null) {
+        _summary = cachedSummary;
+        _loading = false;
+      } else {
+        _loading = true;
+      }
     });
+
     try {
       final res = await widget.api.getCityFootprints(userId: widget.userId, country: target);
+      final encoded = jsonEncode(res.toJson());
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_summaryCacheKey(target), encoded);
+      } catch (_) {}
       if (!mounted) return;
-      setState(() => _summary = res);
+      if (_selectedCountry == target && (encoded != cachedRaw || _summary == null)) {
+        setState(() => _summary = res);
+      }
     } catch (e) {
-      if (mounted) setState(() => _error = e);
+      if (mounted && _summary == null) {
+        setState(() => _error = e);
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -224,7 +287,9 @@ class _CityFootprintsScreenState extends State<CityFootprintsScreen> {
                     onRelogin: widget.api.onUnauthorized,
                   )
                 : CustomScrollView(
-                    physics: const BouncingScrollPhysics(),
+                    physics: _mapTouchActive
+                        ? const NeverScrollableScrollPhysics()
+                        : const BouncingScrollPhysics(),
                     slivers: [
                       if (summary != null) ...[
                         // Country selector
@@ -354,6 +419,11 @@ class _CityFootprintsScreenState extends State<CityFootprintsScreen> {
                                           chinaFeatures: _chinaFeatures,
                                           focusLat: _deviceLat,
                                           focusLng: _deviceLng,
+                                          onTouchActiveChanged: (active) {
+                                            if (_mapTouchActive != active && mounted) {
+                                              setState(() => _mapTouchActive = active);
+                                            }
+                                          },
                                         ),
                                       ),
                                     ),
@@ -486,12 +556,14 @@ class _FootprintMapCanvas extends StatefulWidget {
   final List<_CityPolygonFeature> chinaFeatures;
   final double? focusLat;
   final double? focusLng;
+  final ValueChanged<bool>? onTouchActiveChanged;
 
   const _FootprintMapCanvas({
     required this.summary,
     required this.chinaFeatures,
     this.focusLat,
     this.focusLng,
+    this.onTouchActiveChanged,
   });
 
   @override
@@ -503,6 +575,8 @@ class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
   static const double _defaultFocusScale = 4.0;
 
   final TransformationController _transformCtrl = TransformationController();
+  final Set<int> _activePointers = <int>{};
+  bool _suppressTransformNotify = false;
   Size? _cachedSize;
   String? _cachedCountry;
   bool? _cachedDark;
@@ -544,8 +618,9 @@ class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
   }
 
   void _onTransformChanged() {
+    if (_suppressTransformNotify) return;
     final nextTier = _tierForScale(_transformCtrl.value.getMaxScaleOnAxis());
-    if (nextTier != _activeTier) {
+    if (nextTier != _activeTier && mounted) {
       setState(() => _activeTier = nextTier);
     }
   }
@@ -584,10 +659,12 @@ class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
     var ty = size.height / 2 - p.dy * scale;
     tx = tx.clamp(-size.width * (scale - 1.0), 0.0);
     ty = ty.clamp(-size.height * (scale - 1.0), 0.0);
+    _suppressTransformNotify = true;
     _transformCtrl.value = Matrix4.identity()
       ..translate(tx, ty)
       ..scale(scale);
     _activeTier = _tierForScale(scale);
+    _suppressTransformNotify = false;
   }
 
   (double minLat, double maxLat, double minLng, double maxLng) _bounds() {
@@ -807,6 +884,20 @@ class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
     return null;
   }
 
+  void _handlePointerDown(PointerDownEvent e) {
+    final wasEmpty = _activePointers.isEmpty;
+    _activePointers.add(e.pointer);
+    if (wasEmpty) {
+      widget.onTouchActiveChanged?.call(true);
+    }
+  }
+
+  void _handlePointerEnd(int pointer) {
+    if (_activePointers.remove(pointer) && _activePointers.isEmpty) {
+      widget.onTouchActiveChanged?.call(false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final visitedMap = _visitedLookup();
@@ -818,19 +909,26 @@ class _FootprintMapCanvasState extends State<_FootprintMapCanvas> {
         final img = _bestAvailableImage(_activeTier);
         return Stack(
           children: [
-            RepaintBoundary(
-              child: InteractiveViewer(
-                transformationController: _transformCtrl,
-                minScale: 1.0,
-                maxScale: 8.0,
-                panEnabled: true,
-                scaleEnabled: true,
-                child: img == null
-                    ? const Center(child: CupertinoActivityIndicator())
-                    : CustomPaint(
-                        size: size,
-                        painter: _FootprintImagePainter(image: img),
-                      ),
+            Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: _handlePointerDown,
+              onPointerUp: (e) => _handlePointerEnd(e.pointer),
+              onPointerCancel: (e) => _handlePointerEnd(e.pointer),
+              child: RepaintBoundary(
+                child: InteractiveViewer(
+                  transformationController: _transformCtrl,
+                  minScale: 1.0,
+                  maxScale: 8.0,
+                  panEnabled: true,
+                  scaleEnabled: true,
+                  panAxis: PanAxis.free,
+                  child: img == null
+                      ? const Center(child: CupertinoActivityIndicator())
+                      : CustomPaint(
+                          size: size,
+                          painter: _FootprintImagePainter(image: img),
+                        ),
+                ),
               ),
             ),
             Positioned(
