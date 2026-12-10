@@ -161,8 +161,8 @@ class _CityFootprintsScreenState extends State<CityFootprintsScreen> {
       final recent = await paths.first.getAssetListPaged(page: 0, size: 12);
       for (final asset in recent) {
         final ll = await asset.latlngAsync();
-        final lat = ll.latitude;
-        final lng = ll.longitude;
+        final lat = ll?.latitude;
+        final lng = ll?.longitude;
         if (lat != null && lng != null && (lat.abs() > 0.01 || lng.abs() > 0.01)) {
           final loc = lookupOfflineCityLocation(lat, lng);
           final clean = loc.replaceAll(RegExp(r'\s*\([^)]*\)$'), '').trim();
