@@ -79,7 +79,7 @@ class OidcService {
       throw Exception(e.message ?? e.code);
     }
     if (callbackRaw == null || callbackRaw.isEmpty) {
-      throw Exception('未收到 OIDC 回调');
+      throw Exception('无回调');
     }
     final cbUri = Uri.parse(callbackRaw);
     final err = cbUri.queryParameters['error'];

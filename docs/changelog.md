@@ -4,6 +4,21 @@
 
 ---
 
+## 2026-12-10（APK 新增「新照片自动同步」持久化开关并继续精简全局按钮与提示文案）
+
+- **改动范围**：
+  - `clients/mobile/lib/services/backup_sync_service.dart`
+  - `clients/mobile/lib/screens/backup_screen.dart`
+  - `clients/mobile/lib/main.dart`
+  - `clients/mobile/lib/screens/albums_screen.dart`、`clients/mobile/lib/services/hot_update.dart`、`clients/mobile/lib/services/oidc_service.dart`
+  - `server/internal/gateway/native/ui/index.html`
+  - `clients/mobile/test/api_client_test.dart`
+- **核心改动**：
+  - 抽取 `BackupSyncService` 管理全量同步配置持久化（`autoSyncNewMedia` 与截图/文档/证件照三个过滤开关）及增量同步执行；开启「新照片自动同步」后在应用启动/登录与系统相册变更回调时自动增量同步新照片；
+  - 精简 `BackupScreen`、报错提示与管理端 `index.html` 文案。
+- **验证情况**：
+  - `make test-server` 与 `make test-web` 通过；`clients/mobile/test/api_client_test.dart` 补充 `BackupSyncService` 设置持久化单测。
+
 ## 2026-12-10（APK 全量同步增加截图/文档/证件照开关，并调用系统原生人脸识别标记人物）
 
 - **改动范围**：

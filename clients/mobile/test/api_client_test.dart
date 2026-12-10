@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:meshimage_mobile/screens/server_setup_screen.dart';
 import 'package:meshimage_mobile/services/api_client.dart';
 import 'package:meshimage_mobile/services/app_logger.dart';
+import 'package:meshimage_mobile/services/backup_sync_service.dart';
 import 'package:meshimage_mobile/services/hot_update.dart';
 import 'package:meshimage_mobile/services/media_cache.dart';
 import 'package:meshimage_mobile/services/media_metadata.dart';
@@ -1079,5 +1080,20 @@ void main() {
     expect(personAsset.hasPersonExif, true);
     expect(personAsset.matchesAlbumCategory('people'), true);
     expect(personAsset.matchesAlbumCategory('camera'), true);
+  });
+
+  test('BackupSyncService persists auto-sync and category filter settings', () async {
+    SharedPreferences.setMockInitialValues({});
+    final defaults = await BackupSyncService.instance.loadSettings();
+    expect(defaults.autoSyncNewMedia, false);
+    expect(defaults.syncScreenshots, true);
+    expect(defaults.syncDocuments, true);
+    expect(defaults.syncIdCards, true);
+
+    await BackupSyncService.instance.updateSettings(
+      defaults.copyWith(autoSyncNewMedia: true, syncScreenshots: false),
+    );
+    expect(BackupSyncService.instance.settings.autoSyncNewMedia, true);
+    expect(BackupSyncService.instance.settings.syncScreenshots, false);
   });
 }

@@ -807,7 +807,7 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
     final confirmed = await showCupertinoDialog<bool>(
       context: context,
       builder: (dlgCtx) => CupertinoAlertDialog(
-        title: Text(IOSTheme.tr('确认删除 ${ids.length} 项?', 'Delete ${ids.length} items?')),
+        title: Text(IOSTheme.tr('删除 ${ids.length} 项?', 'Delete ${ids.length}?')),
         actions: [
           CupertinoDialogAction(
             child: Text(IOSTheme.tr('取消', 'Cancel')),

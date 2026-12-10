@@ -207,7 +207,7 @@
           <div id="extStorageStatus" class="status-line"></div>
         </div>
 
-        <div id="cloudEmptyNotice" class="card hidden">暂无存储实例，点击右上角添加。</div>
+        <div id="cloudEmptyNotice" class="card hidden">暂无实例</div>
 
         <div id="cloudConsoleBody">
           <div class="subtabs">
@@ -398,7 +398,7 @@
       if (r.status === 401) {
         authToken = '';
         localStorage.removeItem('meshimage_jwt');
-        showLoginGate(d.error || '登录已过期，请重新登录');
+        showLoginGate(d.error || '登录已过期');
         throw new Error(d.error || 'HTTP 401');
       }
       if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
@@ -821,7 +821,7 @@
           authToken = '';
           localStorage.removeItem('meshimage_jwt');
           sessionStorage.setItem('meshimage_sso_tried', '1');
-          showLoginGate('无控制台权限，请前往 MyPhoto。');
+          showLoginGate('无权限，请用 MyPhoto');
           return;
         }
         hideLoginGate((me.username || 'admin') + ' (admin)');

@@ -69,7 +69,7 @@ class HotUpdateService {
     );
     final res = await _http.get(uri).timeout(const Duration(seconds: 6));
     if (res.statusCode >= 300) {
-      throw Exception('检查更新失败: HTTP ${res.statusCode}');
+      throw Exception('更新失败 (${res.statusCode})');
     }
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     final manifestJson = (data['hot_update_manifest'] as Map<String, dynamic>? ?? {});

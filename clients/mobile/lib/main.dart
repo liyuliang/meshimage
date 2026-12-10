@@ -7,6 +7,7 @@ import 'screens/server_setup_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/transfers_screen.dart';
 import 'services/api_client.dart';
+import 'services/backup_sync_service.dart';
 import 'services/oidc_service.dart';
 import 'services/transfer_manager.dart';
 import 'theme/ios_theme.dart';
@@ -130,6 +131,7 @@ class _MeshImageAppState extends State<MeshImageApp> with WidgetsBindingObserver
     });
     if (_api != null) {
       await _refreshSessionQuietly();
+      unawaited(BackupSyncService.instance.bindAndMaybeAutoSync(api: _api!, userId: _userId));
     }
   }
 
@@ -150,6 +152,7 @@ class _MeshImageAppState extends State<MeshImageApp> with WidgetsBindingObserver
       _authNotice = null;
       _api = api;
     });
+    unawaited(BackupSyncService.instance.bindAndMaybeAutoSync(api: api, userId: res.userId));
   }
 
   Future<void> _saveAndConnectOIDC(String url) async {
@@ -169,6 +172,7 @@ class _MeshImageAppState extends State<MeshImageApp> with WidgetsBindingObserver
       _authNotice = null;
       _api = api;
     });
+    unawaited(BackupSyncService.instance.bindAndMaybeAutoSync(api: api, userId: res.userId));
   }
 
   Future<void> _saveServerUrlOnly(String url) async {
