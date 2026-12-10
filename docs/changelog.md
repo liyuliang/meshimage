@@ -17,7 +17,7 @@
   - Web 端 `MyPhoto` 地点视图同步增加国家切换与城市足迹看板。
 - **验证情况**：
   - `make test-server`（含新增 `TestRouterCityFootprintsEndpoint`）与 `make test-web` 通过；
-  - 修正 `api_client_test.dart` 中 `getCityFootprints` mock 响应的 `utf-8` 响应头后重新触发 CI。
+  - 修正 `api_client_test.dart` 中 `getCityFootprints` mock 响应的 `utf-8` 响应头，并补齐 `clients/mobile/lib/main.dart` 的 `dart:async` 导入后重新触发 CI。
 
 ## 2026-12-10（APK 同步前检测非 Wi-Fi 网络并弹窗确认）
 
