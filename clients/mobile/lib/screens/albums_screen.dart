@@ -695,6 +695,7 @@ class _AlbumCategoryDetailScreen extends StatefulWidget {
   final _AlbumCategoryDef category;
   final List<MediaAsset> initialAssets;
   final Future<void> Function() onMutated;
+  final String? locationGroup;
 
   const _AlbumCategoryDetailScreen({
     required this.api,
@@ -702,6 +703,7 @@ class _AlbumCategoryDetailScreen extends StatefulWidget {
     required this.category,
     required this.initialAssets,
     required this.onMutated,
+    this.locationGroup,
   });
 
   @override
@@ -722,6 +724,31 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
     _items = List<MediaAsset>.from(widget.initialAssets);
   }
 
+  static String _cityGroupName(MediaAsset a) {
+    final loc = a.location.trim();
+    if (loc.isNotEmpty) {
+      final parts = loc
+          .split(RegExp(r'[\s·/,]+'))
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+      if (parts.isNotEmpty) return parts.last;
+      return loc;
+    }
+    if (a.hasCoordinates) {
+      return a.displayLocation;
+    }
+    return IOSTheme.tr('未知地点', 'Unknown');
+  }
+
+  List<MediaAsset> _filterForScreen(List<MediaAsset> all) {
+    final matched = all.where((a) => a.matchesAlbumCategory(widget.category.key));
+    if (widget.locationGroup != null) {
+      return matched.where((a) => _cityGroupName(a) == widget.locationGroup).toList();
+    }
+    return matched.toList();
+  }
+
   Future<void> _refresh() async {
     setState(() {
       _loading = true;
@@ -735,7 +762,7 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
       });
       if (!mounted) return;
       setState(() {
-        _items = all.where((a) => a.matchesAlbumCategory(widget.category.key)).toList();
+        _items = _filterForScreen(all);
         _refreshRevision++;
       });
       await widget.onMutated();
@@ -847,27 +874,37 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
 
   @override
   Widget build(BuildContext context) {
-    final isLocationCategory = widget.category.key == 'location';
+    final isLocationHub = widget.category.key == 'location' && widget.locationGroup == null;
     final groups = <String, List<MediaAsset>>{};
     for (final a in _items) {
-      final key = isLocationCategory
-          ? (a.displayLocation.isNotEmpty ? a.displayLocation : IOSTheme.tr('未知地点', 'Unspecified Place'))
-          : _dateLabel(a);
+      final key = isLocationHub ? _cityGroupName(a) : _dateLabel(a);
       groups.putIfAbsent(key, () => []).add(a);
     }
+    final locationEntries = groups.entries.toList()
+      ..sort((a, b) {
+        final unknownLabel = IOSTheme.tr('未知地点', 'Unknown');
+        if (a.key == unknownLabel && b.key != unknownLabel) return 1;
+        if (b.key == unknownLabel && a.key != unknownLabel) return -1;
+        return b.value.length.compareTo(a.value.length);
+      });
     final orderedAll = [for (final g in groups.values) ...g];
     final allSel = _items.isNotEmpty && _items.every((a) => _selectedIds.contains(a.id));
+    final navTitle = widget.locationGroup != null
+        ? '${widget.locationGroup} (${_items.length})'
+        : isLocationHub
+            ? '${widget.category.title} (${locationEntries.length})'
+            : '${widget.category.title} (${_items.length})';
 
     return CupertinoPageScaffold(
       backgroundColor: IOSTheme.bgBase,
       navigationBar: CupertinoNavigationBar(
         backgroundColor: IOSTheme.barBackground,
         border: Border(bottom: BorderSide(color: IOSTheme.border, width: 0.6)),
-        middle: Text('${widget.category.title} (${_items.length})', style: TextStyle(color: IOSTheme.textPrimary)),
+        middle: Text(navTitle, style: TextStyle(color: IOSTheme.textPrimary)),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (_items.isNotEmpty)
+            if (_items.isNotEmpty && !isLocationHub)
               CupertinoButton(
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 minSize: 28,
@@ -927,62 +964,153 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
                               onRelogin: widget.api.onUnauthorized,
                             ),
                           ),
-                        for (final entry in groups.entries) ...[
-                          SliverToBoxAdapter(
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: _selectMode ? () => _toggleGroup(entry.value) : null,
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
-                                child: Row(
-                                  children: [
-                                    if (_selectMode)
-                                      Builder(builder: (_) {
-                                        final allIn = entry.value.isNotEmpty &&
-                                            entry.value.every((a) => _selectedIds.contains(a.id));
-                                        return Container(
-                                          width: 18,
-                                          height: 18,
-                                          margin: const EdgeInsets.only(right: 8),
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: allIn ? IOSTheme.accentBlue : CupertinoColors.transparent,
-                                            border: Border.all(
-                                              color: allIn ? IOSTheme.accentBlue : IOSTheme.borderStrong,
-                                              width: 1.5,
+                        if (isLocationHub)
+                          SliverPadding(
+                            padding: const EdgeInsets.all(14),
+                            sliver: SliverGrid(
+                              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 2,
+                                mainAxisSpacing: 12,
+                                crossAxisSpacing: 12,
+                                childAspectRatio: 0.86,
+                              ),
+                              delegate: SliverChildBuilderDelegate(
+                                (ctx, idx) {
+                                  final entry = locationEntries[idx];
+                                  final cover = entry.value.first;
+                                  return GestureDetector(
+                                    onTap: () {
+                                      Navigator.of(context).push(
+                                        CupertinoPageRoute(
+                                          builder: (_) => _AlbumCategoryDetailScreen(
+                                            api: widget.api,
+                                            userId: widget.userId,
+                                            category: widget.category,
+                                            initialAssets: entry.value,
+                                            onMutated: widget.onMutated,
+                                            locationGroup: entry.key,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        color: IOSTheme.bgPanel,
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(color: IOSTheme.border, width: 0.7),
+                                      ),
+                                      clipBehavior: Clip.antiAlias,
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                                        children: [
+                                          Expanded(
+                                            child: Stack(
+                                              fit: StackFit.expand,
+                                              children: [
+                                                CachedMediaImage(
+                                                  cacheKey: cover.thumbCacheKey(widget.api.baseUrl, variant: 'thumb_md'),
+                                                  url: widget.api.mediaUrl(cover.id, variant: 'thumb_md'),
+                                                  headers: widget.api.authHeaders(),
+                                                  fit: BoxFit.cover,
+                                                  refreshRevision: _refreshRevision,
+                                                ),
+                                                Positioned(
+                                                  top: 8,
+                                                  right: 8,
+                                                  child: Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                                    decoration: BoxDecoration(
+                                                      color: const Color(0xAA000000),
+                                                      borderRadius: BorderRadius.circular(999),
+                                                    ),
+                                                    child: Text(
+                                                      '${entry.value.length}',
+                                                      style: const TextStyle(color: CupertinoColors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                           ),
-                                          child: allIn
-                                              ? const Icon(CupertinoIcons.check_mark, size: 11, color: CupertinoColors.white)
-                                              : null,
-                                        );
-                                      }),
-                                    if (isLocationCategory) ...[
-                                      const Icon(CupertinoIcons.location_solid, size: 14, color: IOSTheme.archiveAmber),
-                                      const SizedBox(width: 6),
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                            child: Row(
+                                              children: [
+                                                const Icon(CupertinoIcons.location_solid, size: 13, color: IOSTheme.archiveAmber),
+                                                const SizedBox(width: 5),
+                                                Expanded(
+                                                  child: Text(
+                                                    entry.key,
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: IOSTheme.textPrimary),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                },
+                                childCount: locationEntries.length,
+                              ),
+                            ),
+                          )
+                        else
+                          for (final entry in groups.entries) ...[
+                            SliverToBoxAdapter(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: _selectMode ? () => _toggleGroup(entry.value) : null,
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+                                  child: Row(
+                                    children: [
+                                      if (_selectMode)
+                                        Builder(builder: (_) {
+                                          final allIn = entry.value.isNotEmpty &&
+                                              entry.value.every((a) => _selectedIds.contains(a.id));
+                                          return Container(
+                                            width: 18,
+                                            height: 18,
+                                            margin: const EdgeInsets.only(right: 8),
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: allIn ? IOSTheme.accentBlue : CupertinoColors.transparent,
+                                              border: Border.all(
+                                                color: allIn ? IOSTheme.accentBlue : IOSTheme.borderStrong,
+                                                width: 1.5,
+                                              ),
+                                            ),
+                                            child: allIn
+                                                ? const Icon(CupertinoIcons.check_mark, size: 11, color: CupertinoColors.white)
+                                                : null,
+                                          );
+                                        }),
+                                      Expanded(
+                                        child: Text(
+                                          entry.key,
+                                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
+                                        ),
+                                      ),
+                                      Text(
+                                        _selectMode
+                                            ? '${entry.value.where((a) => _selectedIds.contains(a.id)).length}/${entry.value.length}'
+                                            : '${entry.value.length}',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: _selectMode ? IOSTheme.accentBlue : IOSTheme.textFaint,
+                                        ),
+                                      ),
                                     ],
-                                    Expanded(
-                                      child: Text(
-                                        entry.key,
-                                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: IOSTheme.textPrimary),
-                                      ),
-                                    ),
-                                    Text(
-                                      _selectMode
-                                          ? '${entry.value.where((a) => _selectedIds.contains(a.id)).length}/${entry.value.length}'
-                                          : '${entry.value.length}',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: _selectMode ? IOSTheme.accentBlue : IOSTheme.textFaint,
-                                      ),
-                                    ),
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          _buildGridSliver(entry.value, orderedAll),
-                        ],
+                            _buildGridSliver(entry.value, orderedAll),
+                          ],
                         const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
                       ],
                     ),

@@ -524,6 +524,32 @@ class _GalleryScreenState extends State<GalleryScreen> {
     }
   }
 
+  Future<void> _downloadSection(_TimelineSection sec) async {
+    if (sec.assets.isEmpty) return;
+    final confirmed = await showCupertinoDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => CupertinoAlertDialog(
+        title: Text(IOSTheme.tr('下载 ${sec.label}', 'Download ${sec.label}')),
+        content: Text(IOSTheme.tr('共 ${sec.assets.length} 项', '${sec.assets.length} item(s)')),
+        actions: [
+          CupertinoDialogAction(
+            child: Text(IOSTheme.tr('取消', 'Cancel')),
+            onPressed: () => Navigator.of(dlgCtx).pop(false),
+          ),
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            child: Text(IOSTheme.tr('下载', 'Download')),
+            onPressed: () => Navigator.of(dlgCtx).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    for (final a in sec.assets) {
+      await TransferManager.instance.enqueueDownload(api: widget.api, asset: a);
+    }
+  }
+
   void _showTileMenu(MediaAsset asset) {
     showCupertinoModalPopup(
       context: context,
@@ -896,15 +922,37 @@ class _GalleryScreenState extends State<GalleryScreen> {
                                             ),
                                           ],
                                         ),
-                                        Text(
-                                          _selectMode
-                                              ? '${sec.assets.where((a) => _selectedIds.contains(a.id)).length}/${sec.assets.length}'
-                                              : '${sec.assets.length}',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: _selectMode ? IOSTheme.accentBlue : IOSTheme.textFaint,
-                                            fontWeight: _selectMode ? FontWeight.w600 : FontWeight.w400,
-                                          ),
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if ((_scale == 'year' || _scale == 'month') && !_selectMode)
+                                              CupertinoButton(
+                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                                minSize: 22,
+                                                onPressed: () => _downloadSection(sec),
+                                                child: Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    const Icon(CupertinoIcons.arrow_down_to_line, size: 13, color: IOSTheme.accentBlue),
+                                                    const SizedBox(width: 3),
+                                                    Text(
+                                                      IOSTheme.tr('下载', 'Save'),
+                                                      style: const TextStyle(fontSize: 12, color: IOSTheme.accentBlue, fontWeight: FontWeight.w600),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            Text(
+                                              _selectMode
+                                                  ? '${sec.assets.where((a) => _selectedIds.contains(a.id)).length}/${sec.assets.length}'
+                                                  : '${sec.assets.length}',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: _selectMode ? IOSTheme.accentBlue : IOSTheme.textFaint,
+                                                fontWeight: _selectMode ? FontWeight.w600 : FontWeight.w400,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ],
                                     ),
