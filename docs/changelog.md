@@ -4,6 +4,20 @@
 
 ---
 
+## 2026-12-10（修复 Android 10+ 媒体位置权限与 MediaStore.setRequireOriginal GPS 读取）
+
+- **改动范围**：
+  - `clients/mobile/android/app/src/main/kotlin/com/example/meshimage_mobile/MainActivity.kt`
+  - `clients/mobile/lib/services/media_metadata.dart`
+  - `clients/mobile/lib/screens/local_picker_screen.dart`
+  - `clients/mobile/lib/services/backup_sync_service.dart`
+- **核心改动**：
+  - 在 Android 原生侧新增 `ensureMediaLocationPermission`（显式检查并申请 `ACCESS_MEDIA_LOCATION` 权限）与 `readOriginalMediaLocation`（通过 `MediaStore.setRequireOriginal` + `ExifInterface` / `MediaMetadataRetriever` 读取未脱敏的原始 GPS 经纬度）；
+  - `resolveAssetMetadata` 在纯 Dart EXIF 与 `latlngAsync()` 未取到坐标时自动回退原生 `readOriginalMediaLocation`；
+  - 在上传链路记录 `GEO` 精简日志到 `AppLogger`，便于后续日志排查。
+- **验证情况**：
+  - 已推送至 `main` 触发 CI 执行 Flutter 测试与 APK 构建发布。
+
 ## 2026-12-10（仅图片视频列表保留下拉刷新、足迹默认全览、传输一键续传、截屏人物与文档卡证识别增强）
 
 - **改动范围**：

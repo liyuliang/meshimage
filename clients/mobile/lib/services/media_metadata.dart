@@ -208,17 +208,32 @@ Future<ExtractedMediaMetadata> resolveAssetMetadata(AssetEntity entity, Uint8Lis
     durationMs = entity.duration * 1000;
   }
 
-  // 4. Location GPS: embedded EXIF/MP4/HEIC GPS -> fallback PhotoManager latlngAsync()
+  // 4. Location GPS: embedded EXIF/MP4/HEIC GPS -> fallback PhotoManager latlngAsync() -> native MediaStore.setRequireOriginal
   var lat = parsed.latitude;
   var lng = parsed.longitude;
   if (lat == null || lng == null) {
     try {
+      await ensureOsMediaLocationPermission();
       final ll = await entity.latlngAsync();
       final lt = ll?.latitude ?? 0.0;
       final lg = ll?.longitude ?? 0.0;
       if (lt.abs() > 0.0001 || lg.abs() > 0.0001) {
         lat = lt;
         lng = lg;
+      }
+    } catch (_) {}
+  }
+  if (lat == null || lng == null) {
+    try {
+      final orig = await entity.originFile;
+      final nativeLoc = await readOsOriginalMediaLocation(
+        mediaId: entity.id,
+        isVideo: isVideo,
+        path: orig?.path ?? '',
+      );
+      if (nativeLoc != null) {
+        lat = nativeLoc.$1;
+        lng = nativeLoc.$2;
       }
     } catch (_) {}
   }
@@ -388,6 +403,41 @@ Future<String> analyzeOsImageContent({String localPath = '', Uint8List? bytes}) 
   } catch (_) {
     return '';
   }
+}
+
+bool _mediaLocPermChecked = false;
+
+Future<bool> ensureOsMediaLocationPermission() async {
+  if (!Platform.isAndroid) return true;
+  if (_mediaLocPermChecked) return true;
+  try {
+    final granted = await _osFaceChannel.invokeMethod<bool>('ensureMediaLocationPermission') ?? false;
+    if (granted) _mediaLocPermChecked = true;
+    return granted;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<(double, double)?> readOsOriginalMediaLocation({
+  required String mediaId,
+  required bool isVideo,
+  String path = '',
+}) async {
+  if (!Platform.isAndroid) return null;
+  try {
+    final res = await _osFaceChannel.invokeMapMethod<String, dynamic>('readOriginalMediaLocation', {
+      'mediaId': mediaId,
+      'isVideo': isVideo,
+      'path': path,
+    });
+    final lat = (res?['lat'] as num?)?.toDouble();
+    final lng = (res?['lng'] as num?)?.toDouble();
+    if (lat != null && lng != null && (lat.abs() > 0.0001 || lng.abs() > 0.0001)) {
+      return (lat, lng);
+    }
+  } catch (_) {}
+  return null;
 }
 
 /// Evaluates whether an asset should be included during full-sync given user toggles.

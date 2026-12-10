@@ -1,11 +1,13 @@
 package com.example.meshimage_mobile
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Dialog
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -33,6 +35,8 @@ import android.webkit.WebViewClient
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import io.flutter.embedding.android.FlutterActivity
@@ -53,6 +57,75 @@ class MainActivity : FlutterActivity() {
     private var pendingOidcResult: MethodChannel.Result? = null
     private var oidcChannel: MethodChannel? = null
     private var oidcDialog: Dialog? = null
+    private var pendingMediaLocationResult: MethodChannel.Result? = null
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 9001) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pendingMediaLocationResult?.success(granted)
+            pendingMediaLocationResult = null
+        }
+    }
+
+    private fun hasMediaLocationPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_MEDIA_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun readOriginalMediaLocation(mediaId: String, isVideo: Boolean, path: String): Map<String, Any?> {
+        val hasPerm = hasMediaLocationPermission()
+        val numId = mediaId.toLongOrNull()
+        if (numId != null) {
+            try {
+                val baseUri = if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                val uri = ContentUris.withAppendedId(baseUri, numId)
+                val targetUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.setRequireOriginal(uri)
+                } else {
+                    uri
+                }
+                if (!isVideo) {
+                    contentResolver.openInputStream(targetUri)?.use { input ->
+                        val exif = ExifInterface(input)
+                        val ll = exif.latLong
+                        if (ll != null && (kotlin.math.abs(ll[0]) > 0.0001 || kotlin.math.abs(ll[1]) > 0.0001)) {
+                            return mapOf("lat" to ll[0], "lng" to ll[1], "hasPerm" to hasPerm, "source" to "mediastore_original")
+                        }
+                    }
+                } else {
+                    val mmr = MediaMetadataRetriever()
+                    try {
+                        mmr.setDataSource(this, targetUri)
+                        val loc = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)
+                        if (!loc.isNullOrBlank()) {
+                            val m = Regex("([+-]\\d+(?:\\.\\d+)?)([+-]\\d+(?:\\.\\d+)?)").find(loc)
+                            if (m != null) {
+                                val lat = m.groupValues[1].toDoubleOrNull()
+                                val lng = m.groupValues[2].toDoubleOrNull()
+                                if (lat != null && lng != null && (kotlin.math.abs(lat) > 0.0001 || kotlin.math.abs(lng) > 0.0001)) {
+                                    return mapOf("lat" to lat, "lng" to lng, "hasPerm" to hasPerm, "source" to "video_original")
+                                }
+                            }
+                        }
+                    } finally {
+                        try { mmr.release() } catch (_: Exception) {}
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        if (path.isNotEmpty() && File(path).exists() && !isVideo) {
+            try {
+                val exif = ExifInterface(path)
+                val ll = exif.latLong
+                if (ll != null && (kotlin.math.abs(ll[0]) > 0.0001 || kotlin.math.abs(ll[1]) > 0.0001)) {
+                    return mapOf("lat" to ll[0], "lng" to ll[1], "hasPerm" to hasPerm, "source" to "file_exif")
+                }
+            } catch (_: Exception) {}
+        }
+        return mapOf("lat" to null, "lng" to null, "hasPerm" to hasPerm, "source" to "none")
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -857,6 +930,26 @@ class MainActivity : FlutterActivity() {
                     Thread {
                         val analysis = analyzeImageContent(path, bytes)
                         mainHandler.post { result.success(analysis) }
+                    }.start()
+                }
+                "ensureMediaLocationPermission" -> {
+                    if (hasMediaLocationPermission()) {
+                        result.success(true)
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        pendingMediaLocationResult?.success(false)
+                        pendingMediaLocationResult = result
+                        ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.ACCESS_MEDIA_LOCATION), 9001)
+                    } else {
+                        result.success(true)
+                    }
+                }
+                "readOriginalMediaLocation" -> {
+                    val mediaId = call.argument<String>("mediaId") ?: ""
+                    val isVideo = call.argument<Boolean>("isVideo") ?: false
+                    val path = call.argument<String>("path") ?: ""
+                    Thread {
+                        val info = readOriginalMediaLocation(mediaId, isVideo, path)
+                        mainHandler.post { result.success(info) }
                     }.start()
                 }
                 "isWifiConnected" -> {

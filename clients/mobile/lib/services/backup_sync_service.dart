@@ -197,6 +197,7 @@ class BackupSyncService {
           ),
         ),
       );
+      await ensureOsMediaLocationPermission();
       if (!perm.hasAccess) {
         report(IOSTheme.tr('需要相册权限', 'Permission needed'));
         return;

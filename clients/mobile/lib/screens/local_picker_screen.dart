@@ -3,6 +3,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:photo_manager/photo_manager.dart';
 import '../services/api_client.dart';
+import '../services/app_logger.dart';
 import '../services/backup_sync_service.dart';
 import '../services/local_thumb_helper.dart';
 import '../services/media_metadata.dart';
@@ -41,6 +42,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
   final Map<String, Uint8List?> _thumbCache = {};
   bool _loading = true;
   bool _uploading = false;
+  bool _mediaLocPermHint = false;
   String? _status;
 
   @override
@@ -100,6 +102,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
           ),
         ),
       );
+      _mediaLocPermHint = await ensureOsMediaLocationPermission();
       if (!perm.hasAccess) {
         setState(() {
           _permissionDenied = true;
@@ -327,6 +330,11 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
         _cloudHashes.add(hash);
         queued++;
         final meta = await resolveAssetMetadata(item, bytes);
+        if (meta.latitude == null || meta.longitude == null) {
+          AppLogger.instance.info('GEO', 'no_gps file=${item.title ?? item.id} id=${item.id} rel=${item.relativePath ?? ''} perm=$_mediaLocPermHint');
+        } else {
+          AppLogger.instance.info('GEO', 'ok file=${item.title ?? item.id} lat=${meta.latitude!.toStringAsFixed(4)} lng=${meta.longitude!.toStringAsFixed(4)} loc=${meta.location}');
+        }
         final motionVideo = meta.isLivePhoto ? extractMotionVideoBytes(bytes) : null;
         final thumbs = await extractLocalThumbnails(item);
         final fname = item.title ?? (item.type == AssetType.video ? 'video_${item.id}.mp4' : 'photo_${item.id}.jpg');
