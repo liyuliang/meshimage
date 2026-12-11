@@ -247,7 +247,12 @@ class MediaAsset {
   }
 
   String get displayLocation {
-    if (location.trim().isNotEmpty) return location.trim();
+    final loc = location.trim();
+    if (hasCoordinates && (loc.isEmpty || (loc.contains('°') && !loc.contains('·')))) {
+      final resolved = lookupOfflineCityLocation(latitude!, longitude!);
+      if (resolved.isNotEmpty) return resolved;
+    }
+    if (loc.isNotEmpty) return loc;
     if (hasCoordinates) {
       return formatCoordinates(latitude!, longitude!);
     }

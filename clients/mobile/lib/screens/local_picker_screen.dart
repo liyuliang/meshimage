@@ -10,6 +10,7 @@ import '../services/local_thumb_helper.dart';
 import '../services/media_metadata.dart';
 import '../services/transfer_manager.dart';
 import '../theme/ios_theme.dart';
+import '../widgets/fast_draggable_scrollbar.dart';
 
 class LocalPickerScreen extends StatefulWidget {
   final MeshImageApiClient api;
@@ -882,9 +883,17 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
                   ? const Center(child: CupertinoActivityIndicator())
                   : _items.isEmpty
                       ? Center(child: Text(IOSTheme.tr('暂无媒体', 'No media'), style: TextStyle(color: IOSTheme.textDim)))
-                      : CustomScrollView(
+                      : FastDraggableScrollbar(
                           controller: _scrollCtrl,
-                          slivers: [
+                          labelBuilder: (frac) {
+                            if (_items.isEmpty) return '';
+                            final idx = (frac * (_items.length - 1)).round().clamp(0, _items.length - 1);
+                            final dt = _items[idx].createDateTime;
+                            return '${dt.year}-${dt.month.toString().padLeft(2, '0')}';
+                          },
+                          child: CustomScrollView(
+                            controller: _scrollCtrl,
+                            slivers: [
                             for (final sec in _groupedDateSections()) ...[
                               SliverToBoxAdapter(
                                 child: GestureDetector(
@@ -1039,6 +1048,7 @@ class _LocalPickerScreenState extends State<LocalPickerScreen> {
                             const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
                           ],
                         ),
+                      ),
             ),
           ],
         ),

@@ -4,6 +4,20 @@
 
 ---
 
+## 2026-12-11（扩充海外旅行城市库修复原始坐标分组、全部照片列表支持右侧直接拖动快速滚动）
+
+- **改动范围**：
+  - `clients/mobile/lib/services/media_metadata.dart`
+  - `clients/mobile/lib/services/api_client.dart`
+  - `clients/mobile/lib/widgets/fast_draggable_scrollbar.dart`
+  - `clients/mobile/lib/screens/albums_screen.dart`
+  - `clients/mobile/lib/screens/local_picker_screen.dart`
+- **核心改动**：
+  - **地点原始坐标修复**：`_offlineCities` 补充东南亚/日韩/欧美常见旅行城市（含泰国普吉岛、曼谷、清迈等），`MediaAsset.displayLocation` 与 `AlbumsScreen._cityGroupName` 对仅有原始坐标的已上传记录在展示与分组时自动重解析城市名，兜底统一归为「其他地点」而非截取经度字符串；
+  - **全照片列表右侧拖动滚动**：新增通用组件 `FastDraggableScrollbar`，接入相册详情列表（`_AlbumCategoryDetailScreen`）与本地上传选图列表（`LocalPickerScreen`），配合图库首页原有时间轴，实现全部照片列表均可直接拖动右侧滚动条快速移动并显示当前年月浮窗。
+- **验证情况**：
+  - 已推送至 `main` 触发 CI 执行 Flutter 测试与 APK 构建发布。
+
 ## 2026-12-10（离线城市定位库扩容、全量备份断点续传、选图年份快跳、人物防建筑误判、边缘手势退出确认与列表缓存）
 
 - **改动范围**：

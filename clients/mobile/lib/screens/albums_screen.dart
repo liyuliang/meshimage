@@ -6,6 +6,7 @@ import '../services/video_thumb_service.dart';
 import '../theme/ios_theme.dart';
 import '../widgets/asset_metadata_sheet.dart';
 import '../widgets/cached_media_image.dart';
+import '../widgets/fast_draggable_scrollbar.dart';
 import '../widgets/sync_error_view.dart';
 import 'asset_viewer_screen.dart';
 import 'city_footprints_screen.dart';
@@ -734,6 +735,7 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
   Object? _error;
   bool _selectMode = false;
   final Set<int> _selectedIds = {};
+  final ScrollController _scrollCtrl = ScrollController();
 
   @override
   void initState() {
@@ -741,9 +743,16 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
     _items = List<MediaAsset>.from(widget.initialAssets);
   }
 
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
   static String _cityGroupName(MediaAsset a) {
-    final rawLoc = a.location.trim().replaceAll(RegExp(r'\s*\([^)]*\)$'), '').trim();
-    if (rawLoc.isNotEmpty) {
+    final locText = a.displayLocation.trim();
+    final rawLoc = locText.replaceAll(RegExp(r'\s*\([^)]*\)$'), '').trim();
+    if (rawLoc.isNotEmpty && !rawLoc.contains('°')) {
       final parts = rawLoc
           .split(RegExp(r'[\s·/,]+'))
           .map((s) => s.trim())
@@ -753,7 +762,7 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
       return rawLoc;
     }
     if (a.hasCoordinates) {
-      return a.displayLocation;
+      return IOSTheme.tr('其他地点', 'Other Places');
     }
     return IOSTheme.tr('未知地点', 'Unknown');
   }
@@ -976,8 +985,17 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
                         ],
                       ),
                     )
-                  : CustomScrollView(
-                      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+                  : FastDraggableScrollbar(
+                      controller: _scrollCtrl,
+                      labelBuilder: (frac) {
+                        if (_items.isEmpty) return '';
+                        final idx = (frac * (_items.length - 1)).round().clamp(0, _items.length - 1);
+                        final dt = _items[idx].displayTime;
+                        return '${dt.year}-${dt.month.toString().padLeft(2, '0')}';
+                      },
+                      child: CustomScrollView(
+                        controller: _scrollCtrl,
+                        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
                       slivers: [
                         CupertinoSliverRefreshControl(onRefresh: _refresh),
                         if (_error != null)
@@ -1204,6 +1222,7 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
                         const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
                       ],
                     ),
+                  ),
             ),
             if (_selectMode)
               Container(
