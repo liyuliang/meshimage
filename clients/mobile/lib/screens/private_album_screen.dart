@@ -430,8 +430,8 @@ class _PrivateAlbumScreenState extends State<PrivateAlbumScreen> {
                                       fit: StackFit.expand,
                                       children: [
                                         CachedMediaImage(
-                                          url: widget.api.thumbnailUrl(asset.id, variant: 'thumb_sm'),
-                                          headers: widget.api.authHeaders,
+                                          url: widget.api.mediaUrl(asset.id, variant: 'thumb_sm'),
+                                          headers: widget.api.authHeaders(),
                                           cacheKey: asset.thumbCacheKey(widget.api.baseUrl, variant: 'thumb_sm'),
                                           fit: BoxFit.cover,
                                           errorBuilder: (_) => Container(color: IOSTheme.bgElev),
