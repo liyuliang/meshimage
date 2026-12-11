@@ -291,7 +291,7 @@ class _PrivateAlbumScreenState extends State<PrivateAlbumScreen> {
 
   Future<void> _deleteSelected() async {
     if (_selectedIds.isEmpty) return;
-    await widget.api.batchDelete(_selectedIds.toList());
+    await widget.api.deleteAssets(actorId: widget.userId, assetIds: _selectedIds.toList());
     if (!mounted) return;
     setState(() {
       _items.removeWhere((a) => _selectedIds.contains(a.id));
@@ -334,7 +334,7 @@ class _PrivateAlbumScreenState extends State<PrivateAlbumScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 4),
               minSize: 28,
               onPressed: () => PrivateAlbumHelper.promptSetPin(context, widget.api, requireOldPin: true),
-              child: const Icon(CupertinoIcons.key, size: 18),
+              child: const Icon(CupertinoIcons.lock_rotation, size: 18),
             ),
             CupertinoButton(
               padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -410,20 +410,21 @@ class _PrivateAlbumScreenState extends State<PrivateAlbumScreen> {
                                         });
                                         return;
                                       }
-                                      Navigator.of(context).push(
-                                        CupertinoPageRoute(
-                                          builder: (_) => AssetViewerScreen(
-                                            api: widget.api,
-                                            assets: _items,
-                                            initialIndex: idx,
-                                            onDeleted: (deletedId) async {
-                                              if (!mounted) return;
-                                              setState(() => _items.removeWhere((e) => e.id == deletedId));
-                                              await widget.onMutated();
-                                            },
-                                          ),
-                                        ),
-                                      );
+                                      Navigator.of(context)
+                                          .push(
+                                            CupertinoPageRoute(
+                                              builder: (_) => AssetViewerScreen(
+                                                api: widget.api,
+                                                userId: widget.userId,
+                                                asset: asset,
+                                                assets: _items,
+                                                initialIndex: idx,
+                                              ),
+                                            ),
+                                          )
+                                          .then((_) {
+                                            if (mounted) _load();
+                                          });
                                     },
                                     child: Stack(
                                       fit: StackFit.expand,
@@ -433,7 +434,6 @@ class _PrivateAlbumScreenState extends State<PrivateAlbumScreen> {
                                           headers: widget.api.authHeaders,
                                           cacheKey: asset.thumbCacheKey(widget.api.baseUrl, variant: 'thumb_sm'),
                                           fit: BoxFit.cover,
-                                          placeholder: Container(color: IOSTheme.bgElev),
                                           errorBuilder: (_) => Container(color: IOSTheme.bgElev),
                                         ),
                                         if (_selectMode)
