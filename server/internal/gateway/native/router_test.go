@@ -1555,3 +1555,122 @@ func TestRouterCityFootprintsEndpoint(t *testing.T) {
 		t.Fatalf("unexpected JP footprints: %+v", jpOut)
 	}
 }
+
+func TestRouterPrivateAlbumFlow(t *testing.T) {
+	appSvc := album.NewService()
+	_, alice, _ := appSvc.EnsureInitialAdmin("alice-priv", "pass-priv", album.DefaultUserQuotaBytes)
+	r := NewRouterWithOptions(RouterOptions{
+		App:         appSvc,
+		RequireAuth: true,
+	})
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+
+	// Login
+	loginBody, _ := json.Marshal(map[string]any{"username": "alice-priv", "password": "pass-priv"})
+	lResp, err := http.Post(srv.URL+"/app/v1/auth/login", "application/json", bytes.NewReader(loginBody))
+	if err != nil || lResp.StatusCode != http.StatusOK {
+		t.Fatalf("login failed: err=%v resp=%v", err, lResp)
+	}
+	var lOut struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(lResp.Body).Decode(&lOut)
+	_ = lResp.Body.Close()
+
+	authDo := func(method, path string, payload any, privTok string) (*http.Response, error) {
+		var body io.Reader
+		if payload != nil {
+			b, _ := json.Marshal(payload)
+			body = bytes.NewReader(b)
+		}
+		req, _ := http.NewRequest(method, srv.URL+path, body)
+		req.Header.Set("Authorization", "Bearer "+lOut.Token)
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if privTok != "" {
+			req.Header.Set("X-Private-Token", privTok)
+		}
+		return http.DefaultClient.Do(req)
+	}
+
+	// Commit one asset
+	cResp, err := authDo(http.MethodPost, "/app/v1/backup/commit", map[string]any{
+		"owner_id":            alice.ID,
+		"media_type":          "photo",
+		"mime_type":           "image/jpeg",
+		"original_filename":   "secret.jpg",
+		"primary_object_hash": "hash-priv-1",
+		"size_bytes":          512,
+	}, "")
+	if err != nil || cResp.StatusCode != http.StatusCreated {
+		t.Fatalf("commit failed: err=%v resp=%v", err, cResp)
+	}
+	var committed album.MediaAsset
+	_ = json.NewDecoder(cResp.Body).Decode(&committed)
+	_ = cResp.Body.Close()
+
+	// Set private PIN
+	pResp, err := authDo(http.MethodPost, "/app/v1/albums/private/pin", map[string]any{"pin": "2468"}, "")
+	if err != nil || pResp.StatusCode != http.StatusOK {
+		t.Fatalf("set pin failed: err=%v resp=%v", err, pResp)
+	}
+	_ = pResp.Body.Close()
+
+	// Move asset into private album
+	mResp, err := authDo(http.MethodPost, "/app/v1/albums/private/assets", map[string]any{
+		"asset_ids":  []int64{committed.ID},
+		"is_private": true,
+	}, "")
+	if err != nil || mResp.StatusCode != http.StatusOK {
+		t.Fatalf("move private failed: err=%v resp=%v", err, mResp)
+	}
+	_ = mResp.Body.Close()
+
+	// Normal sync must exclude private asset
+	sResp, _ := authDo(http.MethodGet, fmt.Sprintf("/app/v1/albums/sync?user_id=%d", alice.ID), nil, "")
+	var sOut struct {
+		Assets []album.MediaAsset `json:"assets"`
+	}
+	_ = json.NewDecoder(sResp.Body).Decode(&sOut)
+	_ = sResp.Body.Close()
+	if len(sOut.Assets) != 0 {
+		t.Fatalf("expected 0 public assets after moving to private, got %d", len(sOut.Assets))
+	}
+
+	// Private assets without token must return 403
+	noTokResp, _ := authDo(http.MethodGet, "/app/v1/albums/private/assets", nil, "")
+	_ = noTokResp.Body.Close()
+	if noTokResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 without private token, got %d", noTokResp.StatusCode)
+	}
+
+	// Wrong PIN must return 403
+	badUnlock, _ := authDo(http.MethodPost, "/app/v1/albums/private/unlock", map[string]any{"pin": "0000"}, "")
+	_ = badUnlock.Body.Close()
+	if badUnlock.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for wrong pin, got %d", badUnlock.StatusCode)
+	}
+
+	// Correct PIN unlocks and lists the private asset
+	okUnlock, _ := authDo(http.MethodPost, "/app/v1/albums/private/unlock", map[string]any{"pin": "2468"}, "")
+	var uOut struct {
+		PrivateToken string `json:"private_token"`
+	}
+	_ = json.NewDecoder(okUnlock.Body).Decode(&uOut)
+	_ = okUnlock.Body.Close()
+	if okUnlock.StatusCode != http.StatusOK || uOut.PrivateToken == "" {
+		t.Fatalf("unlock failed: status=%d token=%q", okUnlock.StatusCode, uOut.PrivateToken)
+	}
+
+	listResp, _ := authDo(http.MethodGet, "/app/v1/albums/private/assets", nil, uOut.PrivateToken)
+	var listOut struct {
+		Assets []album.MediaAsset `json:"assets"`
+	}
+	_ = json.NewDecoder(listResp.Body).Decode(&listOut)
+	_ = listResp.Body.Close()
+	if listResp.StatusCode != http.StatusOK || len(listOut.Assets) != 1 || listOut.Assets[0].ID != committed.ID {
+		t.Fatalf("expected 1 private asset after unlock, got status=%d len=%d", listResp.StatusCode, len(listOut.Assets))
+	}
+}

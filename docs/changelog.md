@@ -4,6 +4,27 @@
 
 ---
 
+## 2026-12-11（新增私密相册功能：用户自定义密码、服务端隔离与端侧解锁管理）
+
+- **改动范围**：
+  - `server/internal/store/migrations/007_private_album.sql`
+  - `server/internal/app/album/model.go`
+  - `server/internal/app/album/service.go`
+  - `server/internal/gateway/native/private_album.go`
+  - `server/internal/gateway/native/router.go`
+  - `server/internal/gateway/native/router_test.go`
+  - `clients/mobile/lib/services/api_client.dart`
+  - `clients/mobile/lib/screens/private_album_screen.dart`
+  - `clients/mobile/lib/screens/albums_screen.dart`
+  - `clients/mobile/lib/screens/gallery_screen.dart`
+- **核心改动**：
+  - **数据库与服务端隔离**：新增 `users.private_pin_hash`（bcrypt 哈希）与 `media_assets.is_private`，`SyncChanges`、智能相册统计、相似图与城市足迹自动排除私密照片；
+  - **私密相册鉴权接口**：新增 `/app/v1/albums/private/status`、`pin`、`unlock`（签发 15 分钟有效期 HMAC `X-Private-Token`）、`assets`（查询与移入/移出）；
+  - **移动端交互**：在相册页新增「私密相册」入口（首次设置自定义密码，后续需输入密码解锁），支持修改密码、随时锁定、图库与相册多选「私密」移入及私密相册内「移出私密 / 下载 / 删除」。
+- **验证情况**：
+  - 服务端 `make test-server` 全部通过（含新增 `TestRouterPrivateAlbumFlow`，`TestDriver_LiveOSSConnectivity` 因无 `config.yaml` 跳过）；
+  - 已推送至 `main` 触发 CI 执行全量测试与多端构建发布。
+
 ## 2026-12-11（扩充海外旅行城市库修复原始坐标分组、全部照片列表支持右侧直接拖动快速滚动）
 
 - **改动范围**：

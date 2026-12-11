@@ -11,6 +11,7 @@ import '../widgets/cached_media_image.dart';
 import '../widgets/sync_error_view.dart';
 import 'asset_viewer_screen.dart';
 import 'local_picker_screen.dart';
+import 'private_album_screen.dart';
 
 class _TimelineSection {
   final String key;
@@ -1270,6 +1271,33 @@ class _GalleryScreenState extends State<GalleryScreen> {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          minSize: 30,
+                          color: const Color(0xFF6366F1),
+                          borderRadius: BorderRadius.circular(16),
+                          onPressed: _selectedIds.isEmpty
+                              ? null
+                              : () async {
+                                  final ok = await PrivateAlbumHelper.moveAssetsToPrivate(
+                                    context,
+                                    widget.api,
+                                    _selectedIds.toList(),
+                                  );
+                                  if (ok && mounted) {
+                                    setState(() {
+                                      _assets.removeWhere((x) => _selectedIds.contains(x.id));
+                                      _selectedIds.clear();
+                                      _selectMode = false;
+                                    });
+                                  }
+                                },
+                          child: Text(
+                            IOSTheme.tr('私密', 'Hide'),
+                            style: const TextStyle(color: CupertinoColors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
                         CupertinoButton(
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                           minSize: 30,

@@ -770,6 +770,7 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 
 	// Upper-layer MyPhoto smart albums, architecture boundary & resumable chunked transfers
 	registerMyPhotoAppExtensions(mux, appSvc, resolveActorID)
+	registerPrivateAlbumRoutes(mux, appSvc, resolveActorID)
 	registerChunkedTransferRoutes(
 		mux,
 		svc,

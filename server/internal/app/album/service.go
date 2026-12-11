@@ -97,16 +97,17 @@ func NewServiceWithDB(db *sql.DB) (*Service, error) {
 		return s, nil
 	}
 
-	uRows, err := db.Query(`SELECT id, username, COALESCE(password_hash,''), COALESCE(oidc_sub,''), COALESCE(email,''), COALESCE(avatar_url,''), COALESCE(role,'user'), COALESCE(tier,'free'), COALESCE(pinned_storage_id,''), COALESCE(last_login_ip,''), COALESCE(last_login_region,''), last_login_at, quota_bytes, used_bytes, created_at FROM users`)
+	uRows, err := db.Query(`SELECT id, username, COALESCE(password_hash,''), COALESCE(private_pin_hash,''), COALESCE(oidc_sub,''), COALESCE(email,''), COALESCE(avatar_url,''), COALESCE(role,'user'), COALESCE(tier,'free'), COALESCE(pinned_storage_id,''), COALESCE(last_login_ip,''), COALESCE(last_login_region,''), last_login_at, quota_bytes, used_bytes, created_at FROM users`)
 	if err != nil {
 		return nil, err
 	}
 	for uRows.Next() {
 		var u User
-		if err := uRows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.OIDCSub, &u.Email, &u.AvatarURL, &u.Role, &u.Tier, &u.PinnedStorageID, &u.LastLoginIP, &u.LastLoginRegion, &u.LastLoginAt, &u.QuotaBytes, &u.UsedBytes, &u.CreatedAt); err != nil {
+		if err := uRows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.PrivatePinHash, &u.OIDCSub, &u.Email, &u.AvatarURL, &u.Role, &u.Tier, &u.PinnedStorageID, &u.LastLoginIP, &u.LastLoginRegion, &u.LastLoginAt, &u.QuotaBytes, &u.UsedBytes, &u.CreatedAt); err != nil {
 			_ = uRows.Close()
 			return nil, err
 		}
+		u.HasPrivatePin = u.PrivatePinHash != ""
 		if u.Role == "" || u.Role == "member" {
 			u.Role = "user"
 		}
@@ -158,7 +159,7 @@ func NewServiceWithDB(db *sql.DB) (*Service, error) {
 
 	aRows, err := db.Query(`
 		SELECT id, owner_id, COALESCE(device_id,''), media_type, asset_category, mime_type, original_filename,
-		       is_animated, is_screenshot, BTRIM(primary_object_hash), COALESCE(BTRIM(paired_video_hash),''),
+		       is_animated, is_screenshot, COALESCE(is_private, FALSE), BTRIM(primary_object_hash), COALESCE(BTRIM(paired_video_hash),''),
 		       COALESCE(BTRIM(thumb_sm_hash),''), COALESCE(BTRIM(thumb_md_hash),''),
 		       access_path, thumb_sm_path, thumb_md_path, COALESCE(paired_video_path,''),
 		       COALESCE(size_bytes,0), COALESCE(width,0), COALESCE(height,0), COALESCE(duration_ms,0), COALESCE(phash,0),
@@ -173,7 +174,7 @@ func NewServiceWithDB(db *sql.DB) (*Service, error) {
 		var phash int64
 		if err := aRows.Scan(
 			&a.ID, &a.OwnerID, &a.DeviceID, &a.MediaType, &a.AssetCategory, &a.MimeType, &a.OriginalFilename,
-			&a.IsAnimated, &a.IsScreenshot, &a.PrimaryObjectHash, &a.PairedVideoHash,
+			&a.IsAnimated, &a.IsScreenshot, &a.IsPrivate, &a.PrimaryObjectHash, &a.PairedVideoHash,
 			&a.ThumbSMHash, &a.ThumbMDHash,
 			&a.AccessPath, &a.ThumbSMPath, &a.ThumbMDPath, &a.PairedVideoPath,
 			&a.SizeBytes, &a.Width, &a.Height, &a.DurationMs, &phash,
@@ -792,7 +793,7 @@ func (s *Service) SyncChanges(userID, groupID, cursorID int64, excludeScreenshot
 			continue
 		}
 		a, ok := s.assets[id]
-		if !ok || a.IsDeleted {
+		if !ok || a.IsDeleted || a.IsPrivate {
 			continue
 		}
 		if groupID > 0 {
@@ -818,7 +819,7 @@ func (s *Service) FindSimilarGroups(userID int64) []SimilarGroup {
 	var userAssets []MediaAsset
 	for id := int64(1); id < s.nextAssetID; id++ {
 		a, ok := s.assets[id]
-		if !ok || a.IsDeleted || a.OwnerID != userID || a.PHash == 0 {
+		if !ok || a.IsDeleted || a.IsPrivate || a.OwnerID != userID || a.PHash == 0 {
 			continue
 		}
 		userAssets = append(userAssets, *a)
@@ -1113,6 +1114,115 @@ func (s *Service) ListUsers() []*User {
 	return out
 }
 
+// GetPrivateAlbumStatus returns whether the user has configured a private album PIN and how many private assets exist.
+func (s *Service) GetPrivateAlbumStatus(userID int64) (bool, int, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	u, ok := s.users[userID]
+	if !ok {
+		return false, 0, ErrNotFound
+	}
+	cnt := 0
+	for _, a := range s.assets {
+		if !a.IsDeleted && a.IsPrivate && a.OwnerID == userID {
+			cnt++
+		}
+	}
+	return u.PrivatePinHash != "", cnt, nil
+}
+
+// SetPrivatePin sets or updates a user's private album password.
+func (s *Service) SetPrivatePin(userID int64, oldPin, newPin string) error {
+	newPin = strings.TrimSpace(newPin)
+	if len(newPin) < 4 || len(newPin) > 64 {
+		return fmt.Errorf("%w: password must be 4-64 characters", ErrInvalidInput)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[userID]
+	if !ok {
+		return ErrNotFound
+	}
+	if u.PrivatePinHash != "" && !checkPassword(oldPin, u.PrivatePinHash) {
+		return ErrPermissionDenied
+	}
+	hash, err := hashPassword(newPin)
+	if err != nil {
+		return err
+	}
+	u.PrivatePinHash = hash
+	u.HasPrivatePin = true
+	if s.db != nil {
+		if _, err := s.db.Exec(`UPDATE users SET private_pin_hash = $1 WHERE id = $2`, hash, u.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// VerifyPrivatePin checks whether the given password matches the user's private album password.
+func (s *Service) VerifyPrivatePin(userID int64, pin string) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	u, ok := s.users[userID]
+	if !ok {
+		return ErrNotFound
+	}
+	if u.PrivatePinHash == "" {
+		return fmt.Errorf("%w: private album password not set", ErrInvalidInput)
+	}
+	if !checkPassword(pin, u.PrivatePinHash) {
+		return ErrPermissionDenied
+	}
+	return nil
+}
+
+// ListPrivateAssets returns all non-deleted private assets owned by userID.
+func (s *Service) ListPrivateAssets(userID int64) []*MediaAsset {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*MediaAsset
+	for _, a := range s.assets {
+		if !a.IsDeleted && a.IsPrivate && a.OwnerID == userID {
+			cp := *a
+			out = append(out, &cp)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].ID > out[j].ID
+	})
+	return out
+}
+
+// SetAssetsPrivate moves owned assets into or out of the private album.
+func (s *Service) SetAssetsPrivate(actorID int64, assetIDs []int64, isPrivate bool) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[actorID]
+	if !ok {
+		return 0, ErrNotFound
+	}
+	if isPrivate && u.PrivatePinHash == "" {
+		return 0, fmt.Errorf("%w: set private album password first", ErrInvalidInput)
+	}
+	updated := 0
+	for _, id := range assetIDs {
+		a, exists := s.assets[id]
+		if !exists || a.IsDeleted || a.OwnerID != actorID {
+			continue
+		}
+		if a.IsPrivate == isPrivate {
+			continue
+		}
+		a.IsPrivate = isPrivate
+		updated++
+		if s.db != nil {
+			_, _ = s.db.Exec(`UPDATE media_assets SET is_private = $1 WHERE id = $2`, isPrivate, a.ID)
+		}
+	}
+	return updated, nil
+}
+
 // UpdateUserQuota updates a user's storage quota in bytes.
 func (s *Service) UpdateUserQuota(userID, quotaBytes int64) (*User, error) {
 	if quotaBytes < 0 {
@@ -1402,7 +1512,7 @@ func (s *Service) GetAlbumCategories(userID int64) []AlbumCategorySummary {
 
 	for id := s.nextAssetID - 1; id >= 1; id-- {
 		a, ok := s.assets[id]
-		if !ok || a.IsDeleted || a.OwnerID != userID {
+		if !ok || a.IsDeleted || a.IsPrivate || a.OwnerID != userID {
 			continue
 		}
 		for i := range summaries {

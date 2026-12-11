@@ -11,6 +11,7 @@ import '../widgets/sync_error_view.dart';
 import 'asset_viewer_screen.dart';
 import 'city_footprints_screen.dart';
 import 'groups_screen.dart';
+import 'private_album_screen.dart';
 
 class _AlbumCategoryDef {
   final String key;
@@ -109,6 +110,8 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
   bool _loading = false;
   int _refreshRevision = 0;
   Object? _error;
+  bool _privateHasPin = false;
+  int _privateCount = 0;
 
   @override
   void initState() {
@@ -149,6 +152,15 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
         _assets = list;
         _refreshRevision++;
       });
+      try {
+        final priv = await widget.api.getPrivateAlbumStatus();
+        if (mounted) {
+          setState(() {
+            _privateHasPin = priv.hasPin;
+            _privateCount = priv.count;
+          });
+        }
+      } catch (_) {}
     } catch (e) {
       if (mounted) setState(() => _error = e);
     } finally {
@@ -336,6 +348,25 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                       trailing: const CupertinoListTileChevron(),
                       onTap: () => _openCategory(cat),
                     ),
+                  CupertinoListTile(
+                    backgroundColor: IOSTheme.bgPanel,
+                    leading: Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF6366F1).withOpacity(0.15),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(CupertinoIcons.lock_shield_fill, size: 16, color: Color(0xFF6366F1)),
+                    ),
+                    title: Text(IOSTheme.tr('私密相册', 'Private Album'), style: TextStyle(color: IOSTheme.textPrimary, fontWeight: FontWeight.w500)),
+                    additionalInfo: Text(
+                      _privateHasPin ? '$_privateCount' : IOSTheme.tr('未设密码', 'Locked'),
+                      style: TextStyle(color: IOSTheme.textFaint),
+                    ),
+                    trailing: const CupertinoListTileChevron(),
+                    onTap: () => PrivateAlbumHelper.openPrivateAlbum(context, widget.api, widget.userId, _sync),
+                  ),
                 ],
               ),
             ),
@@ -1258,6 +1289,34 @@ class _AlbumCategoryDetailScreenState extends State<_AlbumCategoryDetailScreen> 
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          minSize: 30,
+                          color: const Color(0xFF6366F1),
+                          borderRadius: BorderRadius.circular(16),
+                          onPressed: _selectedIds.isEmpty
+                              ? null
+                              : () async {
+                                  final ok = await PrivateAlbumHelper.moveAssetsToPrivate(
+                                    context,
+                                    widget.api,
+                                    _selectedIds.toList(),
+                                  );
+                                  if (ok && mounted) {
+                                    setState(() {
+                                      _items.removeWhere((x) => _selectedIds.contains(x.id));
+                                      _selectedIds.clear();
+                                      _selectMode = false;
+                                    });
+                                    await widget.onMutated();
+                                  }
+                                },
+                          child: Text(
+                            IOSTheme.tr('私密', 'Hide'),
+                            style: const TextStyle(color: CupertinoColors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
                         CupertinoButton(
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                           minSize: 30,

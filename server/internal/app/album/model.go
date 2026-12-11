@@ -49,6 +49,8 @@ type User struct {
 	ID              int64      `json:"id"`
 	Username        string     `json:"username"`
 	PasswordHash    string     `json:"-"`
+	PrivatePinHash  string     `json:"-"`
+	HasPrivatePin   bool       `json:"has_private_pin"`
 	OIDCSub         string     `json:"oidc_sub,omitempty"`
 	Email           string     `json:"email,omitempty"`
 	AvatarURL       string     `json:"avatar_url,omitempty"`
@@ -92,6 +94,7 @@ type MediaAsset struct {
 	OriginalFilename  string        `json:"original_filename"`
 	IsAnimated        bool          `json:"is_animated"`
 	IsScreenshot      bool          `json:"is_screenshot"`
+	IsPrivate         bool          `json:"is_private,omitempty"`
 	PrimaryObjectHash string        `json:"primary_object_hash"`
 	PairedVideoHash   string        `json:"paired_video_hash,omitempty"`
 	ThumbSMHash       string        `json:"thumb_sm_hash,omitempty"`

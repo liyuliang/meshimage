@@ -367,6 +367,7 @@ class MeshImageApiClient {
   final String baseUrl;
   final http.Client _http;
   String token;
+  String _privateToken = '';
   VoidCallback? onUnauthorized;
   ValueChanged<String>? onTokenRefreshed;
 
@@ -875,6 +876,81 @@ class MeshImageApiClient {
     });
     final res = await _send(() => _http.get(uri, headers: _headers(json: false)), 'getCityFootprints failed');
     return FootprintsSummary.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  bool get isPrivateAlbumUnlocked => _privateToken.isNotEmpty;
+
+  void lockPrivateAlbum() {
+    _privateToken = '';
+  }
+
+  Future<({bool hasPin, int count})> getPrivateAlbumStatus() async {
+    final res = await _send(
+      () => _http.get(Uri.parse('$_cleanBase/app/v1/albums/private/status'), headers: _headers(json: false)),
+      'getPrivateAlbumStatus failed',
+    );
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    return (hasPin: data['has_pin'] == true, count: (data['count'] ?? 0) as int);
+  }
+
+  Future<void> setPrivateAlbumPin({required String pin, String? oldPin}) async {
+    final res = await _send(
+      () => _http.post(
+        Uri.parse('$_cleanBase/app/v1/albums/private/pin'),
+        headers: _headers(),
+        body: jsonEncode({
+          'pin': pin,
+          if (oldPin != null && oldPin.isNotEmpty) 'old_pin': oldPin,
+        }),
+      ),
+      'setPrivateAlbumPin failed',
+    );
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    _privateToken = (data['private_token'] ?? '').toString();
+  }
+
+  Future<void> unlockPrivateAlbum(String pin) async {
+    final res = await _send(
+      () => _http.post(
+        Uri.parse('$_cleanBase/app/v1/albums/private/unlock'),
+        headers: _headers(),
+        body: jsonEncode({'pin': pin}),
+      ),
+      'unlockPrivateAlbum failed',
+    );
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    _privateToken = (data['private_token'] ?? '').toString();
+  }
+
+  Future<List<MediaAsset>> listPrivateAssets() async {
+    final headers = _headers(json: false)..['X-Private-Token'] = _privateToken;
+    final res = await _send(
+      () => _http.get(Uri.parse('$_cleanBase/app/v1/albums/private/assets'), headers: headers),
+      'listPrivateAssets failed',
+    );
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final list = (data['assets'] as List<dynamic>? ?? []);
+    return list.map((e) => MediaAsset.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<int> setAssetsPrivate({required List<int> assetIds, required bool isPrivate}) async {
+    final headers = _headers();
+    if (!isPrivate && _privateToken.isNotEmpty) {
+      headers['X-Private-Token'] = _privateToken;
+    }
+    final res = await _send(
+      () => _http.post(
+        Uri.parse('$_cleanBase/app/v1/albums/private/assets'),
+        headers: headers,
+        body: jsonEncode({
+          'asset_ids': assetIds,
+          'is_private': isPrivate,
+        }),
+      ),
+      'setAssetsPrivate failed',
+    );
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    return (data['updated'] ?? 0) as int;
   }
 
   Future<Map<String, dynamic>> uploadDiagnosticLogs({
