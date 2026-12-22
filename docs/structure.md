@@ -47,7 +47,7 @@ meshimage/
 │   │   │   └── trash/                  # 软删除回收站与避开 OSS 60 天违约金的延迟物理销毁
 │   │   │
 │   │   └── store/                      # [持久化层] PostgreSQL 建表迁移
-│   │       ├── migrations/             # 001..005 (基座表 nodes/objects 与应用表 users/media_assets 严格分表)
+│   │       ├── migrations/             # 001..008 (基座表 nodes/objects 与应用表 users/media_assets 严格分表，008 增加命名空间隔离)
 │   │       └── repo/                   # 各模块数据访问实现
 │   │
 │   └── agent/                          # [MeshImage 基座] Storage Agent 专用实现
@@ -88,6 +88,8 @@ meshimage/
 │   ├── app.md                          # MyPhoto 上层云相册业务设计
 │   ├── ios18-icloud-photos-design.md   # iOS 18 相册 & iCloud Web 界面设计分析与 MyPhoto 映射规范
 │   ├── similar-cleanup-design.md       # 图片与视频「相似整理」聚合算法、接口与多端交互设计
+│   ├── oss-creation-time-cold-archive-design.md # 媒体实际创建时间 2 年冷归档与按用户 Namespace 隔离设计
+│   ├── city-footprint-design.md        # 城市足迹地图与统计设计
 │   ├── changelog.md
 │   ├── cost.md
 │   ├── node-test-report.md

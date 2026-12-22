@@ -4,6 +4,65 @@
 
 ---
 
+## 2026-12-22（私密相册未解锁禁止操作 + 按用户 Namespace 落盘 OSS/S3 与底座对象存储）
+
+- **改动范围**：
+  - `server/internal/app/album/service.go`、`server/internal/app/album/service_test.go`
+  - `server/internal/control/migrator/service.go`、`server/internal/control/migrator/service_test.go`
+  - `server/internal/gateway/native/router.go`、`server/internal/gateway/native/transfers.go`、`server/internal/gateway/native/media_meta.go`、`server/internal/gateway/native/storage_namespace.go`、`server/internal/gateway/native/router_test.go`
+  - `server/agent/server.go`、`server/internal/driver/localcache/driver.go`
+  - `server/internal/store/migrations/008_namespace.sql`
+  - `clients/mobile/lib/services/api_client.dart`、`clients/mobile/lib/services/transfer_manager.dart`
+- **核心改动**：
+  - **私密相册未解锁不可操作**：`POST /app/v1/assets/batch-delete` 对本人私密资产校验 `X-Private-Token`，未解锁返回 `403`；解锁后原主可正常删除（移除 `BatchDelete` 对 `IsPrivate` 的永久跳过）；移动端 `deleteAssets` 在解锁态自动附带 `X-Private-Token`；`BatchCheckForUser` 仅索引公开资产，`CommitAsset` 去重跳过私密资产，避免未解锁时通过秒传/提交探测私密记录。
+  - **按用户 Namespace 落盘 OSS/S3**：`album.UserNamespace(ownerID)` 生成 `u_<owner_id>`；原图/视频/实况视频落盘 `{namespace}/originals/{sha256}`，缩略图落盘 `{namespace}/thumbs/{sha256}`；底座 `objects`/`object_locations` 主键升级为 `(namespace, hash)` / `(namespace, object_hash, node_id)`，历史全局对象保留 `namespace = ''` 并在读取时自动回退兼容。
+  - **上传与读取全链路透传**：直传 `upload-init`/`chunks/init` 接收 `variant`（`thumb_sm`/`thumb_md` 走 `thumbs/`），直传预签名、代理上传、分块合并、提交注册、媒体读取与兜底缩略图生成均按资产归属用户的 namespace 读写；Storage Agent / localcache 支持带命名空间路径；移动端上传缩略图时上报 `variant`。
+  - **去重与共享作用域**：`batch-check` 改为按当前用户公开资产集合判定，不再跨用户共享物理对象；群组共享仍按资产原主人 namespace 零拷贝读取。
+- **验证情况**：
+  - `cd server && go test ./internal/app/album/... ./internal/gateway/native/... ./internal/control/migrator/... ./agent/...` 全部通过（新增私密资产锁定删除 403/解锁删除成功、S3 预签名路径含 `u_<id>/originals/`、跨 namespace 同哈希隔离与历史全局对象回退测试）。
+
+## 2026-12-14（全面排查并修复私密相册泄漏漏洞与移动端缓存同步问题）
+
+- **改动范围**：
+  - `server/internal/app/album/service.go`
+  - `server/internal/gateway/native/footprints.go`
+  - `server/internal/gateway/native/private_album.go`
+  - `server/internal/gateway/native/router.go`
+  - `server/internal/gateway/native/router_test.go`
+  - `clients/mobile/lib/services/api_client.dart`
+  - `clients/mobile/lib/screens/albums_screen.dart`
+  - `clients/mobile/lib/screens/gallery_screen.dart`
+- **核心改动**：
+  - **服务端私密鉴权加固**：`GET /app/v1/assets/{id}`、`GET /media/v1/assets/{id}/{variant}`、`POST /app/v1/assets/{id}/restore`、`PATCH/PUT /app/v1/assets/{id}` 对 `is_private = true` 的资产强制校验 `owner_id` 与有效 `X-Private-Token`，未解锁返回 `403`；
+  - **群组与足迹隔离**：`CanAccessAsset` 禁止群组成员访问私密资产，`ShareAssetsToGroup` 拒绝分享私密资产，`SetAssetsPrivate(..., true)` 自动清理 `groupShares`，`buildFootprintsResponse` 增加 `a.IsPrivate` 防御过滤；
+  - **移动端缓存与 Tab 同步**：`MediaAsset` 解析 `is_private` 并在 `getCachedAlbums`/`syncAlbums` 防御性过滤；`setAssetsPrivate` 立即清理 `_albumsMemCache` 与 `SharedPreferences` 缓存并触发 `albumsChangeRevision`，使 `AlbumsScreen` 与 `GalleryScreen` 实时同步移除私密照片；`authHeaders()` 在解锁态自动附带 `X-Private-Token`。
+- **验证情况**：
+  - `go test ./internal/app/album/... ./internal/gateway/native/...` 全部通过（含新增 `TestRouterPrivateAlbumFlow` 越权访问与群组隔离断言）。
+
+## 2026-12-14（全量对齐 `docs/*`：媒体创建时间 2 年冷归档与按用户 `Namespace` 逻辑隔离设计）
+
+- **改动范围**：
+  - `docs/oss-creation-time-cold-archive-design.md`
+  - `docs/architecture.md`
+  - `docs/app.md`
+  - `docs/cost.md`
+  - `docs/structure.md`
+  - `docs/roadmap.md`
+- **核心改动**：
+  - 在 `docs/oss-creation-time-cold-archive-design.md` 新增第 5 节「按用户 `Namespace` 逻辑与物理路径隔离设计」，明确 `u_<owner_id>` 命名空间、`{namespace}/originals/{sha256}` 与 `{namespace}/thumbs/{sha256}` 路径隔离、`(namespace, hash)` 联合键与同用户内秒传去重、群组零拷贝共享及历史全局对象回退兼容；
+  - 对齐 `docs/architecture.md`、`docs/app.md`、`docs/cost.md`、`docs/structure.md` 与 `docs/roadmap.md`，补充 `captured_at + 730 天` 转 `COLD_ARCHIVE`（先标准后转冷、缩略图永不降冷、对齐 180 天最低保存期）与 `Namespace` 演进规划，并新增 Phase 6 路线图条目。
+- **验证情况**：
+  - 已核对 `docs/` 全部 14 份文档，术语、路径规范、存储期约束与互相引用均已对齐（待设计评审确认后进入代码实施）。
+
+## 2026-12-11（补充阿里云 OSS 同地域 ECS 内网访问场景与无 ECS 部署选型说明）
+
+- **改动范围**：
+  - `docs/cost.md`
+- **核心改动**：
+  - 在 `docs/cost.md` 新增 `4.1 哪些功能需要同地域 ECS 走内网读 OSS？（vs APK 直连 OSS）` 小节，明确区分 APK `Presigned Put/Get` 直连 OSS 与需要同地域 ECS 内网读取 OSS 的 3 类场景（固定带宽代理下载、缩略图缓存未命中/重装恢复/兜底转码、跨节点迁移与校验），并补充无同地域 ECS（跨云或本地 NAS 部署）时的存储选型与流量计费建议。
+- **验证情况**：
+  - 文档变更，已核对与 `docs/architecture.md` 第 10 节表述一致。
+
 ## 2026-12-11（新增私密相册功能：用户自定义密码、服务端隔离与端侧解锁管理）
 
 - **改动范围**：

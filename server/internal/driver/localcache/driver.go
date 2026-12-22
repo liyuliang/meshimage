@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,7 +38,18 @@ func New(rootDir string, quotaBytes int64) (*Driver, error) {
 func (d *Driver) Type() string { return "local_cache" }
 
 func (d *Driver) objectPath(key string) string {
-	clean := filepath.Clean(key)
+	parts := strings.FieldsFunc(filepath.ToSlash(key), func(r rune) bool { return r == '/' })
+	safe := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p == "" || p == "." || p == ".." {
+			continue
+		}
+		safe = append(safe, p)
+	}
+	clean := strings.Join(safe, "/")
+	if strings.Contains(clean, "/") {
+		return filepath.Join(d.rootDir, filepath.FromSlash(clean))
+	}
 	if len(clean) >= 4 {
 		return filepath.Join(d.rootDir, clean[:2], clean[2:4], clean)
 	}

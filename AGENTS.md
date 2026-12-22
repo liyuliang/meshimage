@@ -2,8 +2,8 @@
 
 ## 0. 关联全局规范（每次对话必须加载并遵守）
 
-- Git 与 GitHub Release 发布规范：[`D:\code\git.md`](file:///D:/code/git.md)
-- 统一 UI 设计规范（CloudShelf Design System）：[`D:\code\ui.md`](file:///D:/code/ui.md)
+- 每次对话开始或执行开发/发布任务前，**必须**读取 `D:\code\` 目录下的所有 `.md` 文件并遵守其中的规范（例如 `git.md`、`performance.md`、`ui.md`、`upgrade.md` 等，以该目录下实际存在的 `.md` 文件为准）。
+- **严格限制扫描范围**：仅读取 `D:\code\` 这一级目录下的 `.md` 文件，**严禁递归扫描子文件夹**（即仅匹配 `D:\code\*.md`，不进入任何子目录）。
 
 ## 1. 代码变更必须在 `docs/` 下留痕（强制规则）
 

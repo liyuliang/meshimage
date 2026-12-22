@@ -712,8 +712,9 @@ class TransferManager extends ChangeNotifier {
     MeshImageApiClient api,
     int userId,
     Uint8List? memBytes,
-    String localThumbPath,
-  ) async {
+    String localThumbPath, {
+    String variant = '',
+  }) async {
     final thumbBytes = await _loadThumbBytes(memBytes, localThumbPath);
     if (thumbBytes == null || thumbBytes.isEmpty) return null;
     final tHash = sha256.convert(thumbBytes).toString();
@@ -731,6 +732,7 @@ class TransferManager extends ChangeNotifier {
             hash: tHash,
             contentType: 'image/jpeg',
             sizeBytes: thumbBytes.length,
+            variant: variant,
           );
           if (initData['direct_upload'] == true && (initData['upload_url'] as String? ?? '').isNotEmpty) {
             final uploadUrl = initData['upload_url'] as String;
@@ -756,6 +758,7 @@ class TransferManager extends ChangeNotifier {
           contentType: 'image/jpeg',
           sizeBytes: thumbBytes.length,
           chunkSize: defaultChunkSize,
+          variant: variant,
         );
         final upId = (cInit['upload_id'] ?? '').toString();
         if (upId.isNotEmpty) {
@@ -778,7 +781,7 @@ class TransferManager extends ChangeNotifier {
     TransferTask task,
     Map<String, dynamic> commitPayload,
   ) async {
-    final smRes = await _uploadThumbnailBlob(api, task.userId, task._memoryThumbSmBytes, task.localThumbSmPath);
+    final smRes = await _uploadThumbnailBlob(api, task.userId, task._memoryThumbSmBytes, task.localThumbSmPath, variant: 'thumb_sm');
     if (smRes != null && smRes.hash.isNotEmpty) {
       commitPayload['thumb_sm_hash'] = smRes.hash;
       if (smRes.storageNodeId.isNotEmpty) {
@@ -786,7 +789,7 @@ class TransferManager extends ChangeNotifier {
         commitPayload['thumb_sm_size_bytes'] = smRes.sizeBytes;
       }
     }
-    final mdRes = await _uploadThumbnailBlob(api, task.userId, task._memoryThumbMdBytes, task.localThumbMdPath);
+    final mdRes = await _uploadThumbnailBlob(api, task.userId, task._memoryThumbMdBytes, task.localThumbMdPath, variant: 'thumb_md');
     if (mdRes != null && mdRes.hash.isNotEmpty) {
       commitPayload['thumb_md_hash'] = mdRes.hash;
       if (mdRes.storageNodeId.isNotEmpty) {

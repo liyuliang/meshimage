@@ -20,7 +20,7 @@ func registerPrivateAlbumRoutes(
 	mux *http.ServeMux,
 	appSvc *album.Service,
 	resolveActorID func(*http.Request, int64) int64,
-) {
+) func(token string, expectedUserID int64) bool {
 	secret := make([]byte, 32)
 	_, _ = rand.Read(secret)
 
@@ -167,4 +167,6 @@ func registerPrivateAlbumRoutes(
 			"is_private": req.IsPrivate,
 		})
 	})
+
+	return verifyPrivateToken
 }

@@ -1,6 +1,6 @@
 # MyPhoto 上层应用设计文档：基于 MeshImage 存储基座的智能云相册（`app.md`）
 
-本文档定义构建在 **MeshImage 分布式存储基座**（详见 [architecture.md](./architecture.md)）之上的**上层应用 —— MyPhoto**（覆盖 MyPhoto Web `:8081`、移动客户端 APK 及桌面同步端；iOS 18 相册与 iCloud.com Photos 界面分析及交互演进规范见 [ios18-icloud-photos-design.md](./ios18-icloud-photos-design.md)），严格遵循 **「MeshImage 是底层存储底座，MyPhoto 是上层应用，两者单向依赖、零语义耦合」** 的原则：
+本文档定义构建在 **MeshImage 分布式存储基座**（详见 [architecture.md](./architecture.md)）之上的**上层应用 —— MyPhoto**（覆盖 MyPhoto Web `:8081`、移动客户端 APK 及桌面同步端；iOS 18 相册与 iCloud.com Photos 界面分析及交互演进规范见 [ios18-icloud-photos-design.md](./ios18-icloud-photos-design.md)；按实际创建时间冷归档与按用户 `Namespace` 隔离设计见 [oss-creation-time-cold-archive-design.md](./oss-creation-time-cold-archive-design.md)），严格遵循 **「MeshImage 是底层存储底座，MyPhoto 是上层应用，两者单向依赖、零语义耦合」** 的原则：
 1. **严格分层解耦**：`MeshImage` 底座仅负责内容寻址对象（`objects`）存放、多云驱动与节点调度；`MyPhoto` 应用层全权持有**原图时间、分辨率、地点（GPS）、格式（JPEG/HEIC/MP4/MOV）、EXIF 信息、用户配额与 8 大分类相册视图**。
 2. **6 个月自动归档存储（`ARCHIVE`，~1 分钟快速解冻）**（结合 `CACHE_ONLY` 缓存节点 + `STORAGE_ONLY` 阿里云 OSS 方案）；
 3. **用户、用户群组与群组零拷贝共享文件**；
@@ -65,10 +65,10 @@ CREATE TABLE media_assets (
     exif_json           JSONB DEFAULT '{}',        -- 相机型号、GPS、Live Photo ContentIdentifier 等
     captured_at         TIMESTAMPTZ,               -- 照片/视频拍摄时间
     uploaded_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    archive_after_at    TIMESTAMPTZ NOT NULL,      -- 计划自动转归档存储时间（默认 uploaded_at + 180 days）
+    archive_after_at    TIMESTAMPTZ NOT NULL,      -- 计划自动转归档/冷归档时间（支持 uploaded_at + 180d 或 captured_at + 730d）
     is_deleted          BOOLEAN NOT NULL DEFAULT FALSE,
     deleted_at          TIMESTAMPTZ,               -- 移入回收站时间
-    purge_after_at      TIMESTAMPTZ                -- 计划物理销毁时间（避开 OSS 归档 60 天提前删除违约金）
+    purge_after_at      TIMESTAMPTZ                -- 计划物理销毁时间（对齐 Archive 60 天 / ColdArchive 180 天最低保存期）
 );
 ```
 
@@ -170,14 +170,16 @@ CREATE TABLE album_lifecycle_policies (
 
 ---
 
-## 4. 「6 个月前照片自动迁移到归档存储」机制
+## 4. 自动迁移到归档 / 冷归档存储机制
 
-### 4.1 时间基准与防误伤规则
-- **基准时间**：默认以 `archive_after_at = uploaded_at + 180 天`（约 6 个月）为触发点（也支持用户开启按拍摄时间 `captured_at` 计算，但对刚导入的 3 年前老照片建议保留至少 7~30 天缓冲期，避免用户刚导入还没来得及删废片就被转入归档而触发 OSS 60 天提前删除违约金）。
-- **只归档原图与视频，缩略图永不归档**：
-  - 达到 6 个月期限时，系统将 `primary_object_hash` 与 `paired_video_hash` 原地转为 **OSS 归档存储 `ARCHIVE`（`0.033 元/GB/月`，解冻仅需 ~1 分钟）**，不使用需要等待 1~5 小时的冷归档（Cold Archive）。
-  - `thumb_sm` 与 `thumb_md` 依然保留在 **ECS 缓存节点 + OSS 标准存储**，保证 6 个月、甚至 10 年前的老照片在手机相册里依然秒开浏览。
-- **多用户去重引用保护**：如果同一个底层 `object_hash` 同时被用户 A（7 个月前上传）和用户 B（1 个月前刚秒传备份）引用，只有当**所有未删除引用均超过 180 天**时，才触发底层对象转归档。
+### 4.1 时间基准、用户隔离与防误伤规则
+- **双模式时间基准**：
+  - **常规模式（~1 分钟快取）**：以 `uploaded_at + 180 天` 转为 **OSS 归档存储 `ARCHIVE`**（`0.033 元/GB/月`，最低保存期 60 天）；
+  - **历史存量冷归档模式（2 年冷归档，详见 [oss-creation-time-cold-archive-design.md](./oss-creation-time-cold-archive-design.md)）**：以媒体实际创建时间 **`captured_at + 730 天（2 年）`** 为基准，先统一写入 `STANDARD` 确认入库，对拍摄时间已满 2 年的历史照片/视频立即异步原地转为 **`COLD_ARCHIVE`（`0.015 元/GB/月`，最低保存期 180 天，1~5 小时解冻）**，近 2 年媒体到期后由 `RunArchiveSweep` 自动转冷。
+- **只降冷原图与视频，缩略图永不归档**：
+  - 达到期限时，仅将 `primary_object_hash` 与 `paired_video_hash` 原地转为 `ARCHIVE` / `COLD_ARCHIVE`。
+  - `thumb_sm` 与 `thumb_md` 依然保留在 **控制面缓存 + OSS 标准存储**（`thumbs/` 前缀隔离），保证老照片在手机相册里依然秒开浏览。
+- **按用户 `Namespace` 隔离去重与共享**：采用 `u_<owner_id>` 命名空间后，秒传去重与生命周期均在单用户内独立生效（不再跨用户互相牵制）；群组共享仍基于原主人的 `namespace` 零拷贝读取。若兼容历史全局对象，则仍需等所有未删除引用均超期后再降冷。
 
 ### 4.2 自动归档与 1~2 分钟快速解冻流程
 1. 控制面每日凌晨（如 `02:00`）扫描 `media_assets` 中 `archive_after_at <= NOW()` 且关联 `objects.storage_tier = 'STANDARD'` 的对象批次。

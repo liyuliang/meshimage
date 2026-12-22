@@ -7,7 +7,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"path"
 	"strconv"
+	"strings"
 
 	"github.com/liyuliang/meshimage/server/internal/driver"
 	"github.com/liyuliang/meshimage/server/internal/driver/localcache"
@@ -26,10 +28,10 @@ func NewServer(store *localcache.Driver) *Server {
 		mux:   http.NewServeMux(),
 	}
 	s.mux.HandleFunc("GET /cas/v1/health", s.handleHealth)
-	s.mux.HandleFunc("PUT /cas/v1/objects/{hash}", s.handlePut)
-	s.mux.HandleFunc("GET /cas/v1/objects/{hash}", s.handleGet)
-	s.mux.HandleFunc("HEAD /cas/v1/objects/{hash}", s.handleHead)
-	s.mux.HandleFunc("DELETE /cas/v1/objects/{hash}", s.handleDelete)
+		s.mux.HandleFunc("PUT /cas/v1/objects/{key...}", s.handlePut)
+		s.mux.HandleFunc("GET /cas/v1/objects/{key...}", s.handleGet)
+		s.mux.HandleFunc("HEAD /cas/v1/objects/{key...}", s.handleHead)
+		s.mux.HandleFunc("DELETE /cas/v1/objects/{key...}", s.handleDelete)
 	return s
 }
 
@@ -47,9 +49,18 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(metrics)
 }
 
+func (s *Server) objectKeyAndHash(r *http.Request) (string, string, bool) {
+	key := strings.TrimLeft(strings.TrimSpace(r.PathValue("key")), "/")
+	hash := path.Base(key)
+	if key == "" || key == "." || strings.Contains(key, "..") || len(hash) != 64 {
+		return "", "", false
+	}
+	return key, hash, true
+}
+
 func (s *Server) handlePut(w http.ResponseWriter, r *http.Request) {
-	expectedHash := r.PathValue("hash")
-	if len(expectedHash) != 64 {
+	key, expectedHash, ok := s.objectKeyAndHash(r)
+	if !ok {
 		http.Error(w, "invalid sha256 hash", http.StatusBadRequest)
 		return
 	}
@@ -65,8 +76,8 @@ func (s *Server) handlePut(w http.ResponseWriter, r *http.Request) {
 		errCh <- err
 	}()
 
-	err := s.store.Put(r.Context(), expectedHash, pr, r.ContentLength, driver.ObjectMeta{
-		Key:         expectedHash,
+	err := s.store.Put(r.Context(), key, pr, r.ContentLength, driver.ObjectMeta{
+		Key:         key,
 		ContentType: r.Header.Get("Content-Type"),
 	})
 	copyErr := <-errCh
@@ -81,7 +92,7 @@ func (s *Server) handlePut(w http.ResponseWriter, r *http.Request) {
 
 	actualHash := hex.EncodeToString(h.Sum(nil))
 	if actualHash != expectedHash {
-		_ = s.store.Delete(r.Context(), expectedHash)
+		_ = s.store.Delete(r.Context(), key)
 		http.Error(w, "sha256 mismatch", http.StatusBadRequest)
 		return
 	}
@@ -89,8 +100,12 @@ func (s *Server) handlePut(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
-	hash := r.PathValue("hash")
-	rc, meta, err := s.store.Get(r.Context(), hash, nil)
+	key, _, ok := s.objectKeyAndHash(r)
+	if !ok {
+		http.Error(w, "invalid object key", http.StatusBadRequest)
+		return
+	}
+	rc, meta, err := s.store.Get(r.Context(), key, nil)
 	if err != nil {
 		if errors.Is(err, driver.ErrNotFound) {
 			http.NotFound(w, r)
@@ -109,8 +124,12 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleHead(w http.ResponseWriter, r *http.Request) {
-	hash := r.PathValue("hash")
-	meta, err := s.store.Stat(r.Context(), hash)
+	key, _, ok := s.objectKeyAndHash(r)
+	if !ok {
+		http.Error(w, "invalid object key", http.StatusBadRequest)
+		return
+	}
+	meta, err := s.store.Stat(r.Context(), key)
 	if err != nil {
 		if errors.Is(err, driver.ErrNotFound) {
 			http.NotFound(w, r)
@@ -124,8 +143,12 @@ func (s *Server) handleHead(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
-	hash := r.PathValue("hash")
-	if err := s.store.Delete(r.Context(), hash); err != nil {
+	key, _, ok := s.objectKeyAndHash(r)
+	if !ok {
+		http.Error(w, "invalid object key", http.StatusBadRequest)
+		return
+	}
+if err := s.store.Delete(r.Context(), key); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

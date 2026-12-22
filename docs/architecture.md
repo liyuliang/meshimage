@@ -1,6 +1,6 @@
 # MeshImage 分布式存储基座与架构设计
 
-> 相关文档：上层相册应用（**MyPhoto**）设计见 [app.md](./app.md)；阿里云 OSS 及多云费用测算见 [cost.md](./cost.md)；项目目录结构见 [structure.md](./structure.md)；开发路线图见 [roadmap.md](./roadmap.md)。
+> 相关文档：上层相册应用（**MyPhoto**）设计见 [app.md](./app.md)；阿里云 OSS 及多云费用测算见 [cost.md](./cost.md)；媒体实际创建时间冷归档与按用户 Namespace 隔离设计见 [oss-creation-time-cold-archive-design.md](./oss-creation-time-cold-archive-design.md)；项目目录结构见 [structure.md](./structure.md)；开发路线图见 [roadmap.md](./roadmap.md)。
 
 ## 0. 核心分层定位：MeshImage 基座 vs MyPhoto 上层应用（强制解耦规范）
 
@@ -265,9 +265,12 @@ CREATE TABLE nodes (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 2. 图片对象表（内容寻址去重）
+-- 2. 图片对象表（内容寻址去重，支持按 Namespace 隔离演进）
+-- 注：按用户隔离演进方案见 oss-creation-time-cold-archive-design.md（主键演进为 (namespace, hash)）
 CREATE TABLE objects (
-    hash            CHAR(64) PRIMARY KEY,      -- SHA-256
+    namespace       VARCHAR(64) NOT NULL DEFAULT '', -- 租户/用户命名空间（如 u_1001；全局兼容为 ''）
+    hash            CHAR(64) NOT NULL,      -- SHA-256
+    folder          VARCHAR(16) NOT NULL DEFAULT 'originals', -- originals / thumbs（对应 OSS 路径子目录）
     size_bytes      BIGINT NOT NULL,
     mime_type       VARCHAR(64) NOT NULL,
     width           INT,
@@ -276,31 +279,38 @@ CREATE TABLE objects (
     restore_status  VARCHAR(16) NOT NULL DEFAULT 'NONE',     -- NONE, RESTORING, RESTORED
     restore_expires TIMESTAMPTZ,                             -- 临时解冻过期时间
     target_replicas INT NOT NULL DEFAULT 2,    -- 期望副本数
-    ref_count       INT NOT NULL DEFAULT 1,    -- 业务引用计数（支持秒传去重）
+    ref_count       INT NOT NULL DEFAULT 1,    -- 业务引用计数（支持同 Namespace 内秒传去重）
     last_accessed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (namespace, hash)
 );
 
 -- 3. 图片衍生变体表（缩略图 / 转码图与原图关联）
 CREATE TABLE object_variants (
-    variant_hash    CHAR(64) PRIMARY KEY REFERENCES objects(hash), -- 缩略图本身也是一个内容寻址对象
-    parent_hash     CHAR(64) NOT NULL REFERENCES objects(hash),    -- 所属原图 Hash
+    namespace       VARCHAR(64) NOT NULL DEFAULT '',
+    variant_hash    CHAR(64) NOT NULL, -- 缩略图本身也是一个内容寻址对象
+    parent_hash     CHAR(64) NOT NULL, -- 所属原图 Hash
     variant_type    VARCHAR(32) NOT NULL, -- 'thumb_sm' (320w), 'thumb_md' (1080w), 'webp_preview'
     width           INT NOT NULL,
     height          INT NOT NULL,
     size_bytes      BIGINT NOT NULL,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE (parent_hash, variant_type)
+    PRIMARY KEY (namespace, variant_hash),
+    FOREIGN KEY (namespace, variant_hash) REFERENCES objects(namespace, hash),
+    FOREIGN KEY (namespace, parent_hash) REFERENCES objects(namespace, hash),
+    UNIQUE (namespace, parent_hash, variant_type)
 );
 
 -- 4. 对象-节点分布映射表（原图与缩略图统一纳管，参与下线评估与迁移）
 CREATE TABLE object_locations (
-    object_hash     CHAR(64) REFERENCES objects(hash),
+    namespace       VARCHAR(64) NOT NULL DEFAULT '',
+    object_hash     CHAR(64) NOT NULL,
     node_id         VARCHAR(64) REFERENCES nodes(id),
     is_primary      BOOLEAN NOT NULL DEFAULT FALSE,
     state           VARCHAR(16) NOT NULL,      -- WRITING, HEALTHY, CORRUPTED, DELETING
     verified_at     TIMESTAMPTZ,
-    PRIMARY KEY (object_hash, node_id)
+    PRIMARY KEY (namespace, object_hash, node_id),
+    FOREIGN KEY (namespace, object_hash) REFERENCES objects(namespace, hash)
 );
 
 -- 5. 节点下线评估与迁移任务表
@@ -395,7 +405,7 @@ API Gateway 内部定义统一的规范化请求模型（`CanonicalRequest`）�
 1. **无业务后缀的内容寻址路径**：
    - 底层存储路径不使用原始文件名和后缀（避免重名冲突、目录热点及扩展名伪造），统一按 `SHA-256` 前缀分级存放（如 `objects/ab/cd/abcdef1234...`）。
    - 真实文件名、扩展名（`.jpg` / `.heic` / `.webp`）及 `MIME Type` 保存在元数据库中，下载或直连时通过 `Content-Type` 与 `Content-Disposition` 响应头还原。
-   - **S3 / OSS 适配细节**：写入云端时可保留哈希 Key（或按需拼接真实 MIME 后缀便于运维排查），并在 `PutObject` 时显式传入 `ContentType`。
+   - **S3 / OSS 适配细节**：写入云端时采用 `{namespace}/originals/<hash>` 与 `{namespace}/thumbs/<hash>`（历史全局兼容路径为 `objects/ab/cd/<hash>`），将不同用户与原图/缩略图在前缀层面隔离，并在 `PutObject` 时显式传入 `ContentType`（详见 [oss-creation-time-cold-archive-design.md](./oss-creation-time-cold-archive-design.md)）。
 2. **「传输分片，存储整图」与超大文件阈值分块**：
    - **常规图片（`< 64MB`）**：上传时客户端走分片断点续传（如 4MB/片），上传完成后在目标节点合并为**完整单对象**并校验全局 `SHA-256` 落盘。整图存放保证单次 I/O 读取低延迟，且与 S3/OSS 单对象归档（`ChangeStorageClass`）和解冻（`RestoreObject`）语义完全对齐。
    - **超大文件（`>= 64MB`，如专业无损 RAW 或长视频）**：自动切换为固定大小分块（如 16MB/块）存储，并在元数据记录分块清单，避免单文件过大影响迁移并发与内存占用。
@@ -450,7 +460,7 @@ API Gateway 内部定义统一的规范化请求模型（`CanonicalRequest`）�
 | 接口能力 | 端点示例 | 说明 |
 | :--- | :--- | :--- |
 | **批量/按条件触发归档** | `POST /api/v1/lifecycle/archive` | 支持传入 `hashes` 列表，或按条件筛选（如 `older_than_days: 180`、`unaccessed_days: 90`、`only_original: true` 保留缩略图），指定目标归档节点及存储类（`ARCHIVE` / `DEEP_ARCHIVE`），返回 `job_id`。 |
-| **自动生命周期策略** | `POST /api/v1/lifecycle/policies` | 配置自动化规则（例如：「原图上传满 180 天自动转 OSS Archive，缩略图永不归档」），由控制面定时任务异步执行。 |
+| **自动生命周期策略** | `POST /api/v1/lifecycle/policies` | 配置自动化规则（例如：「原图按拍摄时间 `captured_at` 满 180 天自动转 `ARCHIVE` 或满 730 天转 `COLD_ARCHIVE`，缩略图永不归档」），由控制面定时任务异步执行。 |
 | **归档任务进度查询** | `GET /api/v1/lifecycle/jobs/{job_id}` | 查看已迁移数量、失败重试列表、**已释放的标准存储容量（GB）**。 |
 | **归档原图解冻（Restore）** | `POST /api/v1/objects/{hash}/restore` | 当用户点击「下载/查看已归档原图」时触发，支持指定临时保留天数（如 `days: 3`）及取回模式（`Standard` / `Expedited`）。 |
 | **读取归档状态感知** | `GET /api/v1/objects/{hash}?variant=original` | 若原图处于 `ARCHIVE` 且 `restore_status != RESTORED`，返回明确提示状态（如 `409 Conflict` + `restore_required: true` + `thumb_md` 预览链接），前端可引导用户一键发起解冻并展示进度。 |

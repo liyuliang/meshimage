@@ -587,7 +587,8 @@ func serveGeneratedThumbnail(w http.ResponseWriter, r *http.Request, svc *migrat
 	if variant == "thumb_md" {
 		maxSide = 960
 	}
-	cacheKey := asset.PrimaryObjectHash + "_" + variant
+	ownerNS := album.UserNamespace(asset.OwnerID)
+	cacheKey := ownerNS + ":" + asset.PrimaryObjectHash + "_" + variant
 	if cached, ok := generatedThumbCache.get(cacheKey); ok {
 		w.Header().Set("Content-Type", "image/jpeg")
 		w.Header().Set("Cache-Control", "public, max-age=86400")
@@ -596,11 +597,11 @@ func serveGeneratedThumbnail(w http.ResponseWriter, r *http.Request, svc *migrat
 		return true
 	}
 
-	meta, ok := svc.GetObjectMeta(asset.PrimaryObjectHash)
+	meta, ok := svc.GetObjectMetaInNamespace(ownerNS, asset.PrimaryObjectHash)
 	if !ok || meta.SizeBytes <= 0 || meta.SizeBytes > 24*1024*1024 {
 		return false
 	}
-	rc, _, err := svc.GetObjectRange(r.Context(), asset.PrimaryObjectHash, r.URL.Query().Get("region"), nil)
+	rc, _, err := svc.GetObjectRangeInNamespace(r.Context(), ownerNS, migrator.ObjectFolderOriginals, asset.PrimaryObjectHash, r.URL.Query().Get("region"), nil)
 	if err != nil {
 		return false
 	}
@@ -725,16 +726,17 @@ func enrichCommitRequestFromStorage(ctx context.Context, svc *migrator.Service, 
 		return
 	}
 
-	raw, ok := readHeaderBytes(ctx, svc, req.PrimaryObjectHash, 512*1024)
+	ownerNS := album.UserNamespace(req.OwnerID)
+	raw, ok := readHeaderBytes(ctx, svc, ownerNS, req.PrimaryObjectHash, 512*1024)
 	if !ok {
 		return
 	}
 	parsed := extractMetadataFromBytes(raw, req.OriginalFilename, string(req.MediaType))
 	// Non-faststart MP4/MOV puts 'moov' atom (mvhd/tkhd/©xyz) at the end of the file.
 	if isISOBMFF(raw) && parsed.Latitude == nil && parsed.CapturedAt == nil {
-		if meta, ok := svc.GetObjectMeta(req.PrimaryObjectHash); ok && meta.SizeBytes > 512*1024 {
+		if meta, ok := svc.GetObjectMetaInNamespace(ownerNS, req.PrimaryObjectHash); ok && meta.SizeBytes > 512*1024 {
 			tailStart := meta.SizeBytes - 512*1024
-			if rc, _, err := svc.GetObjectRange(ctx, req.PrimaryObjectHash, "", &driver.ByteRange{Offset: tailStart, Length: 512 * 1024}); err == nil {
+			if rc, _, err := svc.GetObjectRangeInNamespace(ctx, ownerNS, migrator.ObjectFolderOriginals, req.PrimaryObjectHash, "", &driver.ByteRange{Offset: tailStart, Length: 512 * 1024}); err == nil {
 				tailBuf, _ := io.ReadAll(io.LimitReader(rc, 512*1024))
 				_ = rc.Close()
 				if len(tailBuf) > 16 {
@@ -787,13 +789,13 @@ func enrichCommitRequestFromStorage(ctx context.Context, svc *migrator.Service, 
 	}
 }
 
-func readHeaderBytes(ctx context.Context, svc *migrator.Service, hash string, maxBytes int64) ([]byte, bool) {
-	meta, ok := svc.GetObjectMeta(hash)
+func readHeaderBytes(ctx context.Context, svc *migrator.Service, namespace, hash string, maxBytes int64) ([]byte, bool) {
+	meta, ok := svc.GetObjectMetaInNamespace(namespace, hash)
 	if !ok || meta.SizeBytes <= 0 {
 		return nil, false
 	}
 	limit := min(meta.SizeBytes, maxBytes)
-	rc, _, err := svc.GetObjectRange(ctx, hash, "", &driver.ByteRange{Offset: 0, Length: limit})
+	rc, _, err := svc.GetObjectRangeInNamespace(ctx, namespace, migrator.ObjectFolderOriginals, hash, "", &driver.ByteRange{Offset: 0, Length: limit})
 	if err != nil {
 		return nil, false
 	}
@@ -843,6 +845,7 @@ func backfillAssetFromStorageIfNeeded(ctx context.Context, svc *migrator.Service
 		return
 	}
 	patch := album.CommitRequest{
+		OwnerID:           a.OwnerID,
 		OriginalFilename:  a.OriginalFilename,
 		MediaType:         a.MediaType,
 		PrimaryObjectHash: a.PrimaryObjectHash,

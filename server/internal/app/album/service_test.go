@@ -252,7 +252,43 @@ func TestAlbumService_CommitIdempotentAcrossDevicesAndDeletedRecommit(t *testing
 		PrimaryObjectHash: "sha-same-photo",
 		SizeBytes:         600,
 	})
-	if err != nil || recreated.ID == first.ID {
-		t.Fatalf("expected fresh asset after delete, got %+v err=%v", recreated, err)
+        if err != nil || recreated.ID == first.ID {
+                t.Fatalf("expected fresh asset after delete, got %+v err=%v", recreated, err)
+        }
+}
+
+func TestAlbumService_BatchCheckForUserIsolation(t *testing.T) {
+	svc := NewService()
+	alice, err := svc.CreateUser("alice-ns", 0)
+	if err != nil {
+		t.Fatalf("CreateUser alice: %v", err)
+	}
+	bob, err := svc.CreateUser("bob-ns", 0)
+	if err != nil {
+		t.Fatalf("CreateUser bob: %v", err)
+	}
+	if _, err := svc.CommitAsset(CommitRequest{
+		OwnerID:           alice.ID,
+		MediaType:         MediaPhoto,
+		OriginalFilename:  "a.jpg",
+		PrimaryObjectHash: "shared-hash-1",
+		SizeBytes:         10,
+	}); err != nil {
+		t.Fatalf("CommitAsset: %v", err)
+	}
+	if got := svc.BatchCheckForUser(alice.ID, []string{"shared-hash-1"}); len(got) != 1 {
+		t.Fatalf("expected alice namespace hit, got %v", got)
+	}
+	if got := svc.BatchCheckForUser(bob.ID, []string{"shared-hash-1"}); len(got) != 0 {
+		t.Fatalf("expected bob namespace miss, got %v", got)
+	}
+	if err := svc.SetPrivatePin(alice.ID, "", "2468"); err != nil {
+		t.Fatalf("SetPrivatePin: %v", err)
+	}
+	if _, err := svc.SetAssetsPrivate(alice.ID, []int64{1}, true); err != nil {
+		t.Fatalf("SetAssetsPrivate: %v", err)
+	}
+	if got := svc.BatchCheckForUser(alice.ID, []string{"shared-hash-1"}); len(got) != 0 {
+		t.Fatalf("expected private hash hidden from batch-check, got %v", got)
 	}
 }

@@ -344,13 +344,16 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		// MeshImage base layer reads generic storage placement hints from transport headers/query,
 		// with optional MyPhoto user affinity injected only at the gateway boundary.
 		pinnedNodeID := strings.TrimSpace(r.Header.Get("X-Storage-Node-ID"))
-		if pinnedNodeID == "" {
-			if u, ok := authUserFromCtx(r.Context()); ok && u.PinnedStorageID != "" {
+		ownerNS := ""
+		if u, ok := authUserFromCtx(r.Context()); ok {
+			if pinnedNodeID == "" && u.PinnedStorageID != "" {
 				pinnedNodeID = u.PinnedStorageID
 			}
+			ownerNS = album.UserNamespace(u.ID)
 		}
+		folder := objectFolderForVariant(r.URL.Query().Get("variant"))
 		if pinnedNodeID != "" {
-			rec, err := svc.PutObjectToNode(r.Context(), r.Body, r.Header.Get("Content-Type"), pinnedNodeID)
+			rec, err := svc.PutObjectToNodeInNamespace(r.Context(), ownerNS, folder, r.Body, r.Header.Get("Content-Type"), pinnedNodeID)
 			if err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
@@ -373,7 +376,7 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 				region = u.LastLoginRegion
 			}
 		}
-		rec, err := svc.PutObject(r.Context(), r.Body, r.Header.Get("Content-Type"), region, replicas)
+		rec, err := svc.PutObjectInNamespace(r.Context(), ownerNS, folder, r.Body, r.Header.Get("Content-Type"), region, replicas)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -382,7 +385,7 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 	})
 
 	mux.HandleFunc("GET /api/v1/objects/{hash}", func(w http.ResponseWriter, r *http.Request) {
-		serveObjectWithRange(w, r, svc, r.PathValue("hash"), r.URL.Query().Get("region"))
+		serveObjectWithRange(w, r, svc, "", migrator.ObjectFolderOriginals, r.PathValue("hash"), r.URL.Query().Get("region"))
 	})
 
 	// App plane: users, groups, backup, delta sync, similar clustering, delete & archive restore
@@ -619,10 +622,16 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 
 	mux.HandleFunc("POST /app/v1/backup/batch-check", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Hashes []string `json:"hashes"`
+			ActorID int64    `json:"actor_id"`
+			Hashes  []string `json:"hashes"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		actorID := resolveActorID(r, req.ActorID)
+		if actorID > 0 {
+			writeJSON(w, http.StatusOK, map[string]any{"existing": appSvc.BatchCheckForUser(actorID, req.Hashes)})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"existing": appSvc.BatchCheck(req.Hashes)})
@@ -656,13 +665,14 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			return
 		}
 		req.OwnerID = resolveActorID(r, req.OwnerID)
+		ownerNS := album.UserNamespace(req.OwnerID)
 		if storageNodeID, _ := raw["storage_node_id"].(string); storageNodeID != "" && req.PrimaryObjectHash != "" {
-			if _, regErr := svc.RegisterExternalObject(r.Context(), req.PrimaryObjectHash, req.SizeBytes, req.MimeType, storageNodeID); regErr != nil {
+			if _, regErr := svc.RegisterExternalObjectInNamespace(r.Context(), ownerNS, migrator.ObjectFolderOriginals, req.PrimaryObjectHash, req.SizeBytes, req.MimeType, storageNodeID); regErr != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": regErr.Error()})
 				return
 			}
 		}
-		registerThumbExternal := func(nodeKey, sizeKey, hashVal string) error {
+		registerThumbExternal := func(nodeKey, sizeKey, hashVal, folder string) error {
 			nid, _ := raw[nodeKey].(string)
 			nid = strings.TrimSpace(nid)
 			hashVal = strings.TrimSpace(hashVal)
@@ -673,14 +683,14 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			if rawSz, ok := raw[sizeKey].(float64); ok && rawSz > 0 {
 				sz = int64(rawSz)
 			}
-			_, regErr := svc.RegisterExternalObject(r.Context(), hashVal, sz, "image/jpeg", nid)
+			_, regErr := svc.RegisterExternalObjectInNamespace(r.Context(), ownerNS, folder, hashVal, sz, "image/jpeg", nid)
 			return regErr
 		}
-		if regErr := registerThumbExternal("thumb_sm_storage_node_id", "thumb_sm_size_bytes", req.ThumbSMHash); regErr != nil {
+		if regErr := registerThumbExternal("thumb_sm_storage_node_id", "thumb_sm_size_bytes", req.ThumbSMHash, migrator.ObjectFolderThumbs); regErr != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": regErr.Error()})
 			return
 		}
-		if regErr := registerThumbExternal("thumb_md_storage_node_id", "thumb_md_size_bytes", req.ThumbMDHash); regErr != nil {
+		if regErr := registerThumbExternal("thumb_md_storage_node_id", "thumb_md_size_bytes", req.ThumbMDHash, migrator.ObjectFolderThumbs); regErr != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": regErr.Error()})
 			return
 		}
@@ -720,6 +730,8 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"assets": assets})
 	})
 
+	verifyPrivateToken := registerPrivateAlbumRoutes(mux, appSvc, resolveActorID)
+
 	mux.HandleFunc("GET /app/v1/assets/{id}", func(w http.ResponseWriter, r *http.Request) {
 		aid, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if opts.RequireAuth {
@@ -734,6 +746,13 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		if err != nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
+		}
+		if asset.IsPrivate {
+			uid := resolveActorID(r, 0)
+			if uid != asset.OwnerID || !verifyPrivateToken(r.Header.Get("X-Private-Token"), uid) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "private album locked"})
+				return
+			}
 		}
 		backfillAssetFromStorageIfNeeded(r.Context(), svc, appSvc, asset, nil)
 		writeJSON(w, http.StatusOK, asset)
@@ -770,7 +789,6 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 
 	// Upper-layer MyPhoto smart albums, architecture boundary & resumable chunked transfers
 	registerMyPhotoAppExtensions(mux, appSvc, resolveActorID)
-	registerPrivateAlbumRoutes(mux, appSvc, resolveActorID)
 	registerChunkedTransferRoutes(
 		mux,
 		svc,
@@ -789,6 +807,15 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			return
 		}
 		actorID := resolveActorID(r, req.ActorID)
+		for _, aid := range req.AssetIDs {
+			if existing, err := appSvc.GetAsset(aid); err == nil && existing.IsPrivate && existing.OwnerID == actorID {
+				if !verifyPrivateToken(r.Header.Get("X-Private-Token"), actorID) {
+					writeJSON(w, http.StatusForbidden, map[string]string{"error": "private album locked"})
+					return
+				}
+				break
+			}
+		}
 		imm, del := appSvc.BatchDelete(actorID, req.AssetIDs, time.Now().UTC())
 		writeJSON(w, http.StatusOK, map[string]any{
 			"immediate_purge_ids": imm,
@@ -806,6 +833,12 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			return
 		}
 		actorID := resolveActorID(r, req.ActorID)
+		if existing, err := appSvc.GetAsset(aid); err == nil && existing.IsPrivate {
+			if actorID != existing.OwnerID || !verifyPrivateToken(r.Header.Get("X-Private-Token"), actorID) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "private album locked"})
+				return
+			}
+		}
 		asset, err := appSvc.RequestRestore(actorID, aid)
 		if err != nil {
 			status := http.StatusBadRequest
@@ -834,6 +867,12 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			return
 		}
 		actorID := resolveActorID(r, req.ActorID)
+		if existing, err := appSvc.GetAsset(aid); err == nil && existing.IsPrivate {
+			if actorID != existing.OwnerID || !verifyPrivateToken(r.Header.Get("X-Private-Token"), actorID) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "private album locked"})
+				return
+			}
+		}
 		asset, err := appSvc.UpdateAsset(actorID, aid, req.OriginalFilename, req.IsScreenshot)
 		if err != nil {
 			status := http.StatusBadRequest
@@ -1052,6 +1091,7 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			ObjectHash  string `json:"object_hash"`
 			ContentType string `json:"content_type"`
 			SizeBytes   int64  `json:"size_bytes"`
+			Variant     string `json:"variant"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		if req.Replicas <= 0 {
@@ -1061,11 +1101,13 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		if ct == "" {
 			ct = "application/octet-stream"
 		}
+		folder := objectFolderForVariant(req.Variant)
 
-		var uPinned, uRegion string
+		var uPinned, uRegion, ownerNS string
 		if u, ok := authUserFromCtx(r.Context()); ok {
 			uPinned = u.PinnedStorageID
 			uRegion = u.LastLoginRegion
+			ownerNS = album.UserNamespace(u.ID)
 		}
 
 		directNodeID := ""
@@ -1088,7 +1130,8 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		}
 
 		if directNodeID != "" && req.ObjectHash != "" {
-			if presignedURL, err := svc.PresignPutForNode(r.Context(), directNodeID, req.ObjectHash, ct, 15*time.Minute); err == nil && presignedURL != "" {
+			storageKey := migrator.ObjectStorageKey(ownerNS, folder, req.ObjectHash)
+			if presignedURL, err := svc.PresignPutForNode(r.Context(), directNodeID, storageKey, ct, 15*time.Minute); err == nil && presignedURL != "" {
 				writeJSON(w, http.StatusOK, map[string]any{
 					"upload_method":     "PUT",
 					"direct_upload":     true,
@@ -1102,20 +1145,24 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			}
 		}
 
+		variantQuery := ""
+		if v := strings.TrimSpace(req.Variant); v != "" {
+			variantQuery = "&variant=" + v
+		}
 		if uPinned != "" {
 			writeJSON(w, http.StatusOK, map[string]any{
 				"upload_method":     "PUT",
 				"direct_upload":     false,
 				"pinned_storage_id": uPinned,
 				"replicas":          1,
-				"upload_path":       "/api/v1/objects?pinned_storage_id=" + uPinned,
+				"upload_path":       "/api/v1/objects?pinned_storage_id=" + uPinned + variantQuery,
 			})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"upload_method": "PUT",
 			"direct_upload": false,
-			"upload_path":   "/api/v1/objects?region=" + req.Region + "&replicas=" + strconv.Itoa(req.Replicas),
+			"upload_path":   "/api/v1/objects?region=" + req.Region + "&replicas=" + strconv.Itoa(req.Replicas) + variantQuery,
 		})
 	})
 
@@ -1135,7 +1182,16 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
 		}
+		if asset.IsPrivate {
+			uid := resolveActorID(r, 0)
+			if uid != asset.OwnerID || !verifyPrivateToken(r.Header.Get("X-Private-Token"), uid) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "private album locked"})
+				return
+			}
+		}
 
+		ownerNS := album.UserNamespace(asset.OwnerID)
+		requestFolder := objectFolderForVariant(variant)
 		primaryHash := strings.TrimSpace(asset.PrimaryObjectHash)
 		thumbSMHash := strings.TrimSpace(asset.ThumbSMHash)
 		thumbMDHash := strings.TrimSpace(asset.ThumbMDHash)
@@ -1146,14 +1202,14 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		switch variant {
 		case "thumb_sm":
 			if thumbSMHash != "" {
-				if _, ok := svc.GetObjectMeta(thumbSMHash); ok {
+				if _, ok := svc.GetObjectMetaInNamespace(ownerNS, thumbSMHash); ok {
 					targetHash = thumbSMHash
 					hasThumbBlob = true
 				}
 			}
 		case "thumb_md":
 			if thumbMDHash != "" {
-				if _, ok := svc.GetObjectMeta(thumbMDHash); ok {
+				if _, ok := svc.GetObjectMetaInNamespace(ownerNS, thumbMDHash); ok {
 					targetHash = thumbMDHash
 					hasThumbBlob = true
 				}
@@ -1184,7 +1240,7 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 			}
 			// 若请求 thumb_md 但未能生成（如视频、HEIC 或 >24MB 原图），优先降级使用已存在的 thumb_sm，避免回退为整张原图/原视频
 			if variant == "thumb_md" && thumbSMHash != "" {
-				if _, ok := svc.GetObjectMeta(thumbSMHash); ok {
+				if _, ok := svc.GetObjectMetaInNamespace(ownerNS, thumbSMHash); ok {
 					targetHash = thumbSMHash
 					hasThumbBlob = true
 				}
@@ -1196,13 +1252,13 @@ func newGatewayRouter(opts RouterOptions, isMyPhoto bool) http.Handler {
 		}
 
 		if directMap := directTransferNodesMap(); len(directMap) > 0 {
-			if _, directURL, err := svc.PresignGetForObject(r.Context(), targetHash, directMap, 10*time.Minute); err == nil && directURL != "" {
+			if _, directURL, err := svc.PresignGetForObjectInNamespace(r.Context(), ownerNS, requestFolder, targetHash, directMap, 10*time.Minute); err == nil && directURL != "" {
 				http.Redirect(w, r, directURL, http.StatusFound)
 				return
 			}
 		}
 
-		serveObjectWithRange(w, r, svc, targetHash, r.URL.Query().Get("region"))
+		serveObjectWithRange(w, r, svc, ownerNS, requestFolder, targetHash, r.URL.Query().Get("region"))
 	})
 
 	// External cloud storage management (Aliyun OSS, AWS S3, MinIO, Cloudflare R2)

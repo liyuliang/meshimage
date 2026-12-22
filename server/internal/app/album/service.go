@@ -70,6 +70,7 @@ type Service struct {
 	members     map[int64]map[int64]*GroupMember // groupID -> userID -> member
 	assets      map[int64]*MediaAsset
 	hashIndex   map[string]bool                  // known primary object hashes for batch-check
+	publicHash  map[int64]map[string]bool        // ownerID -> public hash set for per-user batch-check
 	groupShares map[int64]map[int64]bool         // groupID -> assetID -> shared
 }
 
@@ -91,6 +92,7 @@ func NewServiceWithDB(db *sql.DB) (*Service, error) {
 		members:     make(map[int64]map[int64]*GroupMember),
 		assets:      make(map[int64]*MediaAsset),
 		hashIndex:   make(map[string]bool),
+		publicHash:  make(map[int64]map[string]bool),
 		groupShares: make(map[int64]map[int64]bool),
 	}
 	if db == nil {
@@ -199,6 +201,9 @@ func NewServiceWithDB(db *sql.DB) (*Service, error) {
 		a.RestoreStatus = "NONE"
 		s.assets[a.ID] = &a
 		s.hashIndex[a.PrimaryObjectHash] = true
+		if !a.IsPrivate {
+			s.indexPublicHashLocked(a.OwnerID, a.PrimaryObjectHash)
+		}
 		if a.ID >= s.nextAssetID {
 			s.nextAssetID = a.ID + 1
 		}
@@ -541,6 +546,45 @@ func (s *Service) BatchCheck(hashes []string) []string {
 	return existing
 }
 
+// UserNamespace returns the OSS/storage namespace dedicated to a user.
+func UserNamespace(ownerID int64) string {
+	if ownerID <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("u_%d", ownerID)
+}
+
+// BatchCheckForUser returns public hashes already owned by ownerID (per-user namespace dedup).
+func (s *Service) BatchCheckForUser(ownerID int64, hashes []string) []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	existing := make([]string, 0)
+	owned := s.publicHash[ownerID]
+	for _, h := range hashes {
+		if owned != nil && owned[h] {
+			existing = append(existing, h)
+		}
+	}
+	return existing
+}
+
+func (s *Service) indexPublicHashLocked(ownerID int64, hash string) {
+	if ownerID <= 0 || hash == "" {
+		return
+	}
+	if s.publicHash[ownerID] == nil {
+		s.publicHash[ownerID] = make(map[string]bool)
+	}
+	s.publicHash[ownerID][hash] = true
+}
+
+func (s *Service) unindexPublicHashLocked(ownerID int64, hash string) {
+	if owned := s.publicHash[ownerID]; owned != nil {
+		delete(owned, hash)
+	}
+}
+
 // CommitAsset records a new media asset with abstract access paths and 6-month archive schedule.
 func (s *Service) CommitAsset(req CommitRequest) (*MediaAsset, error) {
 	req.PrimaryObjectHash = strings.TrimSpace(req.PrimaryObjectHash)
@@ -561,8 +605,8 @@ func (s *Service) CommitAsset(req CommitRequest) (*MediaAsset, error) {
 	// Idempotent deduplication per account + exact SHA-256 content hash:
 	// when the same account re-uploads an identical file from another device,
 	// return the existing active asset without creating duplicates or re-charging quota.
-	for _, existing := range s.assets {
-		if existing != nil && !existing.IsDeleted && existing.OwnerID == req.OwnerID && existing.PrimaryObjectHash == req.PrimaryObjectHash {
+		for _, existing := range s.assets {
+			if existing != nil && !existing.IsDeleted && !existing.IsPrivate && existing.OwnerID == req.OwnerID && existing.PrimaryObjectHash == req.PrimaryObjectHash {
 			updated := backfillAssetMetadata(existing, req)
 			if updated && s.db != nil {
 				_, _ = s.db.Exec(`
@@ -667,6 +711,7 @@ func (s *Service) CommitAsset(req CommitRequest) (*MediaAsset, error) {
 
 	s.assets[id] = asset
 	s.hashIndex[req.PrimaryObjectHash] = true
+	s.indexPublicHashLocked(req.OwnerID, req.PrimaryObjectHash)
 	u.UsedBytes += req.SizeBytes
 	if s.db != nil {
 		_, _ = s.db.Exec(`
@@ -767,7 +812,7 @@ func (s *Service) ShareAssetsToGroup(actorID, groupID int64, assetIDs []int64) (
 	sharedCount := 0
 	for _, aid := range assetIDs {
 		a, ok := s.assets[aid]
-		if !ok || a.IsDeleted || a.OwnerID != actorID {
+		if !ok || a.IsDeleted || a.IsPrivate || a.OwnerID != actorID {
 			continue
 		}
 		s.groupShares[groupID][aid] = true
@@ -1066,12 +1111,12 @@ func (s *Service) BatchDelete(actorID int64, assetIDs []int64, now time.Time) (i
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	for _, aid := range assetIDs {
-		a, ok := s.assets[aid]
-		if !ok || a.IsDeleted || a.OwnerID != actorID {
-			continue
-		}
-		a.IsDeleted = true
+		for _, aid := range assetIDs {
+			a, ok := s.assets[aid]
+			if !ok || a.IsDeleted || a.OwnerID != actorID {
+				continue
+			}
+			a.IsDeleted = true
 		t := now
 		a.DeletedAt = &t
 		if u, ok := s.users[actorID]; ok && u.UsedBytes >= a.SizeBytes {
@@ -1214,8 +1259,16 @@ func (s *Service) SetAssetsPrivate(actorID int64, assetIDs []int64, isPrivate bo
 		if a.IsPrivate == isPrivate {
 			continue
 		}
-		a.IsPrivate = isPrivate
-		updated++
+			a.IsPrivate = isPrivate
+			updated++
+			if isPrivate {
+				s.unindexPublicHashLocked(a.OwnerID, a.PrimaryObjectHash)
+				for _, shared := range s.groupShares {
+					delete(shared, a.ID)
+				}
+			} else {
+				s.indexPublicHashLocked(a.OwnerID, a.PrimaryObjectHash)
+			}
 		if s.db != nil {
 			_, _ = s.db.Exec(`UPDATE media_assets SET is_private = $1 WHERE id = $2`, isPrivate, a.ID)
 		}
@@ -1328,6 +1381,9 @@ func (s *Service) CanAccessAsset(userID, assetID int64) bool {
 	a, ok := s.assets[assetID]
 	if !ok || a.IsDeleted {
 		return false
+	}
+	if a.IsPrivate {
+		return a.OwnerID == userID
 	}
 	if a.OwnerID == userID {
 		return true

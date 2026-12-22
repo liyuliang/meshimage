@@ -225,7 +225,85 @@ func TestService_ReconcileReplicasAfterCrashAndNewNode(t *testing.T) {
 	if err != nil || res2.TrimmedReplicas != 1 {
 		t.Fatalf("expected 1 trimmed replica after n1 recovery, got res=%+v err=%v", res2, err)
 	}
-	if len(rec.NodeIDs) != 2 {
-		t.Fatalf("expected exactly 2 replicas after trim, got %d (%+v)", len(rec.NodeIDs), rec.NodeIDs)
+        if len(rec.NodeIDs) != 2 {
+                t.Fatalf("expected exactly 2 replicas after trim, got %d (%+v)", len(rec.NodeIDs), rec.NodeIDs)
+        }
+}
+
+func TestService_NamespaceIsolationAndLegacyFallback(t *testing.T) {
+	agentSrv := startTestAgent(t)
+	mgr := node.NewManager()
+	mgr.Register(node.Node{
+		ID: "n-ns", RoleMode: node.RoleStorageOnly, Region: "cn", Endpoint: agentSrv.URL,
+		DiskType: node.DiskSSD, TotalBytes: 100000, FreeBytes: 100000, MaxBWMbps: 500,
+	})
+	svc := NewService(mgr, scheduler.Config{DefaultMaxUsagePct: 85, MinFreeBytes: 0})
+	ctx := context.Background()
+
+	if got := ObjectStorageKey("u_7", ObjectFolderThumbs, "abc"); got != "u_7/thumbs/abc" {
+		t.Fatalf("unexpected storage key: %q", got)
+	}
+
+	payload := []byte("same-photo-bytes-for-two-users")
+	rec1, err := svc.PutObjectToNodeInNamespace(ctx, "u_1", ObjectFolderOriginals, bytes.NewReader(payload), "image/jpeg", "n-ns")
+	if err != nil {
+		t.Fatalf("PutObjectToNodeInNamespace u_1 failed: %v", err)
+	}
+	rec2, err := svc.PutObjectToNodeInNamespace(ctx, "u_2", ObjectFolderOriginals, bytes.NewReader(payload), "image/jpeg", "n-ns")
+	if err != nil {
+		t.Fatalf("PutObjectToNodeInNamespace u_2 failed: %v", err)
+	}
+	if rec1.Hash != rec2.Hash || rec1.Namespace == rec2.Namespace {
+		t.Fatalf("expected isolated records with same hash, got rec1=%+v rec2=%+v", rec1, rec2)
+	}
+	if got := len(svc.ListObjects()); got != 2 {
+		t.Fatalf("expected 2 isolated object records, got %d", got)
+	}
+	for _, ns := range []string{"u_1", "u_2"} {
+		rc, _, err := svc.GetObjectRangeInNamespace(ctx, ns, ObjectFolderOriginals, rec1.Hash, "", nil)
+		if err != nil {
+			t.Fatalf("GetObjectRangeInNamespace %s failed: %v", ns, err)
+		}
+		got, _ := io.ReadAll(rc)
+		_ = rc.Close()
+		if !bytes.Equal(got, payload) {
+			t.Fatalf("payload mismatch for %s", ns)
+		}
+	}
+
+	thumbPayload := []byte("thumb-bytes-u1")
+	thumbRec, err := svc.PutObjectToNodeInNamespace(ctx, "u_1", ObjectFolderThumbs, bytes.NewReader(thumbPayload), "image/jpeg", "n-ns")
+	if err != nil {
+		t.Fatalf("PutObjectToNodeInNamespace thumb failed: %v", err)
+	}
+	if thumbRec.Folder != ObjectFolderThumbs {
+		t.Fatalf("expected thumbs folder, got %q", thumbRec.Folder)
+	}
+	rc, _, err := svc.GetObjectRangeInNamespace(ctx, "u_1", ObjectFolderThumbs, thumbRec.Hash, "", nil)
+	if err != nil {
+		t.Fatalf("GetObjectRangeInNamespace thumb failed: %v", err)
+	}
+	gotThumb, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if !bytes.Equal(gotThumb, thumbPayload) {
+		t.Fatalf("thumb payload mismatch")
+	}
+
+	legacyPayload := []byte("legacy-global-object")
+	legacyRec, err := svc.PutObjectToNode(ctx, bytes.NewReader(legacyPayload), "image/jpeg", "n-ns")
+	if err != nil {
+		t.Fatalf("PutObjectToNode legacy failed: %v", err)
+	}
+	if _, ok := svc.GetObjectMetaInNamespace("u_9", legacyRec.Hash); !ok {
+		t.Fatalf("expected namespaced lookup to fall back to legacy global record")
+	}
+	rc, _, err = svc.GetObjectRangeInNamespace(ctx, "u_9", ObjectFolderOriginals, legacyRec.Hash, "", nil)
+	if err != nil {
+		t.Fatalf("legacy fallback read failed: %v", err)
+	}
+	gotLegacy, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if !bytes.Equal(gotLegacy, legacyPayload) {
+		t.Fatalf("legacy payload mismatch")
 	}
 }

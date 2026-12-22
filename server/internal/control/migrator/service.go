@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,14 +27,63 @@ var (
 	ErrDecommissionBlocked = errors.New("node decommission blocked by evaluator")
 )
 
+const (
+	ObjectFolderOriginals = "originals"
+	ObjectFolderThumbs    = "thumbs"
+)
+
 // ObjectRecord tracks an object's metadata and current replica node IDs.
 type ObjectRecord struct {
+	Namespace          string                   `json:"Namespace,omitempty"`
 	Hash               string                   `json:"Hash"`
+	Folder             string                   `json:"Folder,omitempty"`
 	SizeBytes          int64                    `json:"SizeBytes"`
 	ContentType        string                   `json:"ContentType"`
 	Replicas           int                      `json:"Replicas"`
 	NodeIDs            map[string]bool          `json:"NodeIDs"`
 	PlacementDecisions []scheduler.NodeDecision `json:"PlacementDecisions,omitempty"`
+}
+
+// ObjectStorageKey maps a (namespace, folder, hash) tuple to the physical storage key.
+// Empty namespace keeps the historical global key (plain hash).
+func ObjectStorageKey(namespace, folder, hash string) string {
+	cleanHash := strings.TrimLeft(strings.TrimSpace(hash), "/")
+	ns := strings.Trim(strings.TrimSpace(namespace), "/")
+	if ns == "" {
+		return cleanHash
+	}
+	if strings.TrimSpace(folder) == "" {
+		folder = ObjectFolderOriginals
+	}
+	return ns + "/" + strings.Trim(strings.TrimSpace(folder), "/") + "/" + cleanHash
+}
+
+func normalizeObjectFolder(folder string) string {
+	if strings.TrimSpace(folder) == "" {
+		return ObjectFolderOriginals
+	}
+	return strings.Trim(strings.TrimSpace(folder), "/")
+}
+
+func objectRecordKey(namespace, hash string) string {
+	return strings.TrimSpace(namespace) + "\x00" + strings.TrimSpace(hash)
+}
+
+func storageKeyForRecord(rec *ObjectRecord) string {
+	if rec == nil {
+		return ""
+	}
+	if strings.TrimSpace(rec.Namespace) == "" {
+		return rec.Hash
+	}
+	return ObjectStorageKey(rec.Namespace, rec.Folder, rec.Hash)
+}
+
+func alternateFolder(folder string) string {
+	if normalizeObjectFolder(folder) == ObjectFolderThumbs {
+		return ObjectFolderOriginals
+	}
+	return ObjectFolderThumbs
 }
 
 // Service coordinates object placement, reads, decommission evaluation, and data migration.
@@ -72,39 +122,40 @@ func NewServiceWithDB(nodes *node.Manager, cfg scheduler.Config, db *sql.DB) (*S
 		return s, nil
 	}
 
-	rows, err := db.Query(`SELECT hash, size_bytes, mime_type, target_replicas, COALESCE(placement_decisions, '[]'::jsonb) FROM objects`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var rec ObjectRecord
-		var decJSON []byte
-		if err := rows.Scan(&rec.Hash, &rec.SizeBytes, &rec.ContentType, &rec.Replicas, &decJSON); err != nil {
+		rows, err := db.Query(`SELECT COALESCE(namespace,''), hash, COALESCE(folder,'originals'), size_bytes, mime_type, target_replicas, COALESCE(placement_decisions, '[]'::jsonb) FROM objects`)
+		if err != nil {
 			return nil, err
 		}
-		rec.NodeIDs = make(map[string]bool)
-		_ = json.Unmarshal(decJSON, &rec.PlacementDecisions)
-		s.objects[rec.Hash] = &rec
-	}
+		defer rows.Close()
+		for rows.Next() {
+			var rec ObjectRecord
+			var decJSON []byte
+			if err := rows.Scan(&rec.Namespace, &rec.Hash, &rec.Folder, &rec.SizeBytes, &rec.ContentType, &rec.Replicas, &decJSON); err != nil {
+				return nil, err
+			}
+			rec.Folder = normalizeObjectFolder(rec.Folder)
+			rec.NodeIDs = make(map[string]bool)
+			_ = json.Unmarshal(decJSON, &rec.PlacementDecisions)
+			s.objects[objectRecordKey(rec.Namespace, rec.Hash)] = &rec
+		}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
-	locRows, err := db.Query(`SELECT object_hash, node_id FROM object_locations WHERE state = 'HEALTHY'`)
-	if err != nil {
-		return nil, err
-	}
-	defer locRows.Close()
-	for locRows.Next() {
-		var h, nid string
-		if err := locRows.Scan(&h, &nid); err != nil {
+		locRows, err := db.Query(`SELECT COALESCE(namespace,''), object_hash, node_id FROM object_locations WHERE state = 'HEALTHY'`)
+		if err != nil {
 			return nil, err
 		}
-		if rec, ok := s.objects[h]; ok {
-			rec.NodeIDs[nid] = true
+		defer locRows.Close()
+		for locRows.Next() {
+			var ns, h, nid string
+			if err := locRows.Scan(&ns, &h, &nid); err != nil {
+				return nil, err
+			}
+			if rec, ok := s.objects[objectRecordKey(ns, h)]; ok {
+				rec.NodeIDs[nid] = true
+			}
 		}
-	}
 	return s, locRows.Err()
 }
 
@@ -127,8 +178,13 @@ func (s *Service) driverFor(n node.Node) driver.StorageDriver {
 	return d
 }
 
-// PutObject hashes the stream, selects heterogeneous target nodes, and writes replicas.
+// PutObject hashes the stream, selects heterogeneous target nodes, and writes replicas (legacy global namespace).
 func (s *Service) PutObject(ctx context.Context, r io.Reader, contentType string, preferredRegion string, replicas int) (*ObjectRecord, error) {
+	return s.PutObjectInNamespace(ctx, "", ObjectFolderOriginals, r, contentType, preferredRegion, replicas)
+}
+
+// PutObjectInNamespace hashes the stream and writes replicas under namespace/folder/hash.
+func (s *Service) PutObjectInNamespace(ctx context.Context, namespace, folder string, r io.Reader, contentType string, preferredRegion string, replicas int) (*ObjectRecord, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err
@@ -136,9 +192,11 @@ func (s *Service) PutObject(ctx context.Context, r io.Reader, contentType string
 	sum := sha256.Sum256(data)
 	hash := hex.EncodeToString(sum[:])
 	size := int64(len(data))
+	namespace = strings.Trim(strings.TrimSpace(namespace), "/")
+	folder = normalizeObjectFolder(folder)
 
 	s.mu.RLock()
-	existing, ok := s.objects[hash]
+	existing, ok := s.objects[objectRecordKey(namespace, hash)]
 	s.mu.RUnlock()
 	if ok {
 		return existing, nil
@@ -152,11 +210,16 @@ func (s *Service) PutObject(ctx context.Context, r io.Reader, contentType string
 	if err != nil {
 		return nil, err
 	}
-	return s.putObjectToTargets(ctx, data, hash, size, contentType, replicas, targets, decisions)
+	return s.putObjectToTargets(ctx, namespace, folder, data, hash, size, contentType, replicas, targets, decisions)
 }
 
-// PutObjectToNode writes an object strictly to a single pinned storage node (e.g. a user's dedicated external storage).
+// PutObjectToNode writes an object strictly to a single pinned storage node (legacy global namespace).
 func (s *Service) PutObjectToNode(ctx context.Context, r io.Reader, contentType string, nodeID string) (*ObjectRecord, error) {
+	return s.PutObjectToNodeInNamespace(ctx, "", ObjectFolderOriginals, r, contentType, nodeID)
+}
+
+// PutObjectToNodeInNamespace writes an object strictly to one pinned storage node under namespace/folder/hash.
+func (s *Service) PutObjectToNodeInNamespace(ctx context.Context, namespace, folder string, r io.Reader, contentType string, nodeID string) (*ObjectRecord, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err
@@ -164,9 +227,11 @@ func (s *Service) PutObjectToNode(ctx context.Context, r io.Reader, contentType 
 	sum := sha256.Sum256(data)
 	hash := hex.EncodeToString(sum[:])
 	size := int64(len(data))
+	namespace = strings.Trim(strings.TrimSpace(namespace), "/")
+	folder = normalizeObjectFolder(folder)
 
 	s.mu.RLock()
-	existing, ok := s.objects[hash]
+	existing, ok := s.objects[objectRecordKey(namespace, hash)]
 	s.mu.RUnlock()
 	if ok && existing.NodeIDs[nodeID] {
 		return existing, nil
@@ -193,16 +258,16 @@ func (s *Service) PutObjectToNode(ctx context.Context, r io.Reader, contentType 
 		Selected:     true,
 		SelectReason: "selected (pinned external storage)",
 	}}
-	return s.putObjectToTargets(ctx, data, hash, size, contentType, 1, []node.Node{t}, decisions)
+	return s.putObjectToTargets(ctx, namespace, folder, data, hash, size, contentType, 1, []node.Node{t}, decisions)
 }
 
-func (s *Service) putObjectToTargets(ctx context.Context, data []byte, hash string, size int64, contentType string, replicas int, targets []node.Node, decisions []scheduler.NodeDecision) (*ObjectRecord, error) {
-
+func (s *Service) putObjectToTargets(ctx context.Context, namespace, folder string, data []byte, hash string, size int64, contentType string, replicas int, targets []node.Node, decisions []scheduler.NodeDecision) (*ObjectRecord, error) {
+	storageKey := ObjectStorageKey(namespace, folder, hash)
 	placed := make(map[string]bool, len(targets))
 	for _, t := range targets {
 		drv := s.driverFor(t)
-		if err := drv.Put(ctx, hash, bytes.NewReader(data), size, driver.ObjectMeta{
-			Key:         hash,
+		if err := drv.Put(ctx, storageKey, bytes.NewReader(data), size, driver.ObjectMeta{
+			Key:         storageKey,
 			SizeBytes:   size,
 			ContentType: contentType,
 		}); err != nil {
@@ -216,7 +281,9 @@ func (s *Service) putObjectToTargets(ctx context.Context, data []byte, hash stri
 	}
 
 	rec := &ObjectRecord{
+		Namespace:          namespace,
 		Hash:               hash,
+		Folder:             folder,
 		SizeBytes:          size,
 		ContentType:        contentType,
 		Replicas:           replicas,
@@ -224,7 +291,7 @@ func (s *Service) putObjectToTargets(ctx context.Context, data []byte, hash stri
 		PlacementDecisions: decisions,
 	}
 	s.mu.Lock()
-	s.objects[hash] = rec
+	s.objects[objectRecordKey(namespace, hash)] = rec
 	s.mu.Unlock()
 
 	if s.db != nil {
@@ -232,17 +299,17 @@ func (s *Service) putObjectToTargets(ctx context.Context, data []byte, hash stri
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err == nil {
 			_, _ = tx.ExecContext(ctx, `
-				INSERT INTO objects (hash, size_bytes, mime_type, target_replicas, placement_decisions)
-				VALUES ($1,$2,$3,$4,$5)
-				ON CONFLICT (hash) DO UPDATE SET placement_decisions = EXCLUDED.placement_decisions`,
-				rec.Hash, rec.SizeBytes, rec.ContentType, rec.Replicas, decJSON,
+				INSERT INTO objects (namespace, hash, folder, size_bytes, mime_type, target_replicas, placement_decisions)
+				VALUES ($1,$2,$3,$4,$5,$6,$7)
+				ON CONFLICT (namespace, hash) DO UPDATE SET folder = EXCLUDED.folder, placement_decisions = EXCLUDED.placement_decisions`,
+				rec.Namespace, rec.Hash, rec.Folder, rec.SizeBytes, rec.ContentType, rec.Replicas, decJSON,
 			)
 			for nid := range placed {
 				_, _ = tx.ExecContext(ctx, `
-					INSERT INTO object_locations (object_hash, node_id, state, verified_at)
-					VALUES ($1,$2,'HEALTHY',NOW())
-					ON CONFLICT (object_hash, node_id) DO UPDATE SET state = 'HEALTHY', verified_at = NOW()`,
-					rec.Hash, nid,
+					INSERT INTO object_locations (namespace, object_hash, node_id, state, verified_at)
+					VALUES ($1,$2,$3,'HEALTHY',NOW())
+					ON CONFLICT (namespace, object_hash, node_id) DO UPDATE SET state = 'HEALTHY', verified_at = NOW()`,
+					rec.Namespace, rec.Hash, nid,
 				)
 			}
 			_ = tx.Commit()
@@ -261,19 +328,33 @@ func (s *Service) PresignPutForNode(ctx context.Context, nodeID, key, contentTyp
 	return drv.PresignPut(ctx, key, contentType, ttl)
 }
 
-// PresignGetForObject returns a presigned direct-download URL for the first eligible node holding hash.
+// PresignGetForObject returns a presigned direct-download URL for the first eligible node holding hash (legacy global namespace).
 func (s *Service) PresignGetForObject(ctx context.Context, hash string, directNodes map[string]bool, ttl time.Duration) (string, string, error) {
+	return s.PresignGetForObjectInNamespace(ctx, "", "", hash, directNodes, ttl)
+}
+
+// PresignGetForObjectInNamespace returns a presigned direct-download URL resolving namespace first, then legacy global objects.
+func (s *Service) PresignGetForObjectInNamespace(ctx context.Context, namespace, folder, hash string, directNodes map[string]bool, ttl time.Duration) (string, string, error) {
 	s.mu.RLock()
-	rec, ok := s.objects[hash]
+	rec, ok := s.resolveRecordLocked(namespace, hash)
 	var nodeIDs []string
+	var storageKey string
 	if ok {
 		for nid := range rec.NodeIDs {
 			nodeIDs = append(nodeIDs, nid)
 		}
+		storageKey = storageKeyForRecord(rec)
 	}
 	s.mu.RUnlock()
 	if !ok {
 		return "", "", ErrObjectNotFound
+	}
+	keys := []string{storageKey}
+	if rec.Namespace != "" {
+		alt := ObjectStorageKey(rec.Namespace, alternateFolder(rec.Folder), rec.Hash)
+		if alt != "" && alt != storageKey {
+			keys = append(keys, alt)
+		}
 	}
 	for _, nid := range nodeIDs {
 		if !directNodes[nid] {
@@ -284,18 +365,42 @@ func (s *Service) PresignGetForObject(ctx context.Context, hash string, directNo
 			continue
 		}
 		drv := s.driverFor(n)
-		if u, err := drv.PresignGet(ctx, hash, ttl); err == nil && u != "" {
-			return nid, u, nil
+		for _, key := range keys {
+			if u, err := drv.PresignGet(ctx, key, ttl); err == nil && u != "" {
+				return nid, u, nil
+			}
 		}
 	}
 	return "", "", driver.ErrUnsupported
 }
 
-// RegisterExternalObject records an object uploaded directly by a client to a storage node.
+func (s *Service) resolveRecordLocked(namespace, hash string) (*ObjectRecord, bool) {
+	hash = strings.TrimSpace(hash)
+	rec, ok := s.objects[objectRecordKey(namespace, hash)]
+	if ok && rec != nil {
+		return rec, true
+	}
+	if strings.TrimSpace(namespace) != "" {
+		rec, ok = s.objects[objectRecordKey("", hash)]
+		if ok && rec != nil {
+			return rec, true
+		}
+	}
+	return nil, false
+}
+
+// RegisterExternalObject records an object uploaded directly by a client to a storage node (legacy global namespace).
 func (s *Service) RegisterExternalObject(ctx context.Context, hash string, size int64, contentType, nodeID string) (*ObjectRecord, error) {
+	return s.RegisterExternalObjectInNamespace(ctx, "", ObjectFolderOriginals, hash, size, contentType, nodeID)
+}
+
+// RegisterExternalObjectInNamespace records a directly uploaded object under namespace/folder/hash.
+func (s *Service) RegisterExternalObjectInNamespace(ctx context.Context, namespace, folder, hash string, size int64, contentType, nodeID string) (*ObjectRecord, error) {
 	if hash == "" || nodeID == "" {
 		return nil, errors.New("hash and nodeID are required")
 	}
+	namespace = strings.Trim(strings.TrimSpace(namespace), "/")
+	folder = normalizeObjectFolder(folder)
 	t, err := s.nodes.Get(nodeID)
 	if err != nil {
 		return nil, err
@@ -318,7 +423,9 @@ func (s *Service) RegisterExternalObject(ctx context.Context, hash string, size 
 		})
 	}
 	rec := &ObjectRecord{
+		Namespace:          namespace,
 		Hash:               hash,
+		Folder:             folder,
 		SizeBytes:          size,
 		ContentType:        contentType,
 		Replicas:           1,
@@ -326,11 +433,11 @@ func (s *Service) RegisterExternalObject(ctx context.Context, hash string, size 
 		PlacementDecisions: decisions,
 	}
 	s.mu.Lock()
-	if existing, ok := s.objects[hash]; ok {
+	if existing, ok := s.objects[objectRecordKey(namespace, hash)]; ok {
 		existing.NodeIDs[nodeID] = true
 		rec = existing
 	} else {
-		s.objects[hash] = rec
+		s.objects[objectRecordKey(namespace, hash)] = rec
 	}
 	s.mu.Unlock()
 
@@ -339,16 +446,16 @@ func (s *Service) RegisterExternalObject(ctx context.Context, hash string, size 
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err == nil {
 			_, _ = tx.ExecContext(ctx, `
-				INSERT INTO objects (hash, size_bytes, mime_type, target_replicas, placement_decisions)
-				VALUES ($1,$2,$3,$4,$5)
-				ON CONFLICT (hash) DO UPDATE SET placement_decisions = EXCLUDED.placement_decisions`,
-				rec.Hash, rec.SizeBytes, rec.ContentType, rec.Replicas, decJSON,
+				INSERT INTO objects (namespace, hash, folder, size_bytes, mime_type, target_replicas, placement_decisions)
+				VALUES ($1,$2,$3,$4,$5,$6,$7)
+				ON CONFLICT (namespace, hash) DO UPDATE SET folder = EXCLUDED.folder, placement_decisions = EXCLUDED.placement_decisions`,
+				rec.Namespace, rec.Hash, rec.Folder, rec.SizeBytes, rec.ContentType, rec.Replicas, decJSON,
 			)
 			_, _ = tx.ExecContext(ctx, `
-				INSERT INTO object_locations (object_hash, node_id, state, verified_at)
-				VALUES ($1,$2,'HEALTHY',NOW())
-				ON CONFLICT (object_hash, node_id) DO UPDATE SET state = 'HEALTHY', verified_at = NOW()`,
-				rec.Hash, nodeID,
+				INSERT INTO object_locations (namespace, object_hash, node_id, state, verified_at)
+				VALUES ($1,$2,$3,'HEALTHY',NOW())
+				ON CONFLICT (namespace, object_hash, node_id) DO UPDATE SET state = 'HEALTHY', verified_at = NOW()`,
+				rec.Namespace, rec.Hash, nodeID,
 			)
 			_ = tx.Commit()
 		}
@@ -368,7 +475,9 @@ func (s *Service) ListObjects() []*ObjectRecord {
 			nodesCopy[k] = v
 		}
 		out = append(out, &ObjectRecord{
+			Namespace:          rec.Namespace,
 			Hash:               rec.Hash,
+			Folder:             rec.Folder,
 			SizeBytes:          rec.SizeBytes,
 			ContentType:        rec.ContentType,
 			Replicas:           rec.Replicas,
@@ -380,26 +489,36 @@ func (s *Service) ListObjects() []*ObjectRecord {
 	return out
 }
 
-// GetObject reads an object from the healthiest/preferred-region replica with failover.
+// GetObject reads an object from the healthiest/preferred-region replica with failover (legacy global namespace).
 func (s *Service) GetObject(ctx context.Context, hash string, preferredRegion string) (io.ReadCloser, driver.ObjectMeta, error) {
 	return s.GetObjectRange(ctx, hash, preferredRegion, nil)
 }
 
-// GetObjectMeta returns metadata for a stored object hash.
+// GetObjectMeta returns metadata for a stored object hash (legacy global namespace).
 func (s *Service) GetObjectMeta(hash string) (ObjectRecord, bool) {
+	return s.GetObjectMetaInNamespace("", hash)
+}
+
+// GetObjectMetaInNamespace returns metadata for namespace/hash, falling back to legacy global objects.
+func (s *Service) GetObjectMetaInNamespace(namespace, hash string) (ObjectRecord, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	rec, ok := s.objects[hash]
+	rec, ok := s.resolveRecordLocked(namespace, hash)
 	if !ok || rec == nil {
 		return ObjectRecord{}, false
 	}
 	return *rec, true
 }
 
-// GetObjectRange reads an optional byte range of an object from the healthiest/preferred-region replica.
+// GetObjectRange reads an optional byte range of an object from the healthiest/preferred-region replica (legacy global namespace).
 func (s *Service) GetObjectRange(ctx context.Context, hash string, preferredRegion string, rangeOpt *driver.ByteRange) (io.ReadCloser, driver.ObjectMeta, error) {
+	return s.GetObjectRangeInNamespace(ctx, "", "", hash, preferredRegion, rangeOpt)
+}
+
+// GetObjectRangeInNamespace reads a byte range resolving namespace first, then legacy global objects.
+func (s *Service) GetObjectRangeInNamespace(ctx context.Context, namespace, folder, hash string, preferredRegion string, rangeOpt *driver.ByteRange) (io.ReadCloser, driver.ObjectMeta, error) {
 	s.mu.RLock()
-	rec, ok := s.objects[hash]
+	rec, ok := s.resolveRecordLocked(namespace, hash)
 	if !ok {
 		s.mu.RUnlock()
 		return nil, driver.ObjectMeta{}, ErrObjectNotFound
@@ -407,6 +526,11 @@ func (s *Service) GetObjectRange(ctx context.Context, hash string, preferredRegi
 	nodeIDs := make([]string, 0, len(rec.NodeIDs))
 	for id := range rec.NodeIDs {
 		nodeIDs = append(nodeIDs, id)
+	}
+	primaryKey := storageKeyForRecord(rec)
+	altKey := ""
+	if rec.Namespace != "" {
+		altKey = ObjectStorageKey(rec.Namespace, alternateFolder(rec.Folder), rec.Hash)
 	}
 	s.mu.RUnlock()
 
@@ -423,16 +547,22 @@ func (s *Service) GetObjectRange(ctx context.Context, hash string, preferredRegi
 		}
 	}
 
+	keys := []string{primaryKey}
+	if altKey != "" && altKey != primaryKey {
+		keys = append(keys, altKey)
+	}
 	for _, n := range ordered {
-		rc, meta, err := s.driverFor(n).Get(ctx, hash, rangeOpt)
-		if err == nil {
-			if meta.SizeBytes <= 0 && rec.SizeBytes > 0 {
-				meta.SizeBytes = rec.SizeBytes
+		for _, key := range keys {
+			rc, meta, err := s.driverFor(n).Get(ctx, key, rangeOpt)
+			if err == nil {
+				if meta.SizeBytes <= 0 && rec.SizeBytes > 0 {
+					meta.SizeBytes = rec.SizeBytes
+				}
+				if meta.ContentType == "" {
+					meta.ContentType = rec.ContentType
+				}
+				return rc, meta, nil
 			}
-			if meta.ContentType == "" {
-				meta.ContentType = rec.ContentType
-			}
-			return rc, meta, nil
 		}
 	}
 	return nil, driver.ObjectMeta{}, ErrObjectNotFound
@@ -560,22 +690,23 @@ func (s *Service) migrateSingleObject(ctx context.Context, srcNode node.Node, re
 		return err
 	}
 	dstNode := targets[0]
+	key := storageKeyForRecord(rec)
 
-	rc, meta, err := s.driverFor(srcNode).Get(ctx, rec.Hash, nil)
+	rc, meta, err := s.driverFor(srcNode).Get(ctx, key, nil)
 	if err != nil {
 		return err
 	}
 	defer rc.Close()
 
-	if err := s.driverFor(dstNode).Put(ctx, rec.Hash, rc, rec.SizeBytes, driver.ObjectMeta{
-		Key:         rec.Hash,
+	if err := s.driverFor(dstNode).Put(ctx, key, rc, rec.SizeBytes, driver.ObjectMeta{
+		Key:         key,
 		SizeBytes:   rec.SizeBytes,
 		ContentType: meta.ContentType,
 	}); err != nil {
 		return err
 	}
 
-	if stat, err := s.driverFor(dstNode).Stat(ctx, rec.Hash); err != nil || stat.SizeBytes != rec.SizeBytes {
+	if stat, err := s.driverFor(dstNode).Stat(ctx, key); err != nil || stat.SizeBytes != rec.SizeBytes {
 		return fmt.Errorf("verify migrated object on %s failed: %w", dstNode.ID, err)
 	}
 
@@ -588,17 +719,17 @@ func (s *Service) migrateSingleObject(ctx context.Context, srcNode node.Node, re
 		tx, txErr := s.db.BeginTx(ctx, nil)
 		if txErr == nil {
 			_, _ = tx.ExecContext(ctx, `
-				INSERT INTO object_locations (object_hash, node_id, state, verified_at)
-				VALUES ($1,$2,'HEALTHY',NOW())
-				ON CONFLICT (object_hash, node_id) DO UPDATE SET state = 'HEALTHY', verified_at = NOW()`,
-				rec.Hash, dstNode.ID,
+				INSERT INTO object_locations (namespace, object_hash, node_id, state, verified_at)
+				VALUES ($1,$2,$3,'HEALTHY',NOW())
+				ON CONFLICT (namespace, object_hash, node_id) DO UPDATE SET state = 'HEALTHY', verified_at = NOW()`,
+				rec.Namespace, rec.Hash, dstNode.ID,
 			)
-			_, _ = tx.ExecContext(ctx, `DELETE FROM object_locations WHERE object_hash = $1 AND node_id = $2`, rec.Hash, srcNode.ID)
+			_, _ = tx.ExecContext(ctx, `DELETE FROM object_locations WHERE namespace = $1 AND object_hash = $2 AND node_id = $3`, rec.Namespace, rec.Hash, srcNode.ID)
 			_ = tx.Commit()
 		}
 	}
 
-	_ = s.driverFor(srcNode).Delete(ctx, rec.Hash)
+	_ = s.driverFor(srcNode).Delete(ctx, key)
 	return nil
 }
 
@@ -652,17 +783,17 @@ func (s *Service) reconcileSingleObject(ctx context.Context, rec *ObjectRecord, 
 				return scheduler.ComputeWeight(healthySources[i], false) > scheduler.ComputeWeight(healthySources[j], false)
 			})
 			for _, trimNode := range healthySources[rec.Replicas:] {
-				_ = s.driverFor(trimNode).Delete(ctx, rec.Hash)
-				s.mu.Lock()
-				delete(rec.NodeIDs, trimNode.ID)
-				s.mu.Unlock()
-				_, _ = s.nodes.Heartbeat(trimNode.ID, node.HeartbeatPayload{
-					UsedBytes: max64(0, trimNode.UsedBytes-rec.SizeBytes),
-					FreeBytes: trimNode.FreeBytes + rec.SizeBytes,
-				})
-				if s.db != nil {
-					_, _ = s.db.ExecContext(ctx, `DELETE FROM object_locations WHERE object_hash = $1 AND node_id = $2`, rec.Hash, trimNode.ID)
-				}
+				_ = s.driverFor(trimNode).Delete(ctx, storageKeyForRecord(rec))
+					s.mu.Lock()
+					delete(rec.NodeIDs, trimNode.ID)
+					s.mu.Unlock()
+					_, _ = s.nodes.Heartbeat(trimNode.ID, node.HeartbeatPayload{
+						UsedBytes: max64(0, trimNode.UsedBytes-rec.SizeBytes),
+						FreeBytes: trimNode.FreeBytes + rec.SizeBytes,
+					})
+					if s.db != nil {
+						_, _ = s.db.ExecContext(ctx, `DELETE FROM object_locations WHERE namespace = $1 AND object_hash = $2 AND node_id = $3`, rec.Namespace, rec.Hash, trimNode.ID)
+					}
 				res.TrimmedReplicas++
 			}
 			return nil
@@ -690,13 +821,14 @@ func (s *Service) reconcileSingleObject(ctx context.Context, rec *ObjectRecord, 
 		dstNode := targets[0]
 
 		var copied bool
+		key := storageKeyForRecord(rec)
 		for _, srcNode := range healthySources {
-			rc, meta, err := s.driverFor(srcNode).Get(ctx, rec.Hash, nil)
+			rc, meta, err := s.driverFor(srcNode).Get(ctx, key, nil)
 			if err != nil {
 				continue
 			}
-			putErr := s.driverFor(dstNode).Put(ctx, rec.Hash, rc, rec.SizeBytes, driver.ObjectMeta{
-				Key:         rec.Hash,
+			putErr := s.driverFor(dstNode).Put(ctx, key, rc, rec.SizeBytes, driver.ObjectMeta{
+				Key:         key,
 				SizeBytes:   rec.SizeBytes,
 				ContentType: meta.ContentType,
 			})
@@ -704,7 +836,7 @@ func (s *Service) reconcileSingleObject(ctx context.Context, rec *ObjectRecord, 
 			if putErr != nil {
 				continue
 			}
-			if stat, err := s.driverFor(dstNode).Stat(ctx, rec.Hash); err != nil || stat.SizeBytes != rec.SizeBytes {
+			if stat, err := s.driverFor(dstNode).Stat(ctx, key); err != nil || stat.SizeBytes != rec.SizeBytes {
 				continue
 			}
 			copied = true
@@ -725,10 +857,10 @@ func (s *Service) reconcileSingleObject(ctx context.Context, rec *ObjectRecord, 
 
 		if s.db != nil {
 			_, _ = s.db.ExecContext(ctx, `
-				INSERT INTO object_locations (object_hash, node_id, state, verified_at)
-				VALUES ($1,$2,'HEALTHY',NOW())
-				ON CONFLICT (object_hash, node_id) DO UPDATE SET state = 'HEALTHY', verified_at = NOW()`,
-				rec.Hash, dstNode.ID,
+				INSERT INTO object_locations (namespace, object_hash, node_id, state, verified_at)
+				VALUES ($1,$2,$3,'HEALTHY',NOW())
+				ON CONFLICT (namespace, object_hash, node_id) DO UPDATE SET state = 'HEALTHY', verified_at = NOW()`,
+				rec.Namespace, rec.Hash, dstNode.ID,
 			)
 		}
 		res.HealedReplicas++

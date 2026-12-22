@@ -70,14 +70,20 @@ class _GalleryScreenState extends State<GalleryScreen> {
   void initState() {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
+    MeshImageApiClient.albumsChangeRevision.addListener(_onAlbumsChanged);
     TransferManager.instance.onAnyUploadCompleted = () {
       if (mounted) _sync();
     };
     _sync();
   }
 
+  void _onAlbumsChanged() {
+    if (mounted) _sync();
+  }
+
   @override
   void dispose() {
+    MeshImageApiClient.albumsChangeRevision.removeListener(_onAlbumsChanged);
     _bubbleHideTimer?.cancel();
     _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();

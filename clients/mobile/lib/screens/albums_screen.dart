@@ -116,7 +116,18 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
   @override
   void initState() {
     super.initState();
+    MeshImageApiClient.albumsChangeRevision.addListener(_onAlbumsChanged);
     _sync();
+  }
+
+  @override
+  void dispose() {
+    MeshImageApiClient.albumsChangeRevision.removeListener(_onAlbumsChanged);
+    super.dispose();
+  }
+
+  void _onAlbumsChanged() {
+    if (mounted) _sync();
   }
 
   Future<void> _sync() async {

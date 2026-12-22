@@ -21,6 +21,8 @@ import (
 type chunkUploadSession struct {
 	UploadID        string `json:"upload_id"`
 	OwnerID         int64  `json:"owner_id"`
+	Namespace       string `json:"namespace,omitempty"`
+	Folder          string `json:"folder,omitempty"`
 	ObjectHash      string `json:"object_hash"`
 	ContentType     string `json:"content_type"`
 	TotalSizeBytes  int64  `json:"total_size_bytes"`
@@ -86,8 +88,8 @@ func parseHTTPRange(hdr string, totalSize int64) (start int64, end int64, hasRan
 }
 
 // serveObjectWithRange serves full objects (200) or byte slices (206 Partial Content) for resumable downloads.
-func serveObjectWithRange(w http.ResponseWriter, r *http.Request, svc *migrator.Service, hash, preferredRegion string) {
-	rec, ok := svc.GetObjectMeta(hash)
+func serveObjectWithRange(w http.ResponseWriter, r *http.Request, svc *migrator.Service, namespace, folder, hash, preferredRegion string) {
+	rec, ok := svc.GetObjectMetaInNamespace(namespace, hash)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": migrator.ErrObjectNotFound.Error()})
 		return
@@ -105,7 +107,7 @@ func serveObjectWithRange(w http.ResponseWriter, r *http.Request, svc *migrator.
 	if hasRange {
 		rangeOpt = &driver.ByteRange{Offset: start, Length: end - start + 1}
 	}
-	rc, meta, err := svc.GetObjectRange(r.Context(), hash, preferredRegion, rangeOpt)
+	rc, meta, err := svc.GetObjectRangeInNamespace(r.Context(), namespace, folder, hash, preferredRegion, rangeOpt)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
@@ -192,12 +194,15 @@ func registerChunkedTransferRoutes(
 			Region          string `json:"region"`
 			Replicas        int    `json:"replicas"`
 			PinnedStorageID string `json:"pinned_storage_id"`
+			Variant         string `json:"variant"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		ownerID := resolveActorID(r, req.OwnerID)
+		ownerNS := album.UserNamespace(ownerID)
+		folder := objectFolderForVariant(req.Variant)
 		if u, ok := wrapAuthCtx(r); ok {
 			if req.PinnedStorageID == "" {
 				req.PinnedStorageID = u.PinnedStorageID
@@ -226,7 +231,7 @@ func registerChunkedTransferRoutes(
 			totalChunks = 1
 		}
 
-		key := fmt.Sprintf("%d|%s|%d|%d", ownerID, req.ObjectHash, req.SizeBytes, req.ChunkSize)
+		key := fmt.Sprintf("%d|%s|%s|%s|%d|%d", ownerID, ownerNS, folder, req.ObjectHash, req.SizeBytes, req.ChunkSize)
 		sum := sha256.Sum256([]byte(key))
 		uploadID := hex.EncodeToString(sum[:12])
 
@@ -237,10 +242,12 @@ func registerChunkedTransferRoutes(
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		sess := chunkUploadSession{
-			UploadID:        uploadID,
-			OwnerID:         ownerID,
-			ObjectHash:      req.ObjectHash,
+			sess := chunkUploadSession{
+				UploadID:        uploadID,
+				OwnerID:         ownerID,
+				Namespace:       ownerNS,
+				Folder:          folder,
+				ObjectHash:      req.ObjectHash,
 			ContentType:     req.ContentType,
 			TotalSizeBytes:  req.SizeBytes,
 			ChunkSize:       req.ChunkSize,
@@ -378,9 +385,9 @@ func registerChunkedTransferRoutes(
 		merged := io.MultiReader(readers...)
 		var rec *migrator.ObjectRecord
 		if sess.PinnedStorageID != "" {
-			rec, err = svc.PutObjectToNode(r.Context(), merged, sess.ContentType, sess.PinnedStorageID)
+			rec, err = svc.PutObjectToNodeInNamespace(r.Context(), sess.Namespace, sess.Folder, merged, sess.ContentType, sess.PinnedStorageID)
 		} else {
-			rec, err = svc.PutObject(r.Context(), merged, sess.ContentType, sess.Region, sess.Replicas)
+			rec, err = svc.PutObjectInNamespace(r.Context(), sess.Namespace, sess.Folder, merged, sess.ContentType, sess.Region, sess.Replicas)
 		}
 		closeAll()
 		if err != nil {

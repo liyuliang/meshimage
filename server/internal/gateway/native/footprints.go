@@ -148,7 +148,7 @@ func buildFootprintsResponse(assets []album.MediaAsset, reqCountry string) footp
 
 	for i := range assets {
 		a := &assets[i]
-		if a.IsDeleted {
+		if a.IsDeleted || a.IsPrivate {
 			continue
 		}
 		loc := strings.TrimSpace(a.Location)

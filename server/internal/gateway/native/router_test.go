@@ -622,9 +622,13 @@ func TestDirectTransferExternalStorage(t *testing.T) {
 	}
 	_ = json.NewDecoder(resp2.Body).Decode(&out2)
 	_ = resp2.Body.Close()
-	if !out2.DirectUpload || out2.UploadURL == "" || out2.TargetNodeID != "s3-photos" {
-		t.Fatalf("expected direct_upload response, got %+v", out2)
-	}
+        if !out2.DirectUpload || out2.UploadURL == "" || out2.TargetNodeID != "s3-photos" {
+                t.Fatalf("expected direct_upload response, got %+v", out2)
+        }
+        expectedNSKey := fmt.Sprintf("u_%d/originals/abcd1234", adminUser.ID)
+        if !strings.Contains(out2.UploadURL, expectedNSKey) {
+                t.Fatalf("expected namespaced OSS/S3 object key %q in presigned URL, got %q", expectedNSKey, out2.UploadURL)
+        }
 
 	// 4. commit with storage_node_id registers the object, and GET /media/v1/assets/1/original redirects 302 to S3 presigned URL
 	cBody, _ := json.Marshal(map[string]any{
@@ -1646,6 +1650,32 @@ func TestRouterPrivateAlbumFlow(t *testing.T) {
 		t.Fatalf("expected 403 without private token, got %d", noTokResp.StatusCode)
 	}
 
+	// Direct asset metadata & media fetch without private token must also return 403
+	metaLockedResp, _ := authDo(http.MethodGet, fmt.Sprintf("/app/v1/assets/%d", committed.ID), nil, "")
+	_ = metaLockedResp.Body.Close()
+	if metaLockedResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for locked private asset metadata, got %d", metaLockedResp.StatusCode)
+	}
+        mediaLockedResp, _ := authDo(http.MethodGet, fmt.Sprintf("/media/v1/assets/%d/thumb_sm", committed.ID), nil, "")
+        _ = mediaLockedResp.Body.Close()
+        if mediaLockedResp.StatusCode != http.StatusForbidden {
+                t.Fatalf("expected 403 for locked private media, got %d", mediaLockedResp.StatusCode)
+        }
+        deleteLockedResp, _ := authDo(http.MethodPost, "/app/v1/assets/batch-delete", map[string]any{"actor_id": alice.ID, "asset_ids": []int64{committed.ID}}, "")
+        _ = deleteLockedResp.Body.Close()
+        if deleteLockedResp.StatusCode != http.StatusForbidden {
+                t.Fatalf("expected 403 for deleting locked private asset, got %d", deleteLockedResp.StatusCode)
+        }
+
+	// Sharing private asset to a group must be blocked
+	grp, err := appSvc.CreateGroup(alice.ID, "family")
+	if err != nil {
+		t.Fatalf("CreateGroup failed: %v", err)
+	}
+	if sharedCnt, err := appSvc.ShareAssetsToGroup(alice.ID, grp.ID, []int64{committed.ID}); err != nil || sharedCnt != 0 {
+		t.Fatalf("expected 0 shared assets for private photo, got count=%d err=%v", sharedCnt, err)
+	}
+
 	// Wrong PIN must return 403
 	badUnlock, _ := authDo(http.MethodPost, "/app/v1/albums/private/unlock", map[string]any{"pin": "0000"}, "")
 	_ = badUnlock.Body.Close()
@@ -1673,4 +1703,27 @@ func TestRouterPrivateAlbumFlow(t *testing.T) {
 	if listResp.StatusCode != http.StatusOK || len(listOut.Assets) != 1 || listOut.Assets[0].ID != committed.ID {
 		t.Fatalf("expected 1 private asset after unlock, got status=%d len=%d", listResp.StatusCode, len(listOut.Assets))
 	}
+
+        // Unlocked metadata fetch with X-Private-Token must succeed
+        metaUnlockedResp, _ := authDo(http.MethodGet, fmt.Sprintf("/app/v1/assets/%d", committed.ID), nil, uOut.PrivateToken)
+        _ = metaUnlockedResp.Body.Close()
+        if metaUnlockedResp.StatusCode != http.StatusOK {
+                t.Fatalf("expected 200 for unlocked private asset metadata, got %d", metaUnlockedResp.StatusCode)
+        }
+
+        // Unlocked delete with X-Private-Token must remove the private asset
+        deleteUnlockedResp, _ := authDo(http.MethodPost, "/app/v1/assets/batch-delete", map[string]any{"actor_id": alice.ID, "asset_ids": []int64{committed.ID}}, uOut.PrivateToken)
+        _ = deleteUnlockedResp.Body.Close()
+        if deleteUnlockedResp.StatusCode != http.StatusOK {
+                t.Fatalf("expected 200 for unlocked private asset delete, got %d", deleteUnlockedResp.StatusCode)
+        }
+        afterDeleteResp, _ := authDo(http.MethodGet, "/app/v1/albums/private/assets", nil, uOut.PrivateToken)
+        var afterDeleteOut struct {
+                Assets []album.MediaAsset `json:"assets"`
+        }
+        _ = json.NewDecoder(afterDeleteResp.Body).Decode(&afterDeleteOut)
+        _ = afterDeleteResp.Body.Close()
+        if len(afterDeleteOut.Assets) != 0 {
+                t.Fatalf("expected 0 private assets after unlocked delete, got %d", len(afterDeleteOut.Assets))
+        }
 }

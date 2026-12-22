@@ -1,6 +1,6 @@
 # MeshImage 开发路线图与进度跟踪（`roadmap.md`）
 
-本文档记录 **MeshImage** 的分阶段实施计划、当前已完成能力、待开发任务及验收标准。相关设计文档：[architecture.md](./architecture.md) · [app.md](./app.md) · [cost.md](./cost.md) · [structure.md](./structure.md) · [node-test-report.md](./node-test-report.md) · [phase3-4-test-report.md](./phase3-4-test-report.md)。
+本文档记录 **MeshImage** 的分阶段实施计划、当前已完成能力、待开发任务及验收标准。相关设计文档：[architecture.md](./architecture.md) · [app.md](./app.md) · [cost.md](./cost.md) · [oss-creation-time-cold-archive-design.md](./oss-creation-time-cold-archive-design.md) · [structure.md](./structure.md) · [node-test-report.md](./node-test-report.md) · [phase3-4-test-report.md](./phase3-4-test-report.md)。
 
 ---
 
@@ -14,6 +14,7 @@
 | **Phase 3：持久化与云存储驱动落地** | PG `meshimage` schema、AES-256-GCM 凭据加密、LRU 缓存、直传签发、真实 OSS/S3 SDK | **已完成** | `100%` |
 | **Phase 4：安全、协议兼容与多端客户端** | JWT 鉴权、S3/OSS 北向适配、Scrubber 静默坏块校验、Web/Mobile/Desktop 客户端 | **已完成** | `100%` |
 | **Phase 5：账号系统与 Logto OIDC 统一认证** | 接入 Logto OIDC 认证、JWKS 验签、用户自动建档与多端授权登录 | **已完成** | `100%` |
+| **Phase 6：创建时间冷归档与按用户 Namespace 隔离** | 按 `captured_at` 满 730 天转 `COLD_ARCHIVE`、先标准后转冷、按 `u_<id>` 路径与去重隔离 | **部分完成（Namespace 已落盘，冷归档待实施）** | `50%` |
 
 ---
 

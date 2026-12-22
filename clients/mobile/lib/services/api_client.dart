@@ -126,6 +126,7 @@ class MediaAsset {
   final String exifJson;
   final String albumGroup;
   final bool isScreenshot;
+  final bool isPrivate;
   final String pairedVideoHash;
   final String primaryObjectHash;
   final String thumbSmHash;
@@ -155,6 +156,7 @@ class MediaAsset {
     this.exifJson = '',
     this.albumGroup = 'camera',
     required this.isScreenshot,
+    this.isPrivate = false,
     required this.pairedVideoHash,
     this.primaryObjectHash = '',
     this.thumbSmHash = '',
@@ -224,6 +226,7 @@ class MediaAsset {
       exifJson: exifStr,
       albumGroup: (json['album_group'] ?? json['AlbumGroup'] ?? 'camera') as String,
       isScreenshot: (json['is_screenshot'] ?? json['IsScreenshot'] ?? false) as bool,
+      isPrivate: (json['is_private'] ?? json['IsPrivate'] ?? false) as bool,
       pairedVideoHash: ((json['paired_video_hash'] ?? json['PairedVideoHash'] ?? '') as String).trim(),
       primaryObjectHash: ((json['primary_object_hash'] ?? json['PrimaryObjectHash'] ?? '') as String).trim(),
       thumbSmHash: ((json['thumb_sm_hash'] ?? json['ThumbSMHash'] ?? '') as String).trim(),
@@ -512,17 +515,23 @@ class MeshImageApiClient {
   }
 
   static final Map<int, List<MediaAsset>> _albumsMemCache = {};
+  static final ValueNotifier<int> albumsChangeRevision = ValueNotifier<int>(0);
 
   Future<List<MediaAsset>> getCachedAlbums(int userId) async {
     final mem = _albumsMemCache[userId];
-    if (mem != null && mem.isNotEmpty) return List<MediaAsset>.from(mem);
+    if (mem != null && mem.isNotEmpty) {
+      return mem.where((a) => !a.isPrivate).toList();
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString('meshimage_albums_cache_v1_$userId');
       if (raw != null && raw.isNotEmpty) {
         final data = jsonDecode(raw) as Map<String, dynamic>;
         final list = (data['assets'] as List<dynamic>? ?? []);
-        final parsed = list.map((e) => MediaAsset.fromJson(e as Map<String, dynamic>)).toList();
+        final parsed = list
+            .map((e) => MediaAsset.fromJson(e as Map<String, dynamic>))
+            .where((a) => !a.isPrivate)
+            .toList();
         _albumsMemCache[userId] = parsed;
         return List<MediaAsset>.from(parsed);
       }
@@ -545,7 +554,10 @@ class MeshImageApiClient {
     final res = await _send(() => _http.get(uri, headers: _headers(json: false)), 'Sync failed');
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     final list = (data['assets'] as List<dynamic>? ?? []);
-    final parsed = list.map((e) => MediaAsset.fromJson(e as Map<String, dynamic>)).toList();
+    final parsed = list
+        .map((e) => MediaAsset.fromJson(e as Map<String, dynamic>))
+        .where((a) => !a.isPrivate)
+        .toList();
     if (groupId == 0 && cursor == 0 && !excludeScreenshots) {
       _albumsMemCache[userId] = parsed;
       try {
@@ -731,10 +743,14 @@ class MeshImageApiClient {
 
   Future<void> deleteAssets({required int actorId, required List<int> assetIds}) async {
     if (assetIds.isEmpty) return;
+    final headers = _headers();
+    if (_privateToken.isNotEmpty) {
+      headers['X-Private-Token'] = _privateToken;
+    }
     await _send(
       () => _http.post(
         Uri.parse('$_cleanBase/app/v1/assets/batch-delete'),
-        headers: _headers(),
+        headers: headers,
         body: jsonEncode({'actor_id': actorId, 'asset_ids': assetIds}),
       ),
       'delete failed',
@@ -764,7 +780,13 @@ class MeshImageApiClient {
     );
   }
 
-  Map<String, String> authHeaders() => _headers(json: false);
+  Map<String, String> authHeaders() {
+    final h = _headers(json: false);
+    if (_privateToken.isNotEmpty) {
+      h['X-Private-Token'] = _privateToken;
+    }
+    return h;
+  }
   Map<String, String> jsonHeaders() => _headers(json: true);
   http.Client get rawClient => _http;
   String get cleanBaseUrl => _cleanBase;
@@ -775,6 +797,7 @@ class MeshImageApiClient {
     required int sizeBytes,
     String region = '',
     int replicas = 2,
+    String variant = '',
   }) async {
     final initRes = await _http.post(
       Uri.parse('$_cleanBase/app/v1/backup/upload-init'),
@@ -785,6 +808,7 @@ class MeshImageApiClient {
         'object_hash': hash,
         'content_type': contentType,
         'size_bytes': sizeBytes,
+        if (variant.isNotEmpty) 'variant': variant,
       }),
     );
     if (initRes.statusCode >= 300) throw Exception('uploadInit failed: ${initRes.statusCode}');
@@ -797,6 +821,7 @@ class MeshImageApiClient {
     required String contentType,
     required int sizeBytes,
     int chunkSize = 512 * 1024,
+    String variant = '',
   }) async {
     final res = await _http.post(
       Uri.parse('$_cleanBase/app/v1/backup/chunks/init'),
@@ -807,6 +832,7 @@ class MeshImageApiClient {
         'content_type': contentType,
         'size_bytes': sizeBytes,
         'chunk_size': chunkSize,
+        if (variant.isNotEmpty) 'variant': variant,
       }),
     );
     if (res.statusCode >= 300) throw Exception('initChunkUpload failed: ${res.statusCode}');
@@ -950,6 +976,21 @@ class MeshImageApiClient {
       'setAssetsPrivate failed',
     );
     final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final idSet = assetIds.toSet();
+    if (isPrivate) {
+      for (final uid in _albumsMemCache.keys.toList()) {
+        _albumsMemCache[uid]?.removeWhere((a) => idSet.contains(a.id));
+      }
+    } else {
+      _albumsMemCache.clear();
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (final k in prefs.getKeys().where((k) => k.startsWith('meshimage_albums_cache_v1_')).toList()) {
+        await prefs.remove(k);
+      }
+    } catch (_) {}
+    albumsChangeRevision.value++;
     return (data['updated'] ?? 0) as int;
   }
 
